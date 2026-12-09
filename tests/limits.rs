@@ -9,7 +9,14 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{learner, refused, samples, try_call};
+use app::actions::{
+    decks::MOST_DECKS,
+    tutor::{MOST_SKILL_MAPS, MOST_SUBSKILLS},
+};
+use app::models::{Deck, SkillMap};
+use laravel::model::create;
+
+use common::{call, learner, refused, samples, try_call};
 
 const MOST_PER_CALL: usize = 100;
 const LONGEST_NAME: usize = 120;
@@ -285,4 +292,109 @@ async fn random_calls_are_accepted_exactly_when_the_oracle_says(app: Application
         )
         .await;
     }
+}
+
+#[laravel::test]
+async fn a_learner_may_keep_up_to_a_thousand_decks(app: Application) {
+    let (user, token) = learner().await;
+
+    for index in 0..MOST_DECKS {
+        create!(Deck {
+            user: &user,
+            name: format!("Deck {index}")
+        })
+        .await
+        .unwrap();
+    }
+
+    let card = json!([{ "front": "front", "back": "back" }]);
+    let new_deck = try_call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "One more", "cards": card }),
+    )
+    .await;
+    assert!(refused(&new_deck), "{new_deck}");
+    assert!(new_deck.to_string().contains("up to 1000 decks"), "{new_deck}");
+
+    call(&app, &token, "create_cards", json!({ "deck": "Deck 0", "cards": card })).await;
+}
+
+#[laravel::test]
+async fn a_learner_may_keep_up_to_a_thousand_tutoring_topics(app: Application) {
+    let (user, token) = learner().await;
+
+    for index in 0..MOST_SKILL_MAPS {
+        create!(SkillMap {
+            user: &user,
+            topic: format!("Topic {index}")
+        })
+        .await
+        .unwrap();
+    }
+
+    let save = |topic: &str| json!({ "topic": topic, "notes": "Covered the basics." });
+    let new_topic = try_call(&app, &token, "tutor_state", save("One more")).await;
+    assert!(refused(&new_topic), "{new_topic}");
+    assert_eq!(SkillMap::query().count().await.unwrap(), MOST_SKILL_MAPS);
+
+    call(&app, &token, "tutor_state", save("Topic 0")).await;
+}
+
+#[laravel::test]
+async fn a_topic_may_hold_up_to_two_hundred_subskills(app: Application) {
+    let (_, token) = learner().await;
+    let subskills = |from: usize, count: usize| -> Value {
+        (from..from + count)
+            .map(|index| json!({ "name": format!("Subskill {index}"), "level": 1 }))
+            .collect()
+    };
+
+    call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "subskills": subskills(0, 100) }),
+    )
+    .await;
+    call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "subskills": subskills(100, MOST_SUBSKILLS - 100) }),
+    )
+    .await;
+
+    let one_more = try_call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "subskills": subskills(MOST_SUBSKILLS, 1) }),
+    )
+    .await;
+    assert!(refused(&one_more), "{one_more}");
+
+    let known = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "subskills": subskills(0, 1) }),
+    )
+    .await;
+    assert_eq!(
+        known["skill_map"]["subskills"].as_array().unwrap().len(),
+        MOST_SUBSKILLS
+    );
+}
+
+#[laravel::test]
+async fn a_search_may_be_up_to_five_hundred_characters(app: Application) {
+    let (_, token) = learner().await;
+
+    let longest = try_call(&app, &token, "search_cards", json!({ "query": text(500, '語') })).await;
+    assert!(!refused(&longest), "{longest}");
+
+    let too_long = try_call(&app, &token, "search_cards", json!({ "query": text(501, 'a') })).await;
+    assert!(refused(&too_long), "{too_long}");
 }

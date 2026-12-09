@@ -8,6 +8,8 @@ use crate::actions::decks;
 use crate::models::{CardSource, SkillMap, Subskill, User};
 
 const HIGHEST_LEVEL: u8 = 5;
+pub const MOST_SKILL_MAPS: u64 = 1_000;
+pub const MOST_SUBSKILLS: usize = 200;
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 pub struct Progress {
@@ -39,13 +41,19 @@ pub async fn find(user: &User, topic: &str) -> laravel::Result<Option<SkillMap>>
 }
 
 pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Result<Saved> {
-    let mut skill_map = SkillMap::first_or_create(
-        SkillMap::user_id.eq(user.id) & SkillMap::topic.eq(topic.trim()),
-        create!(SkillMap { .. }),
-    )
-    .await?;
+    let existing = find(user, topic).await?;
 
-    let mut subskills = skill_map.subskills.0.clone();
+    if existing.is_none() && user.skill_maps().count().await? >= MOST_SKILL_MAPS {
+        return Err(laravel::abort_with(
+            422,
+            format!("A learner may have up to {MOST_SKILL_MAPS} tutoring topics. Continue an existing one."),
+        ));
+    }
+
+    let mut subskills = existing
+        .as_ref()
+        .map(|skill_map| skill_map.subskills.0.clone())
+        .unwrap_or_default();
     let mut newly_mastered = Vec::new();
 
     for mut reported in progress.subskills {
@@ -73,6 +81,24 @@ pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Resu
             }
         }
     }
+
+    if subskills.len() > MOST_SUBSKILLS {
+        return Err(laravel::abort_with(
+            422,
+            format!("A topic may have up to {MOST_SUBSKILLS} subskills. Group related ones together."),
+        ));
+    }
+
+    let mut skill_map = match existing {
+        Some(skill_map) => skill_map,
+        None => {
+            SkillMap::first_or_create(
+                SkillMap::user_id.eq(user.id) & SkillMap::topic.eq(topic.trim()),
+                create!(SkillMap { .. }),
+            )
+            .await?
+        }
+    };
 
     let target_level = progress
         .target_level

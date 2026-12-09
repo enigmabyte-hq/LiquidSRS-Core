@@ -26,6 +26,9 @@ pub struct NewCard {
 
 pub const LONGEST_TEXT: usize = 10_000;
 pub const LONGEST_HTML: usize = 100_000;
+/// A cloze note becomes one card per deletion, each holding the whole text.
+pub const MOST_DELETIONS_PER_NOTE: usize = 50;
+pub const MOST_CARDS_PER_BATCH: usize = 1_000;
 
 /// Says what is wrong with the first note that can't be saved, whichever surface it came from.
 pub fn check(notes: &[NewCard]) -> Result<(), String> {
@@ -47,14 +50,21 @@ pub fn check(notes: &[NewCard]) -> Result<(), String> {
         if note.html.as_ref().is_some_and(|html| html.len() > LONGEST_HTML) {
             return Err(format!("A custom card's HTML may be up to {LONGEST_HTML} bytes."));
         }
+        if note.kind == CardKind::Cloze && cloze::indexes(note.front.trim()).len() > MOST_DELETIONS_PER_NOTE {
+            return Err(format!(
+                "A cloze card may have up to {MOST_DELETIONS_PER_NOTE} deletions. Split it into several cards."
+            ));
+        }
     }
 
-    Ok(())
+    check_batch(notes)
 }
 
 /// One note may become several cards: a reverse note is studied in both directions and a cloze
-/// note once per deletion.
+/// note once per deletion. A batch that would make too many cards is refused whole.
 pub async fn create(deck: &Deck, notes: Vec<NewCard>, source: CardSource) -> laravel::Result<Vec<Card>> {
+    check_batch(&notes).map_err(|message| laravel::abort_with(422, message))?;
+
     db::transaction(async |_| {
         let mut cards = Vec::new();
 
@@ -86,6 +96,27 @@ pub async fn create(deck: &Deck, notes: Vec<NewCard>, source: CardSource) -> lar
         Ok(cards)
     })
     .await
+}
+
+fn check_batch(notes: &[NewCard]) -> Result<(), String> {
+    let cards: usize = notes.iter().map(cards_made).sum();
+
+    if cards > MOST_CARDS_PER_BATCH {
+        return Err(format!(
+            "These notes would make {cards} cards, and one batch may make up to {MOST_CARDS_PER_BATCH}. \
+Send fewer notes."
+        ));
+    }
+
+    Ok(())
+}
+
+fn cards_made(note: &NewCard) -> usize {
+    match note.kind {
+        CardKind::Reverse => 2,
+        CardKind::Cloze => cloze::indexes(note.front.trim()).len().max(1),
+        CardKind::Basic | CardKind::Custom => 1,
+    }
 }
 
 struct Draft {

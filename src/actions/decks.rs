@@ -2,10 +2,20 @@ use laravel::model::create;
 
 use crate::models::{Deck, User};
 
+pub const MOST_DECKS: u64 = 1_000;
+
 pub async fn find_or_create(user: &User, name: &str) -> laravel::Result<Deck> {
-    Deck::first_or_create(
-        Deck::user_id.eq(user.id) & Deck::name.eq(name.trim()),
-        create!(Deck { .. }),
-    )
-    .await
+    let name = name.trim();
+
+    if let Some(deck) = Deck::first_where(Deck::user_id.eq(user.id) & Deck::name.eq(name)).await? {
+        return Ok(deck);
+    }
+    if user.decks().count().await? >= MOST_DECKS {
+        return Err(laravel::abort_with(
+            422,
+            format!("A learner may have up to {MOST_DECKS} decks. Add these cards to an existing deck."),
+        ));
+    }
+
+    Deck::first_or_create(Deck::user_id.eq(user.id) & Deck::name.eq(name), create!(Deck { .. })).await
 }
