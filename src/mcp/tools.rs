@@ -1,0 +1,383 @@
+use laravel::context::Context;
+use rmcp::handler::server::tool::{IntoCallToolResult, ToolCallContext};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ServerCapabilities,
+    ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::actions::cards::{self, NewCard};
+use crate::actions::tutor::{self, Progress};
+use crate::actions::{decks, reviews, study};
+use crate::models::{Card, CardSource, Deck, SkillMap, User};
+use crate::support::database_scope;
+use crate::support::scheduling::Grade;
+
+const MOST_CARDS_PER_CALL: usize = 100;
+const LONGEST_NAME: usize = 120;
+const DEFAULT_BATCH: u64 = 10;
+const LARGEST_BATCH: u64 = 50;
+
+const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app. Use create_cards to save \
+what they are learning, get_due_cards to quiz them one card at a time (show the question, wait for their \
+answer, then reveal), and record_reviews with only the grades they actually earned. Check search_cards \
+before creating cards to avoid duplicates. Use tutor_state to resume or save a tutoring session.";
+
+/// The tools one signed-in learner's assistant may call.
+#[derive(Clone)]
+pub struct Server {
+    user: User,
+    application: Context,
+}
+
+impl Server {
+    /// Must be called while the application is handling a request.
+    pub fn new(user: User) -> Self {
+        Self {
+            user,
+            application: Context::current().expect("an MCP server is created while handling a request"),
+        }
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("liquidsrs", env!("CARGO_PKG_VERSION")).with_title("LiquidSRS"))
+            .with_instructions(INSTRUCTIONS)
+    }
+
+    /// The SDK runs each call on its own Tokio task, where the framework's database and
+    /// configuration helpers only work inside the application context of the request. The call
+    /// gets its own transaction there, limited to this learner's rows.
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let call = ToolCallContext::new(self, request, context);
+
+        self.application
+            .clone()
+            .scope(async {
+                database_scope::within(Some(&self.user), async || Ok(Self::tool_router().call(call).await))
+                    .await
+                    .unwrap_or_else(|error| {
+                        tracing::error!(error = ?error, "an MCP tool call could not use the database");
+
+                        Err(ErrorData::internal_error(
+                            "LiquidSRS could not complete this request.",
+                            None,
+                        ))
+                    })
+            })
+            .await
+    }
+}
+
+/// What went wrong in a tool call. The assistant reads an invalid call's message and corrects
+/// itself, while an internal failure is reported and kept from the assistant.
+pub enum ToolError {
+    Invalid(String),
+    Internal(laravel::Error),
+}
+
+impl From<laravel::Error> for ToolError {
+    fn from(error: laravel::Error) -> Self {
+        Self::Internal(error)
+    }
+}
+
+impl IntoCallToolResult for ToolError {
+    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
+        let message = match self {
+            Self::Invalid(message) => message,
+            Self::Internal(error) => {
+                tracing::error!(error = ?error, "an MCP tool failed");
+                "LiquidSRS could not complete this request. Try again shortly.".to_owned()
+            }
+        };
+
+        Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into())
+    }
+}
+
+type ToolResult = Result<CallToolResult, ToolError>;
+
+fn invalid(message: impl Into<String>) -> ToolError {
+    ToolError::Invalid(message.into())
+}
+
+fn output(value: impl serde::Serialize) -> ToolResult {
+    let value = serde_json::to_value(value).map_err(|error| ToolError::Internal(error.into()))?;
+
+    Ok(CallToolResult::structured(value))
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateCards {
+    deck: String,
+    cards: Vec<NewCard>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct GetDueCards {
+    #[serde(default)]
+    deck: Option<String>,
+    #[serde(default)]
+    limit: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RecordReviews {
+    reviews: Vec<ReviewInput>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReviewInput {
+    card_id: u64,
+    grade: Grade,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SearchCards {
+    query: String,
+    #[serde(default)]
+    deck: Option<String>,
+    #[serde(default)]
+    limit: Option<u64>,
+}
+
+// TODO: used by add_public_deck, see below.
+// #[derive(Deserialize, JsonSchema)]
+// struct AddPublicDeck {
+//     slug: String,
+// }
+
+#[derive(Deserialize, JsonSchema)]
+struct TutorState {
+    #[serde(default)]
+    topic: Option<String>,
+    #[serde(flatten)]
+    progress: Progress,
+}
+
+#[tool_router]
+impl Server {
+    #[tool(
+        description = "Make flashcards from material in this conversation and save them to a named deck, creating the deck if needed.",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn create_cards(&self, Parameters(input): Parameters<CreateCards>) -> ToolResult {
+        if input.deck.trim().is_empty() {
+            return Err(invalid("Name the deck the cards go into."));
+        }
+        if input.cards.is_empty() || input.cards.len() > MOST_CARDS_PER_CALL {
+            return Err(invalid(format!(
+                "Send between 1 and {MOST_CARDS_PER_CALL} cards per call."
+            )));
+        }
+        if input.deck.chars().count() > LONGEST_NAME {
+            return Err(invalid(format!("A deck name may be up to {LONGEST_NAME} characters.")));
+        }
+        cards::check(&input.cards).map_err(invalid)?;
+
+        let deck = decks::find_or_create(&self.user, &input.deck).await?;
+        let created = cards::create(&deck, input.cards, CardSource::Mcp).await?;
+
+        output(json!({
+            "deck": { "id": deck.id, "name": deck.name },
+            "created": created.len(),
+            "card_ids": created.iter().map(|card| card.id).collect::<Vec<_>>(),
+        }))
+    }
+
+    #[tool(
+        description = "List the user's decks with how many cards each has and how many are due now.",
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn list_decks(&self) -> ToolResult {
+        output(json!({ "decks": study::decks(&self.user).await? }))
+    }
+
+    #[tool(
+        description = "Get the next batch of cards due for review, to quiz the user in chat.",
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn get_due_cards(&self, Parameters(input): Parameters<GetDueCards>) -> ToolResult {
+        let deck = match &input.deck {
+            Some(name) => Some(find_deck(&self.user, name).await?),
+            None => None,
+        };
+        let limit = input.limit.unwrap_or(DEFAULT_BATCH).clamp(1, LARGEST_BATCH);
+        let cards = study::due_cards(&self.user, deck.as_ref(), limit).await?;
+
+        output(json!({
+            "cards": cards,
+            "instructions": "Ask one card at a time and show only `question`. Reveal `answer` after the learner replies, then grade with record_reviews.",
+        }))
+    }
+
+    #[tool(
+        description = "Record how the user did on cards they just reviewed and reschedule them with FSRS. Send only grades the user actually earned.",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn record_reviews(&self, Parameters(input): Parameters<RecordReviews>) -> ToolResult {
+        if input.reviews.is_empty() || input.reviews.len() > MOST_CARDS_PER_CALL {
+            return Err(invalid(format!(
+                "Send between 1 and {MOST_CARDS_PER_CALL} reviews per call."
+            )));
+        }
+
+        let mut recorded = Vec::new();
+        let mut unknown_card_ids = Vec::new();
+
+        for review in input.reviews {
+            match reviews::record(&self.user, review.card_id, review.grade, CardSource::Mcp).await? {
+                Some(result) => recorded.push(result),
+                None => unknown_card_ids.push(review.card_id),
+            }
+        }
+
+        output(json!({ "recorded": recorded, "unknown_card_ids": unknown_card_ids }))
+    }
+
+    #[tool(
+        description = "Find the user's existing cards by text, to avoid duplicates before creating cards.",
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn search_cards(&self, Parameters(input): Parameters<SearchCards>) -> ToolResult {
+        let text = input.query.trim();
+
+        if text.is_empty() {
+            return Err(invalid("Say what to search for."));
+        }
+
+        let mut query = Card::query()
+            .filter(Card::user_id.eq(self.user.id))
+            .filter(Card::front.contains(text) | Card::back.contains(text))
+            .order_by(Card::id.desc())
+            .limit(input.limit.unwrap_or(DEFAULT_BATCH).clamp(1, LARGEST_BATCH));
+
+        if let Some(name) = &input.deck {
+            query = query.filter(Card::deck_id.eq(find_deck(&self.user, name).await?.id));
+        }
+
+        let cards = query.get().await?;
+
+        output(json!({ "cards": cards }))
+    }
+
+    // TODO: add_public_deck is off in core: one learner has no one to share decks with. Bring it back
+    // pulling decks from the liquidsrs.com library.
+    // #[tool(
+    //     description = "Copy a pre-built public deck into the user's account.",
+    //     annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+    // )]
+    // async fn add_public_deck(&self, Parameters(input): Parameters<AddPublicDeck>) -> ToolResult {
+    //     let Some(public_deck) = PublicDeck::first_where(PublicDeck::slug.eq(input.slug.trim())).await? else {
+    //         let available = PublicDeck::query()
+    //             .order_by(PublicDeck::slug)
+    //             .limit(LARGEST_BATCH)
+    //             .pluck(PublicDeck::slug)
+    //             .await?;
+    //
+    //         return Err(invalid(format!(
+    //             "There is no public deck `{}`. Available: {}.",
+    //             input.slug,
+    //             available.join(", ")
+    //         )));
+    //     };
+    //
+    //     let deck = public_decks::add_to_account(&self.user, &public_deck).await?;
+    //     let cards = deck.cards().count().await?;
+    //
+    //     output(json!({ "deck": { "id": deck.id, "name": deck.name }, "cards": cards }))
+    // }
+
+    #[tool(
+        description = "Summarize the user's study: streak, retention, reviews, what is due and which cards are slipping.",
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn study_summary(&self) -> ToolResult {
+        output(study::summary(&self.user).await?)
+    }
+
+    #[tool(
+        description = "Read or update the tutor skill map for a topic. With only `topic` it returns the saved map, and with no arguments it lists every topic. Send `subskills` to save levels, and `cards` to turn misses or newly mastered subskills into flashcards.",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn tutor_state(&self, Parameters(input): Parameters<TutorState>) -> ToolResult {
+        let Some(topic) = input.topic.as_deref().map(str::trim).filter(|topic| !topic.is_empty()) else {
+            let topics = self
+                .user
+                .skill_maps()
+                .order_by(SkillMap::updated_at.desc())
+                .get()
+                .await?;
+
+            return output(json!({ "skill_maps": topics }));
+        };
+
+        let progress = input.progress;
+        let is_read = progress.subskills.is_empty()
+            && progress.cards.is_empty()
+            && progress.notes.is_none()
+            && progress.target_level.is_none();
+
+        if is_read {
+            return output(json!({ "skill_map": tutor::find(&self.user, topic).await? }));
+        }
+        if progress.cards.len() > MOST_CARDS_PER_CALL || progress.subskills.len() > MOST_CARDS_PER_CALL {
+            return Err(invalid(format!(
+                "Send at most {MOST_CARDS_PER_CALL} cards and {MOST_CARDS_PER_CALL} subskills."
+            )));
+        }
+        cards::check(&progress.cards).map_err(invalid)?;
+
+        let too_long = topic.chars().count() > LONGEST_NAME
+            || progress
+                .notes
+                .as_ref()
+                .is_some_and(|notes| notes.len() > cards::LONGEST_TEXT)
+            || progress.subskills.iter().any(|subskill| {
+                subskill.name.chars().count() > LONGEST_NAME
+                    || subskill
+                        .notes
+                        .as_ref()
+                        .is_some_and(|notes| notes.len() > cards::LONGEST_TEXT)
+            });
+
+        if too_long {
+            return Err(invalid(format!(
+                "Topics and subskill names may be up to {LONGEST_NAME} characters, and notes up to {} characters.",
+                cards::LONGEST_TEXT
+            )));
+        }
+        if progress
+            .subskills
+            .iter()
+            .any(|subskill| subskill.name.trim().is_empty())
+        {
+            return Err(invalid("Every subskill needs a name."));
+        }
+
+        output(tutor::save(&self.user, topic, progress).await?)
+    }
+}
+
+async fn find_deck(user: &User, name: &str) -> Result<Deck, ToolError> {
+    Deck::first_where(Deck::user_id.eq(user.id) & Deck::name.eq(name.trim()))
+        .await?
+        .ok_or_else(|| {
+            invalid(format!(
+                "The user has no deck named `{name}`. Call list_decks to see their decks."
+            ))
+        })
+}

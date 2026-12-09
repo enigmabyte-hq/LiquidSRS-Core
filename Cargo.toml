@@ -1,0 +1,34 @@
+[package]
+name = "liquidsrs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "AGPL-3.0-only"
+repository = "https://github.com/enigmabyte-hq/LiquidSRS-Core"
+publish = false
+
+# Keep `app` as the library name when renaming the package.
+[lib]
+name = "app"
+
+[dependencies]
+csv = "1.4.0"
+fsrs = "7"
+hex = "0.4.3"
+laravel-rust = { version = "0.3", features = ["database-postgres", "opentelemetry"] }
+mimalloc = "0.1"
+rmcp = { version = "3.12.1", features = ["server", "macros", "transport-streamable-http-server"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+tracing = "0.1"
+
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

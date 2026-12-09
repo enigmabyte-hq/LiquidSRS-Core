@@ -1,0 +1,98 @@
+//! The files AI agents and crawlers look for at well-known addresses.
+
+use laravel::http::header;
+use laravel::prelude::*;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::support::agents::{self, MCP_PATH, base_url};
+
+const TUTOR_SKILL: &str = include_str!("../../../skills/liquidsrs-tutor/SKILL.md");
+
+const TOOLS: [&str; 7] = [
+    "create_cards",
+    "list_decks",
+    "get_due_cards",
+    "record_reviews",
+    "search_cards",
+    // TODO: "add_public_deck", off in core for now.
+    "study_summary",
+    "tutor_state",
+];
+
+fn text(content_type: &'static str, body: String) -> Response {
+    ([(header::CONTENT_TYPE, content_type)], body).into_response()
+}
+
+pub async fn llms() -> Response {
+    agents::markdown(agents::about())
+}
+
+pub async fn server_card() -> Response {
+    let base = base_url();
+
+    Json(json!({
+        "$schema": "https://static.modelcontextprotocol.io/schemas/mcp-server-card/v1.json",
+        "version": "1.0",
+        "serverInfo": { "name": "liquidsrs", "title": "LiquidSRS", "version": env!("CARGO_PKG_VERSION") },
+        "description": "Create, review and schedule spaced-repetition flashcards, and save tutoring progress.",
+        "documentationUrl": format!("{base}/llms.txt"),
+        "transport": { "type": "streamable-http", "endpoint": format!("{base}{MCP_PATH}") },
+        "authentication": {
+            "required": true,
+            "schemes": ["bearer"],
+            "description": "A personal access token.",
+        },
+        "capabilities": { "tools": { "listChanged": false } },
+        "tools": TOOLS.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+pub async fn skills() -> Response {
+    let base = base_url();
+    let digest = hex::encode(Sha256::digest(TUTOR_SKILL.as_bytes()));
+
+    Json(json!({
+        "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+        "skills": [{
+            "name": "liquidsrs-tutor",
+            "type": "skill-md",
+            "description": "Socratic tutoring to mastery that saves its skill map in LiquidSRS and turns misses into flashcards.",
+            "url": format!("{base}/.well-known/agent-skills/liquidsrs-tutor/SKILL.md"),
+            "digest": format!("sha256:{digest}"),
+        }],
+    }))
+    .into_response()
+}
+
+pub async fn tutor_skill() -> Response {
+    text("text/markdown; charset=utf-8", TUTOR_SKILL.to_owned())
+}
+
+pub async fn api_catalog() -> Response {
+    let base = base_url();
+    let catalog = json!({
+        "linkset": [{
+            "anchor": format!("{base}{MCP_PATH}"),
+            "service-desc": [{ "href": format!("{base}/.well-known/mcp/server-card.json"), "type": "application/json" }],
+            "service-doc": [{ "href": format!("{base}/llms.txt"), "type": "text/markdown" }],
+        }],
+    });
+
+    text("application/linkset+json", catalog.to_string())
+}
+
+/// There is no OAuth authorization server yet, so this names none. Assistants authenticate with a
+/// personal bearer token.
+pub async fn protected_resource() -> Response {
+    let base = base_url();
+
+    Json(json!({
+        "resource": format!("{base}{MCP_PATH}"),
+        "resource_name": "LiquidSRS",
+        "bearer_methods_supported": ["header"],
+        "resource_documentation": format!("{base}/llms.txt"),
+    }))
+    .into_response()
+}
