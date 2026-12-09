@@ -51,3 +51,53 @@ async fn it_refuses_something_that_is_not_an_email_address(app: Application) -> 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn tokens_are_listed_and_a_revoked_one_stops_working(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (claude, plain_text) = ApiToken::issue(&user, "Claude").await?;
+    ApiToken::issue(&user, "Cursor").await?;
+
+    app.command_args(["tokens:list", user.email.as_str()])
+        .await
+        .assert_successful()
+        .assert_output_contains("Claude")
+        .assert_output_contains("Cursor")
+        .assert_output_contains("never");
+
+    let id = claude.id.to_string();
+    app.command_args(["tokens:revoke", user.email.as_str(), id.as_str()])
+        .await
+        .assert_successful();
+
+    assert_eq!(user.api_tokens().count().await?, 1);
+    app.post("/mcp")
+        .token(&plain_text)
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+        .header("accept", "application/json, text/event-stream")
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_learner_cannot_revoke_someone_elses_token(app: Application) -> laravel::Result<()> {
+    let ada = User::factory().create().await?;
+    let grace = User::factory().create().await?;
+    let (token, _) = ApiToken::issue(&grace, "Claude").await?;
+    let id = token.id.to_string();
+
+    app.command_args(["tokens:revoke", ada.email.as_str(), id.as_str()])
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("has no token");
+    app.command("tokens:list nobody@example.com")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("no learner");
+
+    assert_eq!(grace.api_tokens().count().await?, 1);
+
+    Ok(())
+}

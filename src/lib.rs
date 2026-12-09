@@ -9,6 +9,8 @@ pub mod routes;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod support;
+/// For tests. `configure` refreshes the database it points at.
+#[doc(hidden)]
 pub mod testing;
 
 pub use app::{configure, create};

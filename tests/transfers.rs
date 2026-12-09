@@ -192,3 +192,31 @@ async fn a_row_that_breaks_the_card_rules_stops_the_whole_import(app: Applicatio
     assert_eq!(error.status(), 422);
     assert_eq!(transfers::export_csv(&deck).await.unwrap(), "front,back,kind\n");
 }
+
+/// A cell that starts with a formula character is exported behind a `'` and imported without it.
+#[laravel::test]
+async fn cells_starting_with_formula_characters_round_trip(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let deck = decks::find_or_create(&user, "Formulas").await.unwrap();
+    let copy = decks::find_or_create(&user, "Copy").await.unwrap();
+
+    transfers::import_csv(&deck, "=1+1,+1\n@home,-ing\nplain,'quoted\n")
+        .await
+        .unwrap();
+    let exported = transfers::export_csv(&deck).await.unwrap();
+
+    assert_eq!(
+        exported_rows(&exported),
+        [
+            ["'=1+1", "'+1", "basic"],
+            ["'@home", "'-ing", "basic"],
+            ["plain", "'quoted", "basic"],
+        ]
+        .map(|row| row.map(str::to_owned))
+    );
+
+    transfers::import_csv(&copy, &exported).await.unwrap();
+
+    assert_eq!(transfers::export_csv(&copy).await.unwrap(), exported);
+}

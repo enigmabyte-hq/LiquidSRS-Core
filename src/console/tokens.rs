@@ -1,3 +1,4 @@
+use laravel::auth::UserProvider;
 use laravel::console::{Console, command};
 use laravel::model::create;
 
@@ -35,4 +36,88 @@ pub async fn create_token(
     console.success(format!("Created token `{name}` for {email}. It won't be shown again."));
 
     Ok(0)
+}
+
+/// List a learner's tokens, newest first, with when each was last used.
+#[command("tokens:list")]
+pub async fn list_tokens(
+    /// The learner's email address.
+    email: String,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(user) = learner(&email, console).await? else {
+        return Ok(1);
+    };
+
+    let tokens = database_scope::within(Some(&user), async || {
+        user.api_tokens().order_by(ApiToken::id.desc()).get().await
+    })
+    .await?;
+
+    if tokens.is_empty() {
+        console.info(format!("{} has no tokens.", user.email));
+
+        return Ok(0);
+    }
+
+    let rows: Vec<[String; 4]> = tokens
+        .iter()
+        .map(|token| {
+            [
+                token.id.to_string(),
+                token.name.clone(),
+                token.created_at.to_string(),
+                token
+                    .last_used_at
+                    .map_or_else(|| "never".to_owned(), |used| used.to_string()),
+            ]
+        })
+        .collect();
+
+    console.table(["ID", "Name", "Created", "Last used"], rows);
+
+    Ok(0)
+}
+
+/// Revoke one of a learner's tokens by the ID `tokens:list` shows.
+#[command("tokens:revoke")]
+pub async fn revoke_token(
+    /// The learner's email address.
+    email: String,
+    /// The token's ID.
+    id: u64,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(user) = learner(&email, console).await? else {
+        return Ok(1);
+    };
+
+    let revoked = database_scope::within(Some(&user), async || {
+        ApiToken::query()
+            .filter(ApiToken::id.eq(id) & ApiToken::user_id.eq(user.id))
+            .delete()
+            .await
+    })
+    .await?;
+
+    if revoked == 0 {
+        console.error(format!("{} has no token {id}.", user.email));
+
+        return Ok(1);
+    }
+
+    console.success(format!("Revoked token {id} for {}.", user.email));
+
+    Ok(0)
+}
+
+async fn learner(email: &str, console: &mut Console) -> laravel::Result<Option<User>> {
+    let email = email.trim().to_lowercase();
+    let user = accounts::Users.find_for_login(&email).await?;
+
+    if user.is_none() {
+        console.error(format!("There is no learner `{email}`."));
+    }
+
+    Ok(user)
 }

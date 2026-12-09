@@ -1,4 +1,5 @@
 use laravel::context::Context;
+use laravel::http::StatusCode;
 use rmcp::handler::server::tool::{IntoCallToolResult, ToolCallContext};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -22,6 +23,7 @@ const MOST_CARDS_PER_CALL: usize = 100;
 const LONGEST_NAME: usize = 120;
 const DEFAULT_BATCH: u64 = 10;
 const LARGEST_BATCH: u64 = 50;
+const LONGEST_QUERY: usize = 500;
 
 const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app. Use create_cards to save \
 what they are learning, get_due_cards to quiz them one card at a time (show the question, wait for their \
@@ -88,9 +90,14 @@ pub enum ToolError {
     Internal(laravel::Error),
 }
 
+/// An action refuses input it can't take with a 422 and a message meant for whoever sent it.
 impl From<laravel::Error> for ToolError {
     fn from(error: laravel::Error) -> Self {
-        Self::Internal(error)
+        if error.status() == StatusCode::UNPROCESSABLE_ENTITY {
+            Self::Invalid(error.to_string())
+        } else {
+            Self::Internal(error)
+        }
     }
 }
 
@@ -257,6 +264,9 @@ impl Server {
 
         if text.is_empty() {
             return Err(invalid("Say what to search for."));
+        }
+        if text.chars().count() > LONGEST_QUERY {
+            return Err(invalid(format!("A search may be up to {LONGEST_QUERY} characters.")));
         }
 
         let mut query = Card::query()

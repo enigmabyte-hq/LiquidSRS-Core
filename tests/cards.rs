@@ -2,7 +2,7 @@
 
 mod common;
 
-use app::actions::cards::{self, LONGEST_HTML, LONGEST_TEXT, NewCard};
+use app::actions::cards::{self, LONGEST_HTML, LONGEST_TEXT, MOST_CARDS_PER_BATCH, MOST_DELETIONS_PER_NOTE, NewCard};
 use app::models::CardKind;
 use app::support::cloze;
 use laravel::testing::prelude::*;
@@ -10,7 +10,7 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, samples};
+use common::{call, learner, refused, samples, try_call};
 
 /// A length near one of the limits, or anywhere below them.
 fn length_near(limit: usize) -> impl Strategy<Value = usize> {
@@ -203,4 +203,64 @@ async fn notes_become_the_cards_their_kind_promises(app: Application) {
             assert_eq!(&got, expected, "deck {deck} after {batches:#?}");
         }
     }
+}
+
+fn note_of(kind: CardKind, front: String, back: String) -> NewCard {
+    NewCard {
+        kind,
+        front,
+        back,
+        html: None,
+    }
+}
+
+fn deletions(count: u32) -> String {
+    (1..=count).map(|index| format!("{{{{c{index}::x}}}}")).collect()
+}
+
+/// A cloze note becomes a card per deletion, so a note has a deletion limit and a batch a card limit.
+#[test]
+fn notes_and_batches_may_make_up_to_their_card_limits() {
+    let cloze = |count: usize| note_of(CardKind::Cloze, deletions(count as u32), String::new());
+    let basic = |count: usize| vec![note_of(CardKind::Basic, "a".to_owned(), String::new()); count];
+    let reverse = |count: usize| vec![note_of(CardKind::Reverse, "a".to_owned(), "b".to_owned()); count];
+
+    assert!(cards::check(&[cloze(MOST_DELETIONS_PER_NOTE)]).is_ok());
+    assert!(
+        cards::check(&[cloze(MOST_DELETIONS_PER_NOTE + 1)])
+            .unwrap_err()
+            .contains("deletions")
+    );
+
+    assert!(cards::check(&basic(MOST_CARDS_PER_BATCH)).is_ok());
+    assert!(
+        cards::check(&basic(MOST_CARDS_PER_BATCH + 1))
+            .unwrap_err()
+            .contains("cards")
+    );
+    assert!(cards::check(&reverse(MOST_CARDS_PER_BATCH / 2)).is_ok());
+    assert!(cards::check(&reverse(MOST_CARDS_PER_BATCH / 2 + 1)).is_err());
+
+    let clozes = vec![cloze(MOST_DELETIONS_PER_NOTE); MOST_CARDS_PER_BATCH / MOST_DELETIONS_PER_NOTE];
+    assert!(cards::check(&clozes).is_ok());
+    assert!(cards::check(&[clozes, basic(1)].concat()).is_err());
+}
+
+/// A call over the batch's card limit makes no cards and no deck.
+#[laravel::test]
+async fn a_call_over_the_card_limit_is_refused_whole(app: Application) {
+    let (user, token) = learner().await;
+    let note = json!({ "kind": "cloze", "front": deletions(MOST_DELETIONS_PER_NOTE as u32) });
+    let notes: Vec<Value> = std::iter::repeat_n(note, 100).collect();
+
+    let result = try_call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Spanish", "cards": notes }),
+    )
+    .await;
+
+    assert!(refused(&result), "{result}");
+    assert_eq!(user.decks().count().await.unwrap(), 0);
 }

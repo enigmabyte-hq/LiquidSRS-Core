@@ -131,3 +131,29 @@ async fn accounts_and_learners_data_are_out_of_each_others_reach(_app: Applicati
 
     Ok(())
 }
+
+/// A route an application adds to the API, reporting the database role it runs as.
+async fn role() -> laravel::Result<String> {
+    Ok(db::query!("SELECT current_user::text")
+        .scalar::<String>()
+        .await?
+        .unwrap_or_default())
+}
+
+fn app_with_an_api_route() -> Application {
+    app::testing::configure()
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.get("/role", role);
+            });
+        })
+        .create()
+}
+
+#[laravel::test(app = app_with_an_api_route)]
+async fn api_routes_run_as_the_restricted_role(app: Application) {
+    let response = app.get("/api/v1/role").await;
+
+    response.assert_ok();
+    assert_eq!(response.text(), "app_liquidsrs");
+}
