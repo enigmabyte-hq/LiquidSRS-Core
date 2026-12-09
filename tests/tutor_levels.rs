@@ -1,0 +1,346 @@
+//! The tutor's subskill rows: level history, diagnostic levels, cards linked to subskills and
+//! credited when a level passes them, and concepts and areas that link topics.
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
+use proptest::prelude::*;
+use serde_json::Value;
+
+use common::{call, learner, refused, samples, try_call};
+
+const NAMES: [&str; 3] = ["Ownership", "ownership", " Borrowing "];
+const SOURCES: [Option<&str>; 4] = [None, Some("diagnostic"), Some("session"), Some("review")];
+
+fn subskill<'a>(saved: &'a Value, name: &str) -> &'a Value {
+    saved["subskills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|subskill| subskill["name"].as_str().unwrap().eq_ignore_ascii_case(name.trim()))
+        .unwrap_or_else(|| panic!("no {name} in {saved}"))
+}
+
+#[derive(Clone, Debug, Default)]
+struct Row {
+    level: u8,
+    diagnosed: Option<u8>,
+    history: Vec<(u8, &'static str)>,
+}
+
+#[laravel::test]
+async fn levels_and_their_history_agree_with_the_model(app: Application) {
+    let reports = prop::collection::vec(
+        (
+            prop::sample::select(NAMES.to_vec()),
+            0u8..=7,
+            prop::sample::select(SOURCES.to_vec()),
+        ),
+        1..10,
+    );
+
+    for reports in samples(reports) {
+        app.travel(1.minutes());
+
+        let (_, token) = learner().await;
+        let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+
+        for &(name, level, source) in &reports {
+            let level_sent = level;
+            let level = level.min(5);
+            let saved = call(
+                &app,
+                &token,
+                "tutor_state",
+                json!({ "topic": "Rust", "subskills": [{ "name": name, "level": level_sent, "source": source }] }),
+            )
+            .await;
+
+            let key = name.trim().to_ascii_lowercase();
+            let is_new = !rows.contains_key(&key);
+            let row = rows.entry(key).or_default();
+
+            if is_new || row.level != level || source.is_some() {
+                row.history.push((level, source.unwrap_or("session")));
+            }
+            row.level = level;
+            if source == Some("diagnostic") {
+                row.diagnosed = Some(level);
+            }
+
+            let got = subskill(&saved, name);
+            let history: Vec<(u8, &str)> = got["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|change| {
+                    (
+                        change["level"].as_u64().unwrap() as u8,
+                        change["source"].as_str().unwrap(),
+                    )
+                })
+                .collect();
+
+            assert_eq!(got["level"], row.level, "{reports:?}");
+            assert_eq!(got["diagnosed_level"], json!(row.diagnosed), "{reports:?}");
+            assert_eq!(history, row.history, "{reports:?}");
+            assert_eq!(!got["mastered_at"].is_null(), row.level >= 4, "{reports:?}");
+            assert_eq!(saved["subskills"].as_array().unwrap().len(), rows.len(), "{reports:?}");
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Credit {
+    cards: Vec<(Option<u8>, bool)>,
+    before: u8,
+    after: u8,
+    source: Option<&'static str>,
+}
+
+fn credits() -> impl Strategy<Value = Credit> {
+    (
+        prop::collection::vec((prop::option::of(1u8..=5), any::<bool>()), 1..7),
+        0u8..=5,
+        0u8..=5,
+        prop::sample::select(SOURCES.to_vec()),
+    )
+        .prop_map(|(cards, before, after, source)| Credit {
+            cards,
+            before,
+            after,
+            source,
+        })
+}
+
+#[laravel::test]
+async fn raising_a_level_credits_the_new_and_due_cards_it_passes(app: Application) {
+    for case in samples(credits()) {
+        app.travel(1.minutes());
+
+        let (_, token) = learner().await;
+        let cards: Vec<Value> = case
+            .cards
+            .iter()
+            .enumerate()
+            .map(|(index, (level, _))| {
+                json!({ "front": format!("Q{index}"), "back": "A", "subskill": "closures", "level": level })
+            })
+            .collect();
+        let first = call(
+            &app,
+            &token,
+            "tutor_state",
+            json!({ "topic": "Rust", "subskills": [{ "name": "Closures", "level": case.before }], "cards": cards }),
+        )
+        .await;
+        assert_eq!(
+            first["cards_credited"], 0,
+            "cards made in the same save aren't credited: {case:?}"
+        );
+
+        let subskill_id = subskill(&first, "Closures")["id"].clone();
+        let made = call(&app, &token, "get_due_cards", json!({ "subskill_id": subskill_id })).await;
+        let ids: Vec<u64> = made["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|card| card["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids.len(), case.cards.len(), "{case:?}");
+
+        let reviewed: Vec<Value> = ids
+            .iter()
+            .zip(&case.cards)
+            .filter(|(_, (_, reviewed))| *reviewed)
+            .map(|(id, _)| json!({ "card_id": id, "grade": "good" }))
+            .collect();
+        if !reviewed.is_empty() {
+            call(&app, &token, "record_reviews", json!({ "reviews": reviewed })).await;
+        }
+
+        let saved = call(
+            &app,
+            &token,
+            "tutor_state",
+            json!({ "topic": "Rust", "subskills": [{ "name": "closures", "level": case.after, "source": case.source }] }),
+        )
+        .await;
+
+        let placed = matches!(case.source, Some("diagnostic" | "review"));
+        let passes = |level: &Option<u8>| level.is_some_and(|level| level <= case.after);
+        let credited: Vec<bool> = case
+            .cards
+            .iter()
+            .map(|(level, reviewed)| (case.after > case.before || placed) && !reviewed && passes(level))
+            .collect();
+        let still_new = case
+            .cards
+            .iter()
+            .zip(&credited)
+            .filter(|((_, reviewed), credited)| !reviewed && !**credited)
+            .count();
+
+        assert_eq!(
+            saved["cards_credited"],
+            credited.iter().filter(|c| **c).count(),
+            "{case:?}"
+        );
+
+        let round = call(&app, &token, "get_due_cards", json!({ "subskill_id": subskill_id })).await;
+        assert_eq!(round["cards"].as_array().unwrap().len(), still_new, "{case:?}");
+        assert_eq!(
+            round["new_cards_left_today"],
+            20 - reviewed.len() - still_new,
+            "credited cards don't use up the day's new cards: {case:?}"
+        );
+
+        let stats = &subskill(&saved, "Closures")["cards"];
+        assert_eq!(stats["total"], case.cards.len(), "{case:?}");
+        assert_eq!(stats["new"], still_new, "{case:?}");
+        assert_eq!(stats["due"], 0, "{case:?}");
+        assert!(stats["retention"].is_null(), "first reviews aren't recalls: {case:?}");
+    }
+}
+
+#[laravel::test]
+async fn concepts_and_areas_link_what_the_learner_knows_across_topics(app: Application) {
+    let (_, token) = learner().await;
+
+    call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({
+            "topic": "PHP",
+            "areas": ["Programming"],
+            "subskills": [{ "name": "Closures in PHP", "level": 4, "concept": "Closures" }],
+        }),
+    )
+    .await;
+    call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Algorithms", "areas": ["Math", "Computer science", " math "] }),
+    )
+    .await;
+
+    let rust = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "areas": ["programming"] }),
+    )
+    .await;
+    let related: Vec<&str> = rust["related"]["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|topic| topic["topic"].as_str().unwrap())
+        .collect();
+    assert_eq!(related, ["PHP"]);
+    assert_eq!(rust["related"]["topics"][0]["strongest"][0]["concept"], "Closures");
+    assert_eq!(
+        rust["related"]["concepts"],
+        json!([{ "name": "Closures", "level": 4, "topics": ["PHP"] }])
+    );
+
+    let rust = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "subskills": [{ "name": "Closures in Rust", "level": 1, "concept": "closures" }] }),
+    )
+    .await;
+    assert_eq!(subskill(&rust, "Closures in Rust")["concept"], "Closures");
+    assert_eq!(
+        subskill(&rust, "Closures in Rust")["known_elsewhere"],
+        json!([{ "topic": "PHP", "subskill": "Closures in PHP", "level": 4 }])
+    );
+
+    let discrete = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Discrete math", "areas": ["Math"] }),
+    )
+    .await;
+    assert_eq!(discrete["related"]["topics"][0]["topic"], "Algorithms");
+    assert_eq!(discrete["related"]["topics"].as_array().unwrap().len(), 1);
+
+    let listed = call(&app, &token, "tutor_state", json!({})).await;
+    let algorithms = listed["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|topic| topic["topic"] == "Algorithms")
+        .unwrap();
+    assert_eq!(algorithms["areas"], json!(["Math", "Computer science"]));
+
+    let read = call(&app, &token, "tutor_state", json!({ "topic": "Go" })).await;
+    assert!(read["skill_map"].is_null());
+    assert_eq!(read["related"]["concepts"][0]["name"], "Closures");
+}
+
+#[laravel::test]
+async fn cards_must_name_a_subskill_on_the_map(app: Application) {
+    let (_, token) = learner().await;
+
+    let unknown = try_call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "cards": [{ "front": "Q", "back": "A", "subskill": "Lifetimes" }] }),
+    )
+    .await;
+    assert!(refused(&unknown), "{unknown}");
+
+    let areas: Vec<String> = (0..11).map(|index| format!("Area {index}")).collect();
+    let too_many = try_call(&app, &token, "tutor_state", json!({ "topic": "Rust", "areas": areas })).await;
+    assert!(refused(&too_many), "{too_many}");
+
+    let listed = call(&app, &token, "tutor_state", json!({})).await;
+    assert_eq!(listed["topics"], json!([]), "nothing is saved from a refused call");
+}
+
+#[laravel::test]
+async fn retention_counts_the_learners_own_recalls(app: Application) {
+    let (_, token) = learner().await;
+
+    let saved = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({
+            "topic": "Rust",
+            "subskills": [{ "name": "Traits", "level": 1 }],
+            "cards": [{ "front": "Q", "back": "A", "subskill": "Traits", "level": 2 }],
+        }),
+    )
+    .await;
+    let subskill_id = subskill(&saved, "Traits")["id"].clone();
+    let round = call(&app, &token, "get_due_cards", json!({ "subskill_id": subskill_id })).await;
+    let card_id = round["cards"][0]["id"].clone();
+
+    for grade in ["good", "again", "good"] {
+        call(
+            &app,
+            &token,
+            "record_reviews",
+            json!({ "reviews": [{ "card_id": card_id, "grade": grade }] }),
+        )
+        .await;
+        app.travel(30.days());
+    }
+
+    let read = call(&app, &token, "tutor_state", json!({ "topic": "Rust" })).await;
+    let stats = &subskill(&read, "Traits")["cards"];
+
+    assert_eq!(stats["retention"], 0.5);
+    assert_eq!(stats["lapses"], 1);
+    assert_eq!(stats["due"], 1);
+}

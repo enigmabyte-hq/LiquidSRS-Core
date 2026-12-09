@@ -129,7 +129,7 @@ async fn check_room(deck: &Deck, making: usize) -> laravel::Result<()> {
     Ok(())
 }
 
-fn cards_made(note: &NewCard) -> usize {
+pub fn cards_made(note: &NewCard) -> usize {
     match note.kind {
         CardKind::Reverse => 2,
         CardKind::Cloze => cloze::indexes(note.front.trim()).len().max(1),
