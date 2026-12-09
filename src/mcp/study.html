@@ -480,7 +480,7 @@ h2 { font-size: 26px; line-height: 1.2; }
     let interacted = false;
     const startSession = (data) => {
         const cards = Array.isArray(data.cards) ? data.cards : [];
-        session = { cards, deck: (toolInput && toolInput.deck) || null, index: 0, revealed: false, graded: [] };
+        session = { cards, deck: (toolInput && toolInput.deck) || null, index: 0, revealed: false, graded: [], moreWaiting: data.more_waiting === true };
         if (cards.length === 0) return nothingDue();
         showCard();
     };
@@ -520,8 +520,7 @@ h2 { font-size: 26px; line-height: 1.2; }
         const custom = typeof card.html === "string" && card.html.length > 0;
         const isNew = card.reps === 0;
 
-        const track = el("div", { class: "track", "aria-hidden": "true" }, cards.map((_, i) =>
-            el("span", { class: i < graded.length ? GRADES[graded[i] - 1].key : (i === index ? "now" : "") })));
+        const track = progressTrack(cards.length, graded, index);
 
         const body = custom
             ? [cardFrame(card, revealed ? "answer" : "question")]
@@ -574,6 +573,14 @@ h2 { font-size: 26px; line-height: 1.2; }
         if (session.index >= session.cards.length) return finishSession();
         showCard();
     };
+    // Long rounds get one smooth bar; short ones a segment per card, colored by its grade.
+    const progressTrack = (total, graded, index) => {
+        if (total > 30) {
+            return el("div", { class: "meter", "aria-hidden": "true" }, el("i", { style: `width:${Math.round((graded.length / total) * 100)}%` }));
+        }
+        return el("div", { class: "track", "aria-hidden": "true" }, Array.from({ length: total }, (_, i) =>
+            el("span", { class: i < graded.length ? GRADES[graded[i] - 1].key : (i === index ? "now" : "") })));
+    };
     const tally = () => GRADES.map((grade) => ({ ...grade, count: session.graded.filter((g) => g === grade.number).length }));
     const tellModel = () => {
         const parts = tally().filter((g) => g.count > 0).map((g) => `${g.text.toLowerCase()} ${g.count}`).join(", ");
@@ -606,16 +613,18 @@ h2 { font-size: 26px; line-height: 1.2; }
 
         render(
             masthead(session.deck, plural(total, "card")),
-            el("div", { class: "track", "aria-hidden": "true" }, session.graded.map((g) => el("span", { class: GRADES[g - 1].key }))),
+            progressTrack(total, session.graded, total),
             el("div", { class: "card done" }, [
                 el("div", { class: "score" }, [ring(total ? remembered / total : 0), el("span", {}, [String(percent), el("small", { text: "%" })])]),
                 el("h2", { text: heading }),
-                el("p", { class: "lede", text: `You remembered ${remembered} of ${plural(total, "card")}. Each one is rescheduled for when you're about to forget it.` }),
+                el("p", { class: "lede", text: `You remembered ${remembered} of ${plural(total, "card")}. Each one comes back just before you'd forget it.${session.moreWaiting ? "" : " That's everything for now."}` }),
                 el("div", { class: "chips" }, counts.filter((g) => g.count > 0).map((g) => el("span", { class: `chip ${g.key}`, text: `${g.text} ${g.count}` }))),
             ]),
             el("div", { class: "row" }, [
-                el("button", { class: "btn", type: "button", text: "See your progress", onclick: () => switchTo("study_summary", {}) }),
-                el("button", { class: "btn primary", type: "button", text: "Next round", onclick: () => switchTo("get_due_cards", toolInput || {}) }),
+                el("button", { class: "btn" + (session.moreWaiting ? "" : " primary"), type: "button", text: "See your progress", onclick: () => switchTo("study_summary", {}) }),
+                session.moreWaiting
+                    ? el("button", { class: "btn primary", type: "button", text: "Keep going", onclick: () => switchTo("get_due_cards", toolInput || {}) })
+                    : null,
             ]),
             ...footer(statusNode),
         );

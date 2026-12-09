@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use crate::config::limits::Limits;
 use crate::models::{Card, CardKind, CardState, Deck, Review, User};
 use crate::support::scheduling::{self, Intervals};
 
@@ -67,6 +68,103 @@ pub async fn due_cards(user: &User, deck: Option<&Deck>, limit: u64) -> laravel:
         .iter()
         .map(|state| StudyCard::new(&state.card, Some(state)))
         .collect())
+}
+
+/// Every due review first, oldest first, then never-studied cards, up to what's left of the day's
+/// allowance unless the learner chose another number.
+pub const MOST_CARDS_PER_ROUND: u64 = 200;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RoundSize {
+    /// How many due reviews the learner wants. All of them, up to the round's limit, when unset.
+    pub reviews: Option<u64>,
+    /// How many new cards the learner wants. What's left of the day's allowance when unset.
+    pub new_cards: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Round {
+    pub cards: Vec<StudyCard>,
+    /// Reviews due now, including any this round leaves for the next.
+    pub reviews_due: u64,
+    /// New cards the day's allowance still covers after this round.
+    pub new_cards_left_today: u64,
+    /// Whether another round would find cards, given the learner's choices.
+    pub more_waiting: bool,
+}
+
+pub async fn round(user: &User, deck: Option<&Deck>, size: RoundSize) -> laravel::Result<Round> {
+    let in_deck = || deck.map(|deck| Card::query().filter(Card::deck_id.eq(deck.id)).select_column(Card::id));
+    let due = || {
+        let query = CardState::query()
+            .filter(CardState::user_id.eq(user.id) & CardState::due_at.le(laravel::now()) & CardState::reps.gt(0));
+        match in_deck() {
+            Some(cards) => query.filter(CardState::card_id.is_in(cards)),
+            None => query,
+        }
+    };
+    let unstudied = || {
+        let query = CardState::query().filter(CardState::user_id.eq(user.id) & CardState::reps.eq(0));
+        match in_deck() {
+            Some(cards) => query.filter(CardState::card_id.is_in(cards)),
+            None => query,
+        }
+    };
+
+    let reviews_due = due().count().await?;
+    let review_limit = size.reviews.unwrap_or(reviews_due).min(MOST_CARDS_PER_ROUND);
+    let reviews = due()
+        .with(CardState::card)
+        .order_by(CardState::due_at)
+        .order_by(CardState::id)
+        .limit(review_limit)
+        .get()
+        .await?;
+
+    let allowance = laravel::config().section::<Limits>().new_cards_per_day;
+    let left_today = allowance.saturating_sub(new_cards_started_today(user).await?);
+    let new_limit = size
+        .new_cards
+        .unwrap_or(left_today)
+        .min(MOST_CARDS_PER_ROUND - reviews.len() as u64);
+    let unstudied_count = unstudied().count().await?;
+    let new_cards = if new_limit == 0 {
+        Vec::new()
+    } else {
+        unstudied()
+            .with(CardState::card)
+            .order_by(CardState::card_id)
+            .limit(new_limit)
+            .get()
+            .await?
+    };
+
+    let new_left_today = left_today.saturating_sub(new_cards.len() as u64);
+    let more_reviews = reviews_due > reviews.len() as u64 && size.reviews.is_none();
+    let more_new = unstudied_count > new_cards.len() as u64 && new_left_today > 0 && size.new_cards.is_none();
+
+    Ok(Round {
+        cards: reviews
+            .iter()
+            .chain(&new_cards)
+            .map(|state| StudyCard::new(&state.card, Some(state)))
+            .collect(),
+        reviews_due,
+        new_cards_left_today: new_left_today,
+        more_waiting: more_reviews || more_new,
+    })
+}
+
+/// A card's first review is the only one graded without a memory to recall from.
+async fn new_cards_started_today(user: &User) -> laravel::Result<u64> {
+    Review::query()
+        .filter(
+            Review::user_id.eq(user.id)
+                & Review::retrievability.is_null()
+                & Review::reviewed_at.ge(laravel::now().start_of_day()?),
+        )
+        .count()
+        .await
 }
 
 #[derive(db::FromRow)]

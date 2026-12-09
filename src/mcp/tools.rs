@@ -177,8 +177,12 @@ struct CreateCards {
 struct GetDueCards {
     #[serde(default)]
     deck: Option<String>,
+    /// How many due reviews the learner wants. Leave it out for all of them.
     #[serde(default)]
     limit: Option<u64>,
+    /// How many new cards the learner wants. Leave it out for what's left of their daily allowance.
+    #[serde(default)]
+    new_cards: Option<u64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -270,7 +274,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Get the next batch of cards due for review, to quiz the user in chat.",
+        description = "Get a study round: every card due for review, then new cards up to the learner's daily allowance. Pass `limit` or `new_cards` only when the learner asks for a number.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -279,11 +283,17 @@ impl Server {
             Some(name) => Some(find_deck(&self.user, name).await?),
             None => None,
         };
-        let limit = input.limit.unwrap_or(DEFAULT_BATCH).clamp(1, LARGEST_BATCH);
-        let cards = study::due_cards(&self.user, deck.as_ref(), limit).await?;
+        let size = study::RoundSize {
+            reviews: input.limit.map(|limit| limit.clamp(1, study::MOST_CARDS_PER_ROUND)),
+            new_cards: input.new_cards.map(|count| count.min(study::MOST_CARDS_PER_ROUND)),
+        };
+        let round = study::round(&self.user, deck.as_ref(), size).await?;
 
         output(json!({
-            "cards": cards,
+            "cards": round.cards,
+            "reviews_due": round.reviews_due,
+            "new_cards_left_today": round.new_cards_left_today,
+            "more_waiting": round.more_waiting,
             "instructions": "Ask one card at a time and show only `question`. Reveal `answer` after the learner replies, then grade with record_reviews.",
         }))
     }

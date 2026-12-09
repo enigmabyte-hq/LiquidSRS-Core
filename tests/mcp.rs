@@ -142,7 +142,13 @@ async fn cards_made_in_chat_can_be_quizzed_and_graded(app: Application) -> larav
     assert_eq!(decks["decks"][0]["cards"], 5);
     assert_eq!(decks["decks"][0]["due"], 5);
 
-    let due = call(&app, &token, "get_due_cards", json!({ "deck": "Biology", "limit": 2 })).await;
+    let due = call(
+        &app,
+        &token,
+        "get_due_cards",
+        json!({ "deck": "Biology", "new_cards": 2 }),
+    )
+    .await;
     let cards = due["cards"].as_array().unwrap();
     assert_eq!(cards.len(), 2);
     assert_eq!(cards[0]["question"], "Powerhouse of the cell?");
