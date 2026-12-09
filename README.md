@@ -49,8 +49,8 @@ depending on this crate and chaining onto `liquidsrs::configure()`.
   expire.
 - **Headers.** `/mcp` accepts only a bearer token and never a session cookie. Responses carry
   `X-Frame-Options`, `nosniff`, a referrer policy, a permissions policy, cross-origin opener and
-  resource policies, and a content security policy that runs scripts and styles only from this
-  origin or with a per-request nonce. Over HTTPS they also carry HSTS.
+  resource policies, and a content security policy that allows nothing, since the core serves no
+  pages. Over HTTPS they also carry HSTS.
 - **Safe defaults.** A missing `APP_ENV` means production, debug pages can't be turned on in
   production, and `.env.example` starts from the production values.
 - **Custom cards** hold HTML or SVG written by an assistant. The core stores it and never renders

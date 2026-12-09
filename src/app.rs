@@ -2,7 +2,7 @@ use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 
 use crate::config::database::ACCOUNTS;
-use crate::http::middleware::{add_security_headers, example_middleware, restrict_database_access, see_own_rows};
+use crate::http::middleware::{add_security_headers, example_middleware, restrict_database_access};
 use crate::routes;
 use crate::support::{accounts, credentials};
 
@@ -28,9 +28,6 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
-        .with_auth(|auth, _| {
-            auth.session::<accounts::Users>();
-        })
         .with_services(|app| {
             app.singleton(async |_| Ok(accounts::Users));
         })
@@ -48,9 +45,7 @@ pub fn configure() -> ApplicationBuilder {
                 .trust_proxies(["127.0.0.1/32", "::1/128"])
                 .append(add_security_headers);
             middleware.web(|web| {
-                web.prepend(restrict_database_access)
-                    .append(see_own_rows)
-                    .append(example_middleware);
+                web.prepend(restrict_database_access).append(example_middleware);
             });
         })
 }

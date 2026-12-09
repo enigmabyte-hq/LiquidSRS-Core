@@ -65,10 +65,8 @@ async fn responses_carry_security_headers(app: Application) {
         .assert_header_present("permissions-policy")
         .assert_header_missing("strict-transport-security");
 
-    let page = app.get("/").await;
-    let policy = page.header("content-security-policy").unwrap().to_owned();
-    assert!(policy.contains("default-src 'self'"));
-    assert!(policy.contains("script-src 'self' 'nonce-"));
-    assert!(!policy.contains("unsafe-inline"));
-    assert!(!policy.contains("unsafe-eval"));
+    app.get("/llms.txt").await.assert_header(
+        "content-security-policy",
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    );
 }
