@@ -47,6 +47,9 @@ pub fn configure() -> ApplicationBuilder {
             middleware.web(|web| {
                 web.prepend(restrict_database_access);
             });
+            middleware.api(|api| {
+                api.prepend(restrict_database_access);
+            });
         })
 }
 
