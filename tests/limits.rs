@@ -398,3 +398,53 @@ async fn a_search_may_be_up_to_five_hundred_characters(app: Application) {
     let too_long = try_call(&app, &token, "search_cards", json!({ "query": text(501, 'a') })).await;
     assert!(refused(&too_long), "{too_long}");
 }
+
+fn app_with_a_card_limit() -> Application {
+    app::testing::configure()
+        .with_envs([("MOST_CARDS_PER_LEARNER", "3")])
+        .create()
+}
+
+#[laravel::test(app = app_with_a_card_limit)]
+async fn a_learner_keeps_no_more_cards_than_the_server_allows(app: Application) {
+    let (user, token) = learner().await;
+    let cards = |count: usize| -> Value {
+        (0..count)
+            .map(|index| json!({ "front": format!("Card {index}") }))
+            .collect()
+    };
+
+    call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Spanish", "cards": cards(2) }),
+    )
+    .await;
+
+    let too_many = try_call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Spanish", "cards": cards(2) }),
+    )
+    .await;
+    assert!(refused(&too_many), "{too_many}");
+    assert!(too_many.to_string().contains("up to 3 cards"), "{too_many}");
+
+    call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Spanish", "cards": cards(1) }),
+    )
+    .await;
+    assert_eq!(
+        app::models::Card::query()
+            .filter(app::models::Card::user_id.eq(user.id))
+            .count()
+            .await
+            .unwrap(),
+        3
+    );
+}

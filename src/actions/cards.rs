@@ -3,6 +3,7 @@ use laravel::model::create;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::config::limits::Limits;
 use crate::models::{Card, CardKind, CardSource, CardState, Deck};
 use crate::support::cloze;
 
@@ -64,6 +65,7 @@ pub fn check(notes: &[NewCard]) -> Result<(), String> {
 /// note once per deletion. A batch that would make too many cards is refused whole.
 pub async fn create(deck: &Deck, notes: Vec<NewCard>, source: CardSource) -> laravel::Result<Vec<Card>> {
     check_batch(&notes).map_err(|message| laravel::abort_with(422, message))?;
+    check_room(deck, notes.iter().map(cards_made).sum()).await?;
 
     db::transaction(async |_| {
         let mut cards = Vec::new();
@@ -105,6 +107,22 @@ fn check_batch(notes: &[NewCard]) -> Result<(), String> {
         return Err(format!(
             "These notes would make {cards} cards, and one batch may make up to {MOST_CARDS_PER_BATCH}. \
 Send fewer notes."
+        ));
+    }
+
+    Ok(())
+}
+
+async fn check_room(deck: &Deck, making: usize) -> laravel::Result<()> {
+    let Some(most) = laravel::config().section::<Limits>().most_cards_per_learner else {
+        return Ok(());
+    };
+    let kept = Card::query().filter(Card::user_id.eq(deck.user_id)).count().await?;
+
+    if kept + making as u64 > most {
+        return Err(laravel::abort_with(
+            422,
+            format!("This account may keep up to {most} cards and has {kept}, so these {making} won't fit."),
         ));
     }
 
