@@ -1,8 +1,6 @@
 # CI for LiquidSRS. Every action is pinned to a full commit SHA; the tag in the comment is for
-# humans and Dependabot.
-#
-# Caching: only builds of `main` may WRITE the cache. Pull requests can read it and never save, so
-# a malicious PR can't poison what later runs restore.
+# humans and Dependabot. No cache, like the other enigmabyte-hq crates, so a pull request can't
+# poison what later runs restore.
 name: CI
 
 on:
@@ -47,8 +45,5 @@ jobs:
                   rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
                   rustup default "$RUST_VERSION"
             - run: cargo fmt --check
-            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-              with:
-                  save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
             - run: cargo clippy --locked --all-targets -- -D warnings
             - run: cargo test --locked

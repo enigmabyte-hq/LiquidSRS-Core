@@ -1,0 +1,7 @@
+# Mutation testing: `cargo mutants` changes the code one small piece at a time and expects a test
+# to fail each time. A mutation that survives is behaviour no test pins down.
+#
+# Run it with the version CI pins: cargo install --locked --version 27.1.0 cargo-mutants
+# The tests need PostgreSQL: set DATABASE_URL as for `cargo test`.
+timeout_multiplier = 3.0
+minimum_test_timeout = 120
