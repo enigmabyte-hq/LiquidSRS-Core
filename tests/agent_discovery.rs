@@ -26,7 +26,7 @@ async fn agents_can_discover_the_mcp_server_and_the_tutor_skill(app: Application
     let version = app.get("/api/v1/version").await;
     version.assert_ok();
     assert_eq!(version.json()["mcp"], "/mcp/v1");
-    assert_eq!(card.json()["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(card.json()["tools"].as_array().unwrap().len(), 7);
 
     let skills = app.get("/.well-known/agent-skills/index.json").await;
     skills.assert_ok();

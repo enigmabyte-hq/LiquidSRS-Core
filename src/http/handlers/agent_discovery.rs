@@ -9,13 +9,13 @@ use crate::support::agents::{self, MCP_PATH, base_url};
 
 const TUTOR_SKILL: &str = include_str!("../../../skills/liquidsrs-tutor/SKILL.md");
 
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 7] = [
     "create_cards",
     "list_decks",
     "get_due_cards",
     "record_reviews",
     "search_cards",
-    "add_public_deck",
+    // TODO: "add_public_deck", off in core for now.
     "study_summary",
     "tutor_state",
 ];

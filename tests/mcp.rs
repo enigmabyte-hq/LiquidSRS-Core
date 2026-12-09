@@ -1,5 +1,4 @@
-use app::models::{ApiToken, Card, CardState, PublicDeck, User};
-use app::seeders;
+use app::models::{ApiToken, CardState, User};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -90,7 +89,6 @@ async fn the_server_initializes_and_lists_its_eight_tools(app: Application) -> l
     assert_eq!(
         names,
         [
-            "add_public_deck",
             "create_cards",
             "get_due_cards",
             "list_decks",
@@ -314,51 +312,44 @@ async fn existing_cards_can_be_searched(app: Application) -> laravel::Result<()>
     Ok(())
 }
 
-#[laravel::test]
-async fn a_public_deck_is_copied_once(app: Application) -> laravel::Result<()> {
-    let (user, token) = learner().await?;
-    app.seed(seeders::public_decks).await;
-
-    let added = call(
-        &app,
-        &token,
-        "add_public_deck",
-        json!({ "slug": "mandarin-first-words" }),
-    )
-    .await;
-    assert_eq!(added["cards"], 20);
-
-    let again = call(
-        &app,
-        &token,
-        "add_public_deck",
-        json!({ "slug": "mandarin-first-words" }),
-    )
-    .await;
-    assert_eq!(again["deck"]["id"], added["deck"]["id"]);
-    assert_eq!(Card::query().filter(Card::user_id.eq(user.id)).count().await?, 20);
-
-    let public_deck = PublicDeck::first_where(PublicDeck::slug.eq("mandarin-first-words"))
-        .await?
-        .unwrap();
-    app.assert_database_has("decks", json!({ "user_id": user.id, "public_deck_id": public_deck.id }))
-        .await;
-
-    Ok(())
-}
+// TODO: add_public_deck is off in core: one learner has no one to share decks with. Bring it back
+// pulling decks from the liquidsrs.com library.
+// #[laravel::test]
+// async fn a_public_deck_is_copied_once(app: Application) -> laravel::Result<()> {
+//     let (user, token) = learner().await?;
+//     app.seed(seeders::public_decks).await;
+//
+//     let added = call(
+//         &app,
+//         &token,
+//         "add_public_deck",
+//         json!({ "slug": "mandarin-first-words" }),
+//     )
+//     .await;
+//     assert_eq!(added["cards"], 20);
+//
+//     let again = call(
+//         &app,
+//         &token,
+//         "add_public_deck",
+//         json!({ "slug": "mandarin-first-words" }),
+//     )
+//     .await;
+//     assert_eq!(again["deck"]["id"], added["deck"]["id"]);
+//     assert_eq!(Card::query().filter(Card::user_id.eq(user.id)).count().await?, 20);
+//
+//     let public_deck = PublicDeck::first_where(PublicDeck::slug.eq("mandarin-first-words"))
+//         .await?
+//         .unwrap();
+//     app.assert_database_has("decks", json!({ "user_id": user.id, "public_deck_id": public_deck.id }))
+//         .await;
+//
+//     Ok(())
+// }
 
 #[laravel::test]
 async fn an_invalid_tool_call_explains_itself(app: Application) -> laravel::Result<()> {
     let (_, token) = learner().await?;
-
-    let answer = rpc(
-        &app,
-        &token,
-        "tools/call",
-        json!({ "name": "add_public_deck", "arguments": { "slug": "nope" } }),
-    )
-    .await;
-    assert_eq!(answer["result"]["isError"], true);
 
     let answer = rpc(
         &app,

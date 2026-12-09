@@ -18,12 +18,10 @@ depending on this crate and chaining onto `liquidsrs::configure()`.
 - **Card types.** Basic, reverse (two cards), cloze (`{{c1::hidden}}`, one card per deletion), and
   custom cards whose HTML or SVG is written by the user's AI.
 - **MCP server.** `POST /mcp/v1` is served by [rmcp](https://crates.io/crates/rmcp), the official Rust
-  MCP SDK, over stateless streamable HTTP with eight tools:
+  MCP SDK, over stateless streamable HTTP with seven tools:
   `create_cards`, `list_decks`, `get_due_cards`, `record_reviews`, `search_cards`,
-  `add_public_deck`, `study_summary`, and `tutor_state` (`src/mcp/`).
+  `study_summary`, and `tutor_state` (`src/mcp/`).
 - **Import and export.** CSV import, CSV and JSON export (`src/actions/`).
-- **Public decks.** Shared decks that an assistant can add to an account in one step
-  (`add_public_deck`).
 - **Assistant tokens.** `tokens:create <email>` creates the learner if needed and prints a new
   token once.
 - **Tutor mode.** `skills/liquidsrs-tutor/SKILL.md` saves its skill map with `tutor_state`, turns
@@ -114,16 +112,13 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-## Contributing
+## Licenses
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions need a signed
-[Contributor License Agreement](CLA.md).
+The tutor skill is derived from `socratic-tutor` in
+[janestreet/agent_skills](https://github.com/janestreet/agent_skills), Copyright (c) 2026 Jane
+Street Group, LLC, used under the MIT License. The license text is kept in
+`skills/liquidsrs-tutor/LICENSE-socratic-tutor.md` and must stay with any copy of that skill.
+LiquidSRS is not affiliated with or endorsed by Jane Street.
 
-## License
-
-Copyright (c) 2026 Enigma Byte LLC. LiquidSRS is free software under the
-[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). If you run a modified version
-as a network service, you must offer its users the source of your version.
-
-It includes material under other licenses, listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The application skeleton comes from [laravel/rust](https://github.com/laravel/rust), MIT licensed
+(`LICENSE.md`).

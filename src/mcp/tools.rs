@@ -13,8 +13,8 @@ use serde_json::json;
 
 use crate::actions::cards::{self, NewCard};
 use crate::actions::tutor::{self, Progress};
-use crate::actions::{decks, public_decks, reviews, study};
-use crate::models::{Card, CardSource, Deck, PublicDeck, SkillMap, User};
+use crate::actions::{decks, reviews, study};
+use crate::models::{Card, CardSource, Deck, SkillMap, User};
 use crate::support::database_scope;
 use crate::support::scheduling::Grade;
 
@@ -154,10 +154,11 @@ struct SearchCards {
     limit: Option<u64>,
 }
 
-#[derive(Deserialize, JsonSchema)]
-struct AddPublicDeck {
-    slug: String,
-}
+// TODO: used by add_public_deck, see below.
+// #[derive(Deserialize, JsonSchema)]
+// struct AddPublicDeck {
+//     slug: String,
+// }
 
 #[derive(Deserialize, JsonSchema)]
 struct TutorState {
@@ -273,30 +274,32 @@ impl Server {
         output(json!({ "cards": cards }))
     }
 
-    #[tool(
-        description = "Copy a pre-built public deck into the user's account.",
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
-    )]
-    async fn add_public_deck(&self, Parameters(input): Parameters<AddPublicDeck>) -> ToolResult {
-        let Some(public_deck) = PublicDeck::first_where(PublicDeck::slug.eq(input.slug.trim())).await? else {
-            let available = PublicDeck::query()
-                .order_by(PublicDeck::slug)
-                .limit(LARGEST_BATCH)
-                .pluck(PublicDeck::slug)
-                .await?;
-
-            return Err(invalid(format!(
-                "There is no public deck `{}`. Available: {}.",
-                input.slug,
-                available.join(", ")
-            )));
-        };
-
-        let deck = public_decks::add_to_account(&self.user, &public_deck).await?;
-        let cards = deck.cards().count().await?;
-
-        output(json!({ "deck": { "id": deck.id, "name": deck.name }, "cards": cards }))
-    }
+    // TODO: add_public_deck is off in core: one learner has no one to share decks with. Bring it back
+    // pulling decks from the liquidsrs.com library.
+    // #[tool(
+    //     description = "Copy a pre-built public deck into the user's account.",
+    //     annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+    // )]
+    // async fn add_public_deck(&self, Parameters(input): Parameters<AddPublicDeck>) -> ToolResult {
+    //     let Some(public_deck) = PublicDeck::first_where(PublicDeck::slug.eq(input.slug.trim())).await? else {
+    //         let available = PublicDeck::query()
+    //             .order_by(PublicDeck::slug)
+    //             .limit(LARGEST_BATCH)
+    //             .pluck(PublicDeck::slug)
+    //             .await?;
+    //
+    //         return Err(invalid(format!(
+    //             "There is no public deck `{}`. Available: {}.",
+    //             input.slug,
+    //             available.join(", ")
+    //         )));
+    //     };
+    //
+    //     let deck = public_decks::add_to_account(&self.user, &public_deck).await?;
+    //     let cards = deck.cards().count().await?;
+    //
+    //     output(json!({ "deck": { "id": deck.id, "name": deck.name }, "cards": cards }))
+    // }
 
     #[tool(
         description = "Summarize the user's study: streak, retention, reviews, what is due and which cards are slipping.",

@@ -45,7 +45,7 @@ inside the AI assistant they already use, through MCP.
 - [Agent skills]({base}/.well-known/agent-skills/index.json): a Socratic tutor skill that saves progress \
 with the `tutor_state` tool.
 - Tools: `create_cards`, `list_decks`, `get_due_cards`, `record_reviews`, `search_cards`, \
-`add_public_deck`, `study_summary`, `tutor_state`.
+`study_summary`, `tutor_state`.
 "
     )
 }
