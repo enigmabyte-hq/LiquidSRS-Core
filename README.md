@@ -112,13 +112,16 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-## Licenses
+## Contributing
 
-The tutor skill is derived from `socratic-tutor` in
-[janestreet/agent_skills](https://github.com/janestreet/agent_skills), Copyright (c) 2026 Jane
-Street Group, LLC, used under the MIT License. The license text is kept in
-`skills/liquidsrs-tutor/LICENSE-socratic-tutor.md` and must stay with any copy of that skill.
-LiquidSRS is not affiliated with or endorsed by Jane Street.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions need a signed
+[Contributor License Agreement](CLA.md).
 
-The application skeleton comes from [laravel/rust](https://github.com/laravel/rust), MIT licensed
-(`LICENSE.md`).
+## License
+
+Copyright (c) 2026 Enigma Byte LLC. LiquidSRS is free software under the
+[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). If you run a modified version
+as a network service, you must offer its users the source of your version.
+
+It includes material under other licenses, listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
