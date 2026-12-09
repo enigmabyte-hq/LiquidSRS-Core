@@ -1,5 +1,6 @@
 //! A Model Context Protocol server over streamable HTTP, built on the official `rmcp` SDK.
 
+mod study_app;
 mod tools;
 
 use std::sync::Arc;

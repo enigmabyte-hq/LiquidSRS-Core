@@ -51,7 +51,7 @@ async fn requests_without_a_valid_token_are_rejected(app: Application) {
 }
 
 #[laravel::test]
-async fn the_server_initializes_and_lists_its_seven_tools(app: Application) -> laravel::Result<()> {
+async fn the_server_initializes_and_lists_its_eight_tools(app: Application) -> laravel::Result<()> {
     let (_, token) = learner().await?;
 
     let initialized = rpc(
@@ -94,6 +94,7 @@ async fn the_server_initializes_and_lists_its_seven_tools(app: Application) -> l
             "list_decks",
             "record_reviews",
             "search_cards",
+            "send_feedback",
             "study_summary",
             "tutor_state",
         ]

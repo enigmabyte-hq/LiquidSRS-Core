@@ -54,6 +54,26 @@ pub struct Outcome {
     pub retrievability: Option<f64>,
 }
 
+/// How long each grade would put a card away for, in days.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Intervals {
+    pub again: f64,
+    pub hard: f64,
+    pub good: f64,
+    pub easy: f64,
+}
+
+pub fn intervals(memory: Option<Memory>, elapsed_days: f64) -> laravel::Result<Intervals> {
+    let interval = |grade| schedule(memory, elapsed_days, grade).map(|outcome| outcome.interval_days);
+
+    Ok(Intervals {
+        again: interval(Grade::Again)?,
+        hard: interval(Grade::Hard)?,
+        good: interval(Grade::Good)?,
+        easy: interval(Grade::Easy)?,
+    })
+}
+
 pub fn schedule(memory: Option<Memory>, elapsed_days: f64, grade: Grade) -> laravel::Result<Outcome> {
     let previous = memory.map(|memory| MemoryState {
         stability: memory.stability as f32,
@@ -120,5 +140,32 @@ mod tests {
 
         assert!(lapse.interval_days < 1.0);
         assert!(lapse.interval_days >= MINIMUM_INTERVAL_DAYS);
+    }
+
+    fn grade() -> impl proptest::strategy::Strategy<Value = Grade> {
+        proptest::sample::select(vec![Grade::Again, Grade::Hard, Grade::Good, Grade::Easy])
+    }
+
+    proptest::proptest! {
+        /// The previews on a due card are what grading it would schedule, and a better grade
+        /// never puts a card away for less time.
+        #[test]
+        fn previews_match_grading_and_rise_with_the_grade(
+            history in proptest::collection::vec((grade(), 0.0f64..400.0), 0..6),
+            elapsed_days in 0.0f64..400.0,
+        ) {
+            let mut memory = None;
+            for (grade, waited) in history {
+                memory = Some(schedule(memory, waited, grade).unwrap().memory);
+            }
+
+            let previews = intervals(memory, elapsed_days).unwrap();
+            let days = [previews.again, previews.hard, previews.good, previews.easy];
+
+            for (grade, previewed) in [Grade::Again, Grade::Hard, Grade::Good, Grade::Easy].into_iter().zip(days) {
+                proptest::prop_assert_eq!(previewed, schedule(memory, elapsed_days, grade).unwrap().interval_days);
+            }
+            proptest::prop_assert!(days.windows(2).all(|pair| pair[0] <= pair[1]), "{days:?}");
+        }
     }
 }

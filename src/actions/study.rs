@@ -6,6 +6,7 @@ use laravel::time::civil::Date;
 use serde::Serialize;
 
 use crate::models::{Card, CardKind, CardState, Deck, Review, User};
+use crate::support::scheduling::{self, Intervals};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct StudyCard {
@@ -15,8 +16,14 @@ pub struct StudyCard {
     pub question: String,
     pub answer: String,
     pub has_custom_layout: bool,
+    /// The card's own HTML layout, shown in a sandboxed frame by the study view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
     pub reps: i32,
     pub lapses: i32,
+    /// How long each grade would put the card away for, in days.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_intervals_days: Option<Intervals>,
 }
 
 impl StudyCard {
@@ -28,8 +35,14 @@ impl StudyCard {
             question: card.question(),
             answer: card.answer(),
             has_custom_layout: card.html.is_some(),
+            html: card.html.clone(),
             reps: state.map_or(0, |state| state.reps),
             lapses: state.map_or(0, |state| state.lapses),
+            next_intervals_days: scheduling::intervals(
+                state.and_then(CardState::memory),
+                state.map_or(0.0, CardState::elapsed_days),
+            )
+            .ok(),
         }
     }
 }

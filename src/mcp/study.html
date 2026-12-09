@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>LiquidSRS</title>
+<style>
+:root {
+    color-scheme: light dark;
+    --bg: var(--color-background-primary, light-dark(#ffffff, #262624));
+    --bg-soft: var(--color-background-secondary, light-dark(#f7f6f2, #30302e));
+    --bg-sunk: var(--color-background-tertiary, light-dark(#efede6, #1f1e1d));
+    --text: var(--color-text-primary, light-dark(#1c1b19, #f5f4ef));
+    --text-soft: var(--color-text-secondary, light-dark(#4a4844, #cfccc2));
+    --text-faint: var(--color-text-tertiary, light-dark(#807d75, #9b988f));
+    --line: var(--color-border-tertiary, light-dark(rgba(28, 27, 25, 0.1), rgba(245, 244, 239, 0.1)));
+    --line-strong: var(--color-border-secondary, light-dark(rgba(28, 27, 25, 0.18), rgba(245, 244, 239, 0.18)));
+    --ink: var(--color-background-inverse, light-dark(#1c1b19, #f5f4ef));
+    --ink-text: var(--color-text-inverse, light-dark(#ffffff, #1c1b19));
+    --ring: var(--color-ring-primary, light-dark(#0e7490, #67d4e8));
+    --sans: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+    --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --mono: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+    --radius: var(--border-radius-lg, 14px);
+    --radius-sm: var(--border-radius-md, 10px);
+
+    --liquid: light-dark(#0e7490, #5cc8dd);
+    --liquid-soft: light-dark(#e3f3f6, rgba(92, 200, 221, 0.14));
+    --again: light-dark(#b42318, #f2827a);
+    --again-soft: light-dark(#fdeceb, rgba(242, 130, 122, 0.14));
+    --hard: light-dark(#a15c07, #f0b45e);
+    --hard-soft: light-dark(#fdf3e3, rgba(240, 180, 94, 0.14));
+    --good: var(--liquid);
+    --good-soft: var(--liquid-soft);
+    --easy: light-dark(#2f7a3d, #7fcf8c);
+    --easy-soft: light-dark(#e8f4ea, rgba(127, 207, 140, 0.14));
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; }
+body {
+    font-family: var(--sans);
+    color: var(--text);
+    font-size: var(--font-text-md-size, 15px);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; }
+button:focus-visible, a:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+#app { padding: 2px; }
+.view { display: flex; flex-direction: column; gap: 14px; animation: enter 260ms cubic-bezier(.2, .8, .2, 1); }
+@keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+
+.masthead { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.brand { display: inline-flex; align-items: center; gap: 7px; font-weight: var(--font-weight-semibold, 600); font-size: 13px; letter-spacing: .01em; }
+.brand svg { width: 18px; height: 18px; }
+.crumb { color: var(--text-faint); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb::before { content: "/"; margin-right: 8px; opacity: .6; }
+.count { margin-left: auto; font-size: 13px; color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.track { display: flex; gap: 3px; height: 4px; }
+.track span { flex: 1; border-radius: 4px; background: var(--line); transition: background 240ms ease; }
+.track span.again { background: var(--again); }
+.track span.hard { background: var(--hard); }
+.track span.good { background: var(--good); }
+.track span.easy { background: var(--easy); }
+.track span.now { background: var(--line-strong); }
+
+.stack { position: relative; padding-bottom: 10px; }
+.stack::before, .stack::after {
+    content: ""; position: absolute; left: 14px; right: 14px; bottom: 4px; height: 20px;
+    border-radius: 0 0 var(--radius) var(--radius); background: var(--bg-soft); border: 1px solid var(--line); border-top: 0;
+}
+.stack::after { left: 28px; right: 28px; bottom: 0; opacity: .6; }
+.stack.single::before, .stack.single::after { display: none; }
+.stack.two::after { display: none; }
+
+.card {
+    position: relative; z-index: 1;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: 0 1px 2px light-dark(rgba(28, 27, 25, .04), rgba(0, 0, 0, .2)), 0 8px 24px -12px light-dark(rgba(28, 27, 25, .12), rgba(0, 0, 0, .5));
+    padding: 28px 28px 24px;
+    min-height: 210px;
+    display: flex; flex-direction: column; justify-content: center; gap: 18px;
+    overflow: hidden;
+}
+.card::before {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 3px;
+    background: linear-gradient(90deg, var(--liquid), color-mix(in oklab, var(--liquid) 40%, var(--easy)));
+    opacity: .85;
+}
+.eyebrow { font-size: 11px; font-weight: var(--font-weight-semibold, 600); letter-spacing: .09em; text-transform: uppercase; color: var(--text-faint); display: flex; align-items: center; gap: 8px; }
+.pill { font-size: 11px; letter-spacing: .02em; text-transform: none; font-weight: var(--font-weight-medium, 500); padding: 1px 8px; border-radius: 99px; background: var(--liquid-soft); color: var(--liquid); }
+.pill.warn { background: var(--again-soft); color: var(--again); }
+.face { font-family: var(--serif); font-size: clamp(21px, 4.2vw, 28px); line-height: 1.32; letter-spacing: -0.005em; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
+.face.long { font-size: clamp(17px, 3.2vw, 20px); line-height: 1.45; }
+.answer { border-top: 1px dashed var(--line-strong); padding-top: 18px; display: grid; gap: 10px; animation: reveal 320ms cubic-bezier(.2, .8, .2, 1); }
+.answer .face { color: var(--text-soft); }
+@keyframes reveal { from { opacity: 0; transform: translateY(-4px); clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
+.frame { width: 100%; height: 160px; transition: height 160ms ease; border: 0; border-radius: var(--radius-sm); background: #fff; display: block; }
+.gap { display: inline-block; min-width: 3.2em; border-bottom: 2px solid var(--liquid); color: transparent; line-height: 1; margin: 0 .1em; }
+
+.actions { display: grid; gap: 8px; }
+.grades { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.btn {
+    appearance: none; cursor: pointer; border: 1px solid var(--line-strong); background: var(--bg);
+    border-radius: var(--radius-sm); padding: 11px 14px; min-height: 46px;
+    font-weight: var(--font-weight-medium, 500); font-size: 14px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    transition: transform 80ms ease, background 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+.btn:hover { background: var(--bg-soft); }
+.btn:active { transform: translateY(1px) scale(.99); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary { background: var(--ink); color: var(--ink-text); border-color: transparent; }
+.btn.primary:hover { background: color-mix(in oklab, var(--ink) 86%, var(--bg)); }
+.btn.quiet { border-color: transparent; background: transparent; color: var(--text-soft); min-height: 36px; padding: 6px 10px; }
+.btn.quiet:hover { background: var(--bg-soft); color: var(--text); }
+kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border-radius: 5px; border: 1px solid currentColor; opacity: .45; line-height: 1.3; }
+.grade { flex-direction: column; gap: 1px; padding: 9px 6px 8px; min-height: 58px; }
+.grade b { font-weight: var(--font-weight-semibold, 600); font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+.grade small { font-size: 12px; opacity: .8; font-variant-numeric: tabular-nums; }
+.grade.again { color: var(--again); background: var(--again-soft); border-color: transparent; }
+.grade.hard { color: var(--hard); background: var(--hard-soft); border-color: transparent; }
+.grade.good { color: var(--good); background: var(--good-soft); border-color: transparent; }
+.grade.easy { color: var(--easy); background: var(--easy-soft); border-color: transparent; }
+.grade:hover { box-shadow: inset 0 0 0 1.5px currentColor; background: var(--bg); }
+.grade.again:hover { background: var(--again-soft); }
+.grade.hard:hover { background: var(--hard-soft); }
+.grade.good:hover { background: var(--good-soft); }
+.grade.easy:hover { background: var(--easy-soft); }
+
+.foot { display: flex; align-items: center; gap: 6px; min-height: 36px; font-size: 13px; color: var(--text-faint); }
+.foot .status { display: inline-flex; align-items: center; gap: 6px; }
+.foot .status svg { width: 14px; height: 14px; }
+.foot .spacer { flex: 1; }
+.foot .btn.quiet { font-size: 13px; font-weight: 400; color: var(--text-faint); }
+
+.done { text-align: center; align-items: center; padding: 30px 24px 26px; gap: 10px; }
+.score { position: relative; width: 112px; height: 112px; margin-bottom: 4px; }
+.score svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.score circle { fill: none; stroke-width: 9; stroke-linecap: round; }
+.score .bg { stroke: var(--line); }
+.score .fg { stroke: var(--liquid); transition: stroke-dashoffset 900ms cubic-bezier(.2, .8, .2, 1); }
+.score span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--serif); font-size: 34px; font-variant-numeric: tabular-nums; }
+.score span small { font-size: 16px; color: var(--text-faint); margin: 8px 0 0 1px; }
+h1, h2 { font-family: var(--serif); font-weight: 400; letter-spacing: -0.01em; margin: 0; }
+h2 { font-size: 26px; line-height: 1.2; }
+.lede { color: var(--text-soft); margin: 0; max-width: 36ch; text-wrap: balance; }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; }
+.chip { font-size: 12px; padding: 3px 10px; border-radius: 99px; font-variant-numeric: tabular-nums; }
+.chip.again { background: var(--again-soft); color: var(--again); }
+.chip.hard { background: var(--hard-soft); color: var(--hard); }
+.chip.good { background: var(--good-soft); color: var(--good); }
+.chip.easy { background: var(--easy-soft); color: var(--easy); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.row .btn { min-width: 150px; }
+
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 560px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.tile { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 15px; display: flex; flex-direction: column; gap: 2px; min-height: 104px; }
+.tile .label { font-size: 12px; color: var(--text-faint); display: flex; align-items: center; gap: 6px; }
+.tile .label svg { width: 14px; height: 14px; }
+.tile .value { font-family: var(--serif); font-size: 36px; line-height: 1.1; font-variant-numeric: tabular-nums; margin-top: auto; }
+.tile .value small { font-family: var(--sans); font-size: 13px; color: var(--text-faint); margin-left: 4px; }
+.tile .sub { font-size: 12px; color: var(--text-faint); }
+.tile.hero { background: var(--ink); color: var(--ink-text); border-color: transparent; }
+.tile.hero .label, .tile.hero .sub, .tile.hero .value small { color: color-mix(in oklab, var(--ink-text) 65%, var(--ink)); }
+.meter { height: 6px; border-radius: 6px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.meter i { display: block; height: 100%; border-radius: 6px; background: var(--liquid); }
+.week { display: flex; gap: 3px; margin-top: 8px; }
+.week i { flex: 1; height: 6px; border-radius: 3px; background: var(--line); }
+.week i.on { background: var(--easy); }
+
+.panel { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.panel > header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: var(--font-weight-semibold, 600); }
+.panel > header .count { font-weight: 400; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.list li:first-child { border-top: 0; }
+.list .grow { flex: 1; min-width: 0; }
+.list .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list .meta { font-size: 12px; color: var(--text-faint); }
+.list .btn { min-height: 34px; padding: 6px 12px; font-size: 13px; }
+.badge { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-variant-numeric: tabular-nums; padding: 2px 9px; border-radius: 99px; background: var(--bg-sunk); color: var(--text-soft); white-space: nowrap; }
+.badge.due { background: var(--liquid-soft); color: var(--liquid); font-weight: var(--font-weight-medium, 500); }
+.badge.lapse { background: var(--again-soft); color: var(--again); }
+.empty { padding: 26px 16px; text-align: center; color: var(--text-faint); font-size: 14px; }
+
+.sheet { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 12px; animation: enter 220ms ease; }
+.sheet h3 { margin: 0; font-size: 15px; font-weight: var(--font-weight-semibold, 600); }
+.sheet p { margin: 0; color: var(--text-soft); font-size: 14px; }
+.sheet textarea { width: 100%; min-height: 96px; resize: vertical; font: inherit; font-size: 14px; color: var(--text); background: var(--bg-soft); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 10px 12px; }
+.sheet .row { justify-content: flex-end; }
+.sheet .row .btn { min-width: 0; }
+.links { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.links button { appearance: none; border: 0; background: none; padding: 0; color: var(--liquid); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+.skeleton { display: grid; gap: 14px; }
+.skeleton i { display: block; border-radius: var(--radius-sm); background: linear-gradient(90deg, var(--bg-soft), var(--bg-sunk), var(--bg-soft)); background-size: 200% 100%; animation: shimmer 1.4s infinite linear; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.notice { padding: 18px; border-radius: var(--radius); background: var(--bg-soft); color: var(--text-soft); font-size: 14px; }
+
+@media (max-width: 420px) {
+    .card { padding: 22px 18px 18px; }
+    .grades { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (pointer: coarse) {
+    kbd, .hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite">
+    <div class="skeleton" aria-label="Loading">
+        <i style="height: 18px; width: 40%"></i>
+        <i style="height: 210px"></i>
+        <i style="height: 46px"></i>
+    </div>
+</main>
+<script>
+(() => {
+    "use strict";
+
+    const ISSUES_URL = "https://github.com/enigmabyte-hq/LiquidSRS-Core/issues/new";
+    const FEEDBACK_EMAIL = "hey@liquidsrs.com";
+    const GRADES = [
+        { number: 1, key: "again", text: "Again" },
+        { number: 2, key: "hard", text: "Hard" },
+        { number: 3, key: "good", text: "Good" },
+        { number: 4, key: "easy", text: "Easy" },
+    ];
+    // The policy Cloud serves custom cards under: scripts may run, nothing may load from the network.
+    const CARD_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'";
+
+    // A minimal MCP Apps view client: JSON-RPC 2.0 over postMessage to the host.
+    const host = (() => {
+        let nextId = 1;
+        const pending = new Map();
+        const handlers = new Map();
+
+        window.addEventListener("message", (event) => {
+            if (event.source !== window.parent) return;
+            const message = event.data;
+            if (!message || message.jsonrpc !== "2.0") return;
+
+            if (message.id !== undefined && !message.method) {
+                const waiting = pending.get(message.id);
+                if (!waiting) return;
+                pending.delete(message.id);
+                if (message.error) waiting.reject(new Error(message.error.message || "The request failed."));
+                else waiting.resolve(message.result);
+                return;
+            }
+
+            const handler = handlers.get(message.method);
+            if (message.id !== undefined) {
+                Promise.resolve(handler ? handler(message.params || {}) : {})
+                    .then((result) => window.parent.postMessage({ jsonrpc: "2.0", id: message.id, result: result || {} }, "*"))
+                    .catch((error) => window.parent.postMessage({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: String(error && error.message || error) } }, "*"));
+            } else if (handler) {
+                handler(message.params || {});
+            }
+        });
+
+        return {
+            request(method, params) {
+                const id = nextId++;
+                window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+                return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+            },
+            notify(method, params) {
+                window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
+            },
+            on(method, handler) {
+                handlers.set(method, handler);
+            },
+            async callTool(name, args) {
+                const result = await this.request("tools/call", { name, arguments: args || {} });
+                if (result && result.isError) {
+                    const text = (result.content || []).map((block) => block.text || "").join(" ").trim();
+                    throw new Error(text || "LiquidSRS could not complete this request.");
+                }
+                return (result && result.structuredContent) || {};
+            },
+        };
+    })();
+
+    const root = document.getElementById("app");
+    let toolName = null;
+    let toolInput = {};
+    let screen = null;
+
+    const el = (tag, attrs, children) => {
+        const node = document.createElement(tag);
+        for (const [key, value] of Object.entries(attrs || {})) {
+            if (value === false || value === null || value === undefined) continue;
+            if (key === "text") node.textContent = value;
+            else if (key === "class") node.className = value;
+            else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+            else node.setAttribute(key, value === true ? "" : value);
+        }
+        for (const child of [].concat(children || [])) {
+            if (child === null || child === undefined || child === false) continue;
+            node.append(child);
+        }
+        return node;
+    };
+    const icon = (paths, size) => {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "1.8");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        svg.setAttribute("aria-hidden", "true");
+        if (size) { svg.setAttribute("width", size); svg.setAttribute("height", size); }
+        svg.innerHTML = paths;
+        return svg;
+    };
+    const ICONS = {
+        drop: '<path d="M12 2.8c3.6 4.2 6.5 7.8 6.5 11.4a6.5 6.5 0 0 1-13 0c0-3.6 2.9-7.2 6.5-11.4Z" fill="var(--liquid)" stroke="none"/><path d="M9 14.5a3 3 0 0 0 3 3" stroke="var(--bg)" stroke-width="1.6"/>',
+        check: '<path d="M5 12.5 10 17.5 19 7"/>',
+        flame: '<path d="M12 21c3.6 0 6-2.4 6-5.8 0-3.2-2.3-5.3-3.6-7.9-.5 1.6-1.4 2.6-2.4 3.1.2-3.1-1.1-5.6-3.5-7.4.3 3-1.3 5-2.6 6.9A7.3 7.3 0 0 0 6 15.2C6 18.6 8.4 21 12 21Z"/>',
+        target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".6" fill="currentColor"/>',
+        clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+        stack: '<rect x="4" y="7" width="16" height="12" rx="2.5"/><path d="M7 4h10"/>',
+        alert: '<path d="M12 8v5"/><circle cx="12" cy="16.5" r=".6" fill="currentColor"/><circle cx="12" cy="12" r="8.5"/>',
+    };
+
+    const plural = (count, one, many) => `${count} ${count === 1 ? one : (many || one + "s")}`;
+    const interval = (days) => {
+        if (typeof days !== "number" || !isFinite(days)) return "";
+        const minutes = days * 1440;
+        if (minutes < 60) return `${Math.max(1, Math.round(minutes))}m`;
+        if (days < 1) return `${Math.round(minutes / 60)}h`;
+        if (days < 30) return `${Math.round(days)}d`;
+        if (days < 365) return `${Math.round(days / 30)}mo`;
+        return `${(days / 365).toFixed(days < 3650 ? 1 : 0).replace(/\.0$/, "")}y`;
+    };
+    const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+        const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+    }));
+
+    const render = (...nodes) => {
+        root.replaceChildren(el("div", { class: "view" }, nodes));
+    };
+    const masthead = (crumb, count) => el("div", { class: "masthead" }, [
+        el("span", { class: "brand" }, [icon(ICONS.drop), "LiquidSRS"]),
+        crumb ? el("span", { class: "crumb", text: crumb }) : null,
+        count ? el("span", { class: "count", text: count }) : null,
+    ]);
+    const notice = (text) => render(masthead(), el("div", { class: "notice", role: "status", text }));
+    const loading = () => root.replaceChildren(el("div", { class: "skeleton", "aria-label": "Loading" }, [
+        el("i", { style: "height: 18px; width: 40%" }), el("i", { style: "height: 210px" }), el("i", { style: "height: 46px" }),
+    ]));
+
+    // ---- Feedback -------------------------------------------------------------------------
+
+    const openLink = (url) => host.request("ui/open-link", { url }).catch(() => {});
+    const alternatives = () => el("div", { class: "links" }, [
+        el("button", { type: "button", text: "Open a GitHub issue", onclick: () => openLink(ISSUES_URL) }),
+        el("button", { type: "button", text: `Email ${FEEDBACK_EMAIL}`, onclick: () => openLink(`mailto:${FEEDBACK_EMAIL}`) }),
+    ]);
+
+    const feedbackSheet = (slot) => {
+        const field = el("textarea", { "aria-label": "Your feedback", placeholder: "What went wrong, or what would make studying here better?", maxlength: "4000" });
+        const status = el("p", { role: "status" });
+        const close = () => slot.replaceChildren();
+        const send = async (share) => {
+            const message = field.value.trim();
+            if (!message) { field.focus(); return; }
+            status.textContent = "Sending…";
+            try {
+                const args = { message, context: feedbackContext() };
+                if (share !== undefined) args.share_with_liquidsrs = share;
+                const result = await host.callTool("send_feedback", args);
+                if (result.status === "choose") return askToShare(message);
+                thanks(result);
+            } catch (error) {
+                status.textContent = error.message;
+            }
+        };
+        const askToShare = () => {
+            status.textContent = "";
+            slot.replaceChildren(el("div", { class: "sheet" }, [
+                el("h3", { text: "Send this to the LiquidSRS team?" }),
+                el("p", { text: "Your server can pass this note to the people who make LiquidSRS so they can fix what went wrong. It sends the note and which screen it came from, nothing else. Your answer is remembered." }),
+                el("p", { text: "Rather not? You can also tell us directly:" }),
+                alternatives(),
+                el("div", { class: "row" }, [
+                    el("button", { class: "btn quiet", type: "button", text: "Keep on my server", onclick: () => send(false) }),
+                    el("button", { class: "btn primary", type: "button", text: "Send to the team", onclick: () => send(true) }),
+                ]),
+                status,
+            ]));
+        };
+        const thanks = (result) => {
+            const toTeam = result.delivered_to === "team";
+            slot.replaceChildren(el("div", { class: "sheet" }, [
+                el("h3", { text: "Thanks, got it." }),
+                el("p", { text: toTeam
+                    ? "It's on its way to the LiquidSRS team."
+                    : result.sharing_failed
+                        ? "It's saved on your server, but the LiquidSRS team couldn't be reached. You can also tell us directly:"
+                        : "It's saved on your server. To tell the LiquidSRS team too:" }),
+                toTeam ? null : alternatives(),
+                el("div", { class: "row" }, el("button", { class: "btn quiet", type: "button", text: "Close", onclick: close })),
+            ]));
+        };
+        slot.replaceChildren(el("div", { class: "sheet" }, [
+            el("h3", { text: "Send feedback" }),
+            field,
+            el("div", { class: "row" }, [
+                el("button", { class: "btn quiet", type: "button", text: "Cancel", onclick: close }),
+                el("button", { class: "btn primary", type: "button", text: "Send", onclick: () => send() }),
+            ]),
+            status,
+        ]));
+        field.focus();
+    };
+    const feedbackContext = () => ({ screen: screen || "loading", tool: toolName || undefined });
+    const footer = (status) => {
+        const slot = el("div");
+        return [
+            el("div", { class: "foot" }, [
+                status || null,
+                el("span", { class: "spacer" }),
+                el("button", { class: "btn quiet", type: "button", text: "Feedback", onclick: () => feedbackSheet(slot) }),
+            ]),
+            slot,
+        ];
+    };
+
+    // ---- Flashcards -----------------------------------------------------------------------
+
+    // Grades save one at a time, in order. A failed save stays queued and retries with the same
+    // request id, so the server records it once.
+    const saves = { queue: [], busy: false, failed: false };
+    const flush = async () => {
+        if (saves.busy || saves.queue.length === 0) return;
+        saves.busy = true;
+        const review = saves.queue[0];
+        try {
+            await host.callTool("record_reviews", { reviews: [review] });
+            saves.queue.shift();
+            saves.failed = false;
+        } catch (error) {
+            saves.failed = true;
+            await new Promise((resolve) => setTimeout(resolve, 2500));
+        }
+        saves.busy = false;
+        updateStatus();
+        flush();
+    };
+    let statusNode = null;
+    const updateStatus = () => {
+        if (!statusNode) return;
+        if (saves.failed) statusNode.replaceChildren(icon(ICONS.alert), "Couldn't save yet, retrying…");
+        else if (saves.queue.length > 0) statusNode.replaceChildren("Saving…");
+        else if (session && session.graded.length > 0) statusNode.replaceChildren(icon(ICONS.check), "Saved to your schedule");
+        else statusNode.replaceChildren(el("span", { class: "hint" }, [el("kbd", { text: "Space" }), " to reveal, ", el("kbd", { text: "1–4" }), " to grade"]));
+    };
+
+    let session = null;
+    let interacted = false;
+    const startSession = (data) => {
+        const cards = Array.isArray(data.cards) ? data.cards : [];
+        session = { cards, deck: (toolInput && toolInput.deck) || null, index: 0, revealed: false, graded: [] };
+        if (cards.length === 0) return nothingDue();
+        showCard();
+    };
+
+    const cardFrame = (card, side) => {
+        const doc = `<!doctype html><html lang="en" data-side="${side}"><head><meta charset="utf-8">` +
+            `<meta http-equiv="Content-Security-Policy" content="${CARD_POLICY}">` +
+            `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+            `<style>html{font-family:system-ui,sans-serif;line-height:1.5}body{margin:0;padding:16px}` +
+            `[data-side="question"] .answer{display:none!important}</style></head><body>${card.html}` +
+            `<script>new ResizeObserver(()=>parent.postMessage({liquidsrsCardHeight:document.documentElement.scrollHeight},"*")).observe(document.documentElement)<\/script></body></html>`;
+        return el("iframe", { class: "frame", title: "Custom card", sandbox: "allow-scripts", referrerpolicy: "no-referrer", srcdoc: doc });
+    };
+    // A custom card can't be measured from outside its sandbox, so it reports its own height.
+    window.addEventListener("message", (event) => {
+        const height = event.data && event.data.liquidsrsCardHeight;
+        if (typeof height !== "number") return;
+        for (const frame of root.querySelectorAll("iframe.frame")) {
+            if (frame.contentWindow === event.source) frame.style.height = `${Math.min(Math.max(Math.ceil(height), 120), 720)}px`;
+        }
+    });
+    const face = (text, cloze) => {
+        const node = el("div", { class: "face" + (text.length > 140 ? " long" : "") });
+        if (!cloze) { node.textContent = text; return node; }
+        text.split("[...]").forEach((part, i) => {
+            if (i > 0) node.append(el("span", { class: "gap", "aria-label": "blank", text: "…" }));
+            node.append(part);
+        });
+        return node;
+    };
+
+    const showCard = () => {
+        screen = "card";
+        const { cards, index, revealed, graded } = session;
+        const card = cards[index];
+        const remaining = cards.length - index;
+        const custom = typeof card.html === "string" && card.html.length > 0;
+        const isNew = card.reps === 0;
+
+        const track = el("div", { class: "track", "aria-hidden": "true" }, cards.map((_, i) =>
+            el("span", { class: i < graded.length ? GRADES[graded[i] - 1].key : (i === index ? "now" : "") })));
+
+        const body = custom
+            ? [cardFrame(card, revealed ? "answer" : "question")]
+            : [
+                el("div", { class: "eyebrow" }, [
+                    card.kind === "cloze" ? "Fill the gap" : "Question",
+                    isNew ? el("span", { class: "pill", text: "New" }) : null,
+                    card.lapses >= 3 ? el("span", { class: "pill warn", text: "Tricky" }) : null,
+                ]),
+                face(card.question, card.kind === "cloze"),
+                revealed ? el("div", { class: "answer" }, [el("div", { class: "eyebrow", text: "Answer" }), face(card.answer)]) : null,
+            ];
+
+        const actions = revealed
+            ? el("div", { class: "actions grades", role: "group", "aria-label": "How well did you remember?" }, GRADES.map((grade) =>
+                el("button", { class: `btn grade ${grade.key}`, type: "button", onclick: () => gradeCard(grade.number), "aria-keyshortcuts": String(grade.number) }, [
+                    el("b", {}, [grade.text, el("kbd", { text: String(grade.number) })]),
+                    card.next_intervals_days ? el("small", { text: interval(card.next_intervals_days[grade.key]) }) : null,
+                ])))
+            : el("div", { class: "actions" }, el("button", { class: "btn primary", type: "button", onclick: reveal, "aria-keyshortcuts": "Space" }, ["Show answer", el("kbd", { text: "Space" })]));
+
+        statusNode = el("span", { class: "status", role: "status" });
+        render(
+            masthead(session.deck, `${index + 1} of ${cards.length}`),
+            track,
+            el("div", { class: "stack" + (remaining === 1 ? " single" : remaining === 2 ? " two" : "") }, el("div", { class: "card" }, body)),
+            actions,
+            ...footer(statusNode),
+        );
+        updateStatus();
+        const focusTarget = interacted && root.querySelector(revealed ? ".grade.good" : ".btn.primary");
+        if (focusTarget) focusTarget.focus({ preventScroll: true });
+    };
+    const reveal = () => {
+        if (!session || session.revealed) return;
+        interacted = true;
+        session.revealed = true;
+        showCard();
+    };
+    const gradeCard = (number) => {
+        if (!session || !session.revealed) return;
+        const card = session.cards[session.index];
+        saves.queue.push({ card_id: card.id, grade: GRADES[number - 1].key, request_id: uuid() });
+        interacted = true;
+        flush();
+        session.graded.push(number);
+        session.index += 1;
+        session.revealed = false;
+        tellModel();
+        if (session.index >= session.cards.length) return finishSession();
+        showCard();
+    };
+    const tally = () => GRADES.map((grade) => ({ ...grade, count: session.graded.filter((g) => g === grade.number).length }));
+    const tellModel = () => {
+        const parts = tally().filter((g) => g.count > 0).map((g) => `${g.text.toLowerCase()} ${g.count}`).join(", ");
+        const finished = session.index >= session.cards.length;
+        const text = `${finished ? "The learner finished" : "The learner is partway through"} a LiquidSRS review on the card: ` +
+            `graded ${session.graded.length} of ${session.cards.length} (${parts}). The card already saved these grades with record_reviews, so don't record them again or re-quiz these cards.`;
+        host.request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
+    };
+
+    const ring = (fraction) => {
+        const r = 46, c = 2 * Math.PI * r;
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 112 112");
+        svg.setAttribute("aria-hidden", "true");
+        svg.innerHTML = `<circle class="bg" cx="56" cy="56" r="${r}"/><circle class="fg" cx="56" cy="56" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c}"/>`;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            svg.querySelector(".fg").setAttribute("stroke-dashoffset", String(c * (1 - fraction)));
+        }));
+        return svg;
+    };
+
+    const finishSession = () => {
+        screen = "done";
+        const counts = tally();
+        const total = session.graded.length;
+        const remembered = total - counts[0].count;
+        const percent = total ? Math.round((remembered / total) * 100) : 0;
+        const heading = percent >= 90 ? "Sharp round." : percent >= 70 ? "Nicely done." : percent >= 40 ? "Good work, keep going." : "Tough round. They'll come back soon.";
+        statusNode = el("span", { class: "status", role: "status" });
+
+        render(
+            masthead(session.deck, plural(total, "card")),
+            el("div", { class: "track", "aria-hidden": "true" }, session.graded.map((g) => el("span", { class: GRADES[g - 1].key }))),
+            el("div", { class: "card done" }, [
+                el("div", { class: "score" }, [ring(total ? remembered / total : 0), el("span", {}, [String(percent), el("small", { text: "%" })])]),
+                el("h2", { text: heading }),
+                el("p", { class: "lede", text: `You remembered ${remembered} of ${plural(total, "card")}. Each one is rescheduled for when you're about to forget it.` }),
+                el("div", { class: "chips" }, counts.filter((g) => g.count > 0).map((g) => el("span", { class: `chip ${g.key}`, text: `${g.text} ${g.count}` }))),
+            ]),
+            el("div", { class: "row" }, [
+                el("button", { class: "btn", type: "button", text: "See your progress", onclick: () => switchTo("study_summary", {}) }),
+                el("button", { class: "btn primary", type: "button", text: "Next round", onclick: () => switchTo("get_due_cards", toolInput || {}) }),
+            ]),
+            ...footer(statusNode),
+        );
+        updateStatus();
+    };
+
+    const nothingDue = () => {
+        screen = "nothing-due";
+        render(
+            masthead(session && session.deck),
+            el("div", { class: "card done" }, [
+                el("div", { class: "score" }, [ring(1), el("span", {}, icon(ICONS.check, 34))]),
+                el("h2", { text: "You're all caught up." }),
+                el("p", { class: "lede", text: "Nothing is due right now. Come back later, or ask Claude to make cards from something you're learning." }),
+            ]),
+            el("div", { class: "row" }, el("button", { class: "btn", type: "button", text: "See your progress", onclick: () => switchTo("study_summary", {}) })),
+            ...footer(),
+        );
+    };
+
+    document.addEventListener("keydown", (event) => {
+        if (screen !== "card" || event.target instanceof HTMLTextAreaElement) return;
+        if (!session.revealed && (event.key === " " || event.key === "Enter")) {
+            event.preventDefault();
+            reveal();
+        } else if (session.revealed && ["1", "2", "3", "4"].includes(event.key)) {
+            event.preventDefault();
+            gradeCard(Number(event.key));
+        }
+    });
+
+    // ---- Summary --------------------------------------------------------------------------
+
+    const showSummary = (data) => {
+        screen = "summary";
+        const retention = typeof data.retention_last_30_days === "number" ? Math.round(data.retention_last_30_days * 100) : null;
+        const streak = data.streak_days || 0;
+        const due = data.due_now || 0;
+        const slipping = Array.isArray(data.slipping) ? data.slipping : [];
+
+        const tiles = el("div", { class: "tiles" }, [
+            el("div", { class: "tile hero" }, [
+                el("span", { class: "label" }, [icon(ICONS.clock), "Due now"]),
+                el("span", { class: "value", text: String(due) }),
+                el("span", { class: "sub", text: `${plural(data.total_cards || 0, "card")} in all` }),
+            ]),
+            el("div", { class: "tile" }, [
+                el("span", { class: "label" }, [icon(ICONS.flame), "Streak"]),
+                el("span", { class: "value" }, [String(streak), el("small", { text: streak === 1 ? "day" : "days" })]),
+                el("div", { class: "week", "aria-hidden": "true" }, Array.from({ length: 7 }, (_, i) => el("i", { class: i >= 7 - Math.min(streak, 7) ? "on" : "" }))),
+            ]),
+            el("div", { class: "tile" }, [
+                el("span", { class: "label" }, [icon(ICONS.target), "Retention, 30 days"]),
+                el("span", { class: "value" }, retention === null ? ["–"] : [String(retention), el("small", { text: "%" })]),
+                el("div", { class: "meter", "aria-hidden": "true" }, el("i", { style: `width:${retention || 0}%` })),
+            ]),
+            el("div", { class: "tile" }, [
+                el("span", { class: "label" }, [icon(ICONS.stack), "Reviews"]),
+                el("span", { class: "value" }, [String(data.reviews_today || 0), el("small", { text: "today" })]),
+                el("span", { class: "sub", text: `${data.reviews_last_7_days || 0} this week` }),
+            ]),
+        ]);
+
+        const slippingPanel = el("section", { class: "panel" }, [
+            el("header", {}, ["Slipping", el("span", { class: "count", text: slipping.length ? "most missed first" : "" })]),
+            slipping.length
+                ? el("ul", { class: "list" }, slipping.map((card) => el("li", {}, [
+                    el("div", { class: "grow" }, el("div", { class: "title", text: card.question })),
+                    el("span", { class: "badge lapse", text: plural(card.lapses, "miss", "misses") }),
+                ])))
+                : el("div", { class: "empty", text: "No cards are slipping. Nice." }),
+        ]);
+
+        render(
+            masthead("Progress"),
+            tiles,
+            due > 0
+                ? el("button", { class: "btn primary", type: "button", onclick: () => switchTo("get_due_cards", {}) }, `Study ${plural(due, "due card")}`)
+                : null,
+            slippingPanel,
+            ...footer(),
+        );
+    };
+
+    // ---- Decks ----------------------------------------------------------------------------
+
+    const showDecks = (data) => {
+        screen = "decks";
+        const decks = Array.isArray(data.decks) ? data.decks : [];
+        const due = decks.reduce((sum, deck) => sum + (deck.due || 0), 0);
+
+        render(
+            masthead("Decks", plural(decks.length, "deck")),
+            el("section", { class: "panel" }, [
+                decks.length
+                    ? el("ul", { class: "list" }, decks.map((deck) => el("li", {}, [
+                        el("div", { class: "grow" }, [
+                            el("div", { class: "title", text: deck.name }),
+                            el("div", { class: "meta", text: deck.description || plural(deck.cards || 0, "card") }),
+                        ]),
+                        deck.due > 0
+                            ? el("span", { class: "badge due", text: `${deck.due} due` })
+                            : el("span", { class: "badge" }, [icon(ICONS.check, 12), " Up to date"]),
+                        deck.due > 0 ? el("button", { class: "btn", type: "button", text: "Study", onclick: () => switchTo("get_due_cards", { deck: deck.name }) }) : null,
+                    ])))
+                    : el("div", { class: "empty", text: "No decks yet. Ask Claude to make cards from something you're learning." }),
+            ]),
+            due > 0 ? el("button", { class: "btn primary", type: "button", onclick: () => switchTo("get_due_cards", {}) }, `Study ${plural(due, "due card")}`) : null,
+            ...footer(),
+        );
+    };
+
+    // ---- Routing --------------------------------------------------------------------------
+
+    const show = (name, data) => {
+        if (name === "study_summary" || "streak_days" in data) return showSummary(data);
+        if (name === "list_decks" || (Array.isArray(data.decks) && !data.cards)) return showDecks(data);
+        if (name === "get_due_cards" || Array.isArray(data.cards)) return startSession(data);
+        notice("This result has no card view.");
+    };
+    const switchTo = async (name, args) => {
+        loading();
+        try {
+            const data = await host.callTool(name, args);
+            toolName = name;
+            toolInput = args;
+            show(name, data);
+        } catch (error) {
+            notice(error.message);
+        }
+    };
+
+    // ---- Host wiring ----------------------------------------------------------------------
+
+    const applyContext = (context) => {
+        if (!context) return;
+        if (context.theme) {
+            document.documentElement.dataset.theme = context.theme;
+            document.documentElement.style.colorScheme = context.theme;
+        }
+        const variables = context.styles && context.styles.variables;
+        if (variables) {
+            for (const [name, value] of Object.entries(variables)) {
+                if (value) document.documentElement.style.setProperty(name, value);
+            }
+        }
+        const fonts = context.styles && context.styles.css && context.styles.css.fonts;
+        if (fonts && !document.getElementById("host-fonts")) {
+            document.head.append(el("style", { id: "host-fonts", text: fonts }));
+        }
+        if (context.toolInfo && context.toolInfo.tool && context.toolInfo.tool.name) {
+            toolName = toolName || context.toolInfo.tool.name;
+        }
+    };
+
+    host.on("ui/notifications/tool-input", (params) => { toolInput = params.arguments || {}; });
+    host.on("ui/notifications/tool-result", (result) => {
+        if (result.isError) {
+            const text = (result.content || []).map((block) => block.text || "").join(" ").trim();
+            return notice(text || "LiquidSRS could not complete this request.");
+        }
+        show(toolName, result.structuredContent || {});
+    });
+    host.on("ui/notifications/tool-cancelled", () => notice("The request was cancelled."));
+    host.on("ui/notifications/host-context-changed", applyContext);
+    host.on("ui/resource-teardown", () => ({}));
+
+    let lastSize = "";
+    new ResizeObserver(() => {
+        const width = Math.ceil(document.documentElement.scrollWidth);
+        const height = Math.ceil(document.documentElement.scrollHeight);
+        const size = `${width}x${height}`;
+        if (size === lastSize) return;
+        lastSize = size;
+        host.notify("ui/notifications/size-changed", { width, height });
+    }).observe(document.documentElement);
+
+    host.request("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "liquidsrs-study", version: "1.0.0" },
+        appCapabilities: { availableDisplayModes: ["inline"] },
+    }).then((result) => {
+        applyContext(result && result.hostContext);
+        host.notify("ui/notifications/initialized", {});
+    }).catch(() => notice("This card couldn't connect to the conversation."));
+})();
+</script>
+</body>
+</html>

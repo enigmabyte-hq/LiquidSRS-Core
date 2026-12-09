@@ -1,4 +1,4 @@
-use app::models::{ApiToken, Card, Deck, PublicDeck, User};
+use app::models::{ApiToken, Card, Deck, Feedback, PublicDeck, User};
 use app::support::{accounts, database_scope};
 use laravel::db;
 use laravel::model::create;
@@ -73,6 +73,42 @@ async fn a_learner_cannot_write_into_another_learners_deck(_app: Application) ->
         .await
     })
     .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn feedback_is_seen_and_written_only_by_its_learner(_app: Application) -> laravel::Result<()> {
+    let (ada, _) = learner_with_a_deck("Ada's deck").await?;
+    let (grace, _) = learner_with_a_deck("Grace's deck").await?;
+
+    database_scope::within(Some(&grace), async || {
+        create!(Feedback {
+            user_id: grace.id,
+            message: "Grace's note"
+        })
+        .await
+    })
+    .await?;
+
+    let forged = database_scope::within(Some(&ada), async || {
+        create!(Feedback {
+            user_id: grace.id,
+            message: "Not from Grace"
+        })
+        .await
+    })
+    .await;
+    assert!(forged.is_err());
+
+    let seen = database_scope::within(Some(&ada), async || Feedback::all().await).await?;
+    assert!(seen.is_empty());
+
+    let changed = database_scope::within(Some(&grace), async || {
+        db::query!("UPDATE feedback SET message = 'changed'").update().await
+    })
+    .await;
+    assert!(changed.is_err(), "feedback can't be edited once sent");
 
     Ok(())
 }
