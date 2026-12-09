@@ -9,7 +9,8 @@ use laravel::testing::prelude::*;
 #[laravel::test]
 async fn the_guard_finds_learners_by_id_and_email(_app: Application) {
     let ada = User::factory().create().await.unwrap();
-    User::factory().create().await.unwrap();
+    let grace = User::factory().create().await.unwrap();
+    assert_eq!((ada.auth_id(), grace.auth_id()), (ada.id, grace.id));
 
     let by_id = Users.find(&ada.auth_id()).await.unwrap().unwrap();
     assert_eq!((by_id.id, &by_id.email), (ada.id, &ada.email));
