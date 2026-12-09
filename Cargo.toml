@@ -3,9 +3,13 @@ name = "liquidsrs"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
+description = "A spaced-repetition server for any subject, reviewed through the AI assistants you already use (MCP), scheduled with FSRS."
 license = "AGPL-3.0-only"
 repository = "https://github.com/enigmabyte-hq/LiquidSRS-Core"
-publish = false
+readme = "README.md"
+keywords = ["spaced-repetition", "flashcards", "fsrs", "mcp", "laravel"]
+categories = ["web-programming::http-server", "command-line-utilities"]
+include = ["src/**", "database/**", "skills/**", "build.rs", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", ".env.example"]
 
 # Keep `app` as the library name when renaming the package.
 [lib]
