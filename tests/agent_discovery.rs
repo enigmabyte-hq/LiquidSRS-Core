@@ -98,7 +98,8 @@ async fn any_site_may_call_the_api_without_credentials(app: Application) {
         .header("origin", "https://assistant.example")
         .header("access-control-request-method", "GET")
         .await
-        .assert_header("access-control-allow-origin", "*");
+        .assert_header("access-control-allow-origin", "*")
+        .assert_header("access-control-max-age", "0");
 
     app.get("/api/v1/version")
         .header("origin", "https://assistant.example")

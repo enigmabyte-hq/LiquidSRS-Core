@@ -47,32 +47,35 @@ fn render(text: &str, replace: impl Fn(&Deletion) -> String) -> String {
 
 fn deletions(text: &str) -> Vec<Deletion> {
     let mut deletions = Vec::new();
-    let mut cursor = 0;
+    let mut rest = text;
 
-    while let Some(offset) = text[cursor..].find("{{c") {
-        let start = cursor + offset;
-        let Some(length) = text[start..].find("}}") else {
+    // Each pass cuts `rest` past the `{{c` it found, so it always shrinks and the loop always ends,
+    // whatever the positions work out to.
+    while let Some(open) = rest.find("{{c") {
+        let start = text.len() - rest.len() + open;
+        rest = &rest[open + 3..];
+
+        let Some(close) = rest.find("}}") else {
             break;
         };
-        let end = start + length + 2;
-        cursor = end;
+        let body = &rest[..close];
+        rest = &rest[close + 2..];
 
-        let body = &text[start + 3..end - 2];
-        let Some((index, rest)) = body.split_once("::") else {
+        let Some((index, rest_of_body)) = body.split_once("::") else {
             continue;
         };
         let Ok(index) = index.parse::<u32>() else {
             continue;
         };
-        let (answer, hint) = match rest.split_once("::") {
+        let (answer, hint) = match rest_of_body.split_once("::") {
             Some((answer, hint)) => (answer, Some(hint.to_owned())),
-            None => (rest, None),
+            None => (rest_of_body, None),
         };
 
         deletions.push(Deletion {
             index,
             start,
-            end,
+            end: text.len() - rest.len(),
             answer: answer.to_owned(),
             hint,
         });
@@ -83,6 +86,8 @@ fn deletions(text: &str) -> Vec<Deletion> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     const TEXT: &str = "{{c1::Paris::city}} is the capital of {{c2::France}}.";
@@ -102,5 +107,85 @@ mod tests {
     #[test]
     fn the_answer_shows_everything() {
         assert_eq!(answer(TEXT), "Paris is the capital of France.");
+    }
+
+    /// Plain text, or a deletion with its index, answer and maybe a hint.
+    #[derive(Clone, Debug)]
+    enum Part {
+        Plain(String),
+        Deletion(u32, String, Option<String>),
+    }
+
+    fn part() -> impl Strategy<Value = Part> {
+        prop_oneof![
+            // Colons and digits that look like part of a deletion but aren't one.
+            "[a-z .:1-3]{0,8}".prop_map(Part::Plain),
+            (1u32..=4, "[a-z ]{1,6}", prop::option::of("[a-z]{1,4}"))
+                .prop_map(|(index, answer, hint)| Part::Deletion(index, answer, hint)),
+        ]
+    }
+
+    fn text_of(parts: &[Part]) -> String {
+        parts
+            .iter()
+            .map(|part| match part {
+                Part::Plain(text) => text.clone(),
+                Part::Deletion(index, answer, None) => format!("{{{{c{index}::{answer}}}}}"),
+                Part::Deletion(index, answer, Some(hint)) => format!("{{{{c{index}::{answer}::{hint}}}}}"),
+            })
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+
+        /// The answer shows every deletion's answer in place, and each question hides only the
+        /// deletions with its index, behind the hint or `...`.
+        #[test]
+        fn rendering_agrees_with_the_parts(parts in prop::collection::vec(part(), 0..8)) {
+            let text = text_of(&parts);
+            let mut expected_indexes: Vec<u32> = parts
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Deletion(index, ..) => Some(*index),
+                    Part::Plain(_) => None,
+                })
+                .collect();
+            expected_indexes.sort_unstable();
+            expected_indexes.dedup();
+
+            let shown = |hidden: Option<u32>| -> String {
+                parts
+                    .iter()
+                    .map(|part| match part {
+                        Part::Plain(text) => text.clone(),
+                        Part::Deletion(index, _, hint) if Some(*index) == hidden => {
+                            format!("[{}]", hint.as_deref().unwrap_or("..."))
+                        }
+                        Part::Deletion(_, answer, _) => answer.clone(),
+                    })
+                    .collect()
+            };
+
+            prop_assert_eq!(indexes(&text), expected_indexes.clone());
+            prop_assert_eq!(answer(&text), shown(None));
+            for index in expected_indexes {
+                prop_assert_eq!(question(&text, index), shown(Some(index)));
+            }
+        }
+
+        /// Any text at all parses without panicking, and every deletion found lies inside it, in order.
+        #[test]
+        fn any_text_parses(text in "([a-z:1-3 ]|\\{\\{c|\\}\\}){0,24}") {
+            let found = deletions(&text);
+            let mut cursor = 0;
+
+            for deletion in &found {
+                prop_assert!(cursor <= deletion.start && deletion.start < deletion.end && deletion.end <= text.len());
+                prop_assert!(text[deletion.start..deletion.end].starts_with("{{c"));
+                prop_assert!(text[deletion.start..deletion.end].ends_with("}}"));
+                cursor = deletion.end;
+            }
+        }
     }
 }
