@@ -1,5 +1,8 @@
 # LiquidSRS
 
+> [!WARNING]
+> **Early beta.** LiquidSRS is in early beta. It may have issues, and releases may make breaking changes.
+
 LiquidSRS is a spaced-repetition server for any subject. You create and review cards from inside
 the AI assistants you already use, through MCP, and it schedules your reviews with
 [FSRS](https://crates.io/crates/fsrs).
