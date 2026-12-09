@@ -195,6 +195,7 @@ async fn feedback_must_say_something_and_not_too_much(app: Application) {
         json!({ "message": "   ", "share_with_liquidsrs": false }),
         json!({ "message": "x".repeat(4_001), "share_with_liquidsrs": false }),
         json!({ "message": "Hi", "context": { "blob": "x".repeat(2_000) }, "share_with_liquidsrs": false }),
+        json!({ "message": "Hi", "context": "not an object", "share_with_liquidsrs": false }),
     ] {
         assert!(refused(&try_call(&app, &token, "send_feedback", arguments).await));
     }
