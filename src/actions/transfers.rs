@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::Serialize;
 
 use crate::actions::cards::{self, NewCard};
@@ -23,8 +25,8 @@ pub async fn import_csv(deck: &Deck, csv: &str) -> laravel::Result<usize> {
 
         notes.push(NewCard {
             kind: kind(record.get(2)),
-            front: front.to_owned(),
-            back: back.to_owned(),
+            front: from_spreadsheet(front).to_owned(),
+            back: from_spreadsheet(back).to_owned(),
             html: None,
         });
     }
@@ -53,8 +55,8 @@ pub async fn export_csv(deck: &Deck) -> laravel::Result<String> {
 
         writer
             .write_record([
-                card.front.as_str(),
-                card.back.as_str(),
+                &for_spreadsheet(&card.front),
+                &for_spreadsheet(&card.back),
                 kind.as_str().unwrap_or("basic"),
             ])
             .map_err(failed)?;
@@ -65,6 +67,24 @@ pub async fn export_csv(deck: &Deck) -> laravel::Result<String> {
         .map_err(|error| laravel::Error::msg(error.to_string()))?;
 
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A cell that starts with one of these is written behind a `'`, which spreadsheets should show as text.
+const FORMULA_STARTS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
+
+fn for_spreadsheet(text: &str) -> Cow<'_, str> {
+    if text.starts_with(FORMULA_STARTS) {
+        Cow::Owned(format!("'{text}"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn from_spreadsheet(text: &str) -> &str {
+    match text.strip_prefix('\'') {
+        Some(rest) if rest.starts_with(FORMULA_STARTS) => rest,
+        _ => text,
+    }
 }
 
 #[derive(Serialize)]
