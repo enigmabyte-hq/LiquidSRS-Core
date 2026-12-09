@@ -152,6 +152,15 @@ fn edges() -> Vec<Edge> {
     edges
 }
 
+/// The call's first card, after adding one if an earlier edge left none.
+fn first_card(call: &mut Call) -> &mut (String, String) {
+    if call.cards.is_empty() {
+        call.cards.push(("front".to_owned(), "back".to_owned()));
+    }
+
+    &mut call.cards[0]
+}
+
 fn pushed(mut call: Call, edge: Edge, letter: char) -> Call {
     let first_subskill = |call: &mut Call| {
         if call.subskills.is_empty() {
@@ -167,9 +176,9 @@ fn pushed(mut call: Call, edge: Edge, letter: char) -> Call {
         Edge::DeckName(length) => call.deck = text(length, letter),
         Edge::BlankDeckName => call.deck = "   ".to_owned(),
         Edge::CardCount(count) => call.cards.resize(count, ("front".to_owned(), "back".to_owned())),
-        Edge::CardFront(length) => call.cards[0].0 = text(length, letter),
-        Edge::CardBack(length) => call.cards[0].1 = text(length, letter),
-        Edge::BlankFront => call.cards[0].0 = " ".to_owned(),
+        Edge::CardFront(length) => first_card(&mut call).0 = text(length, letter),
+        Edge::CardBack(length) => first_card(&mut call).1 = text(length, letter),
+        Edge::BlankFront => first_card(&mut call).0 = " ".to_owned(),
         Edge::ReviewCount(count) => call.reviews = count,
         Edge::Notes(length) => call.notes = Some(text(length, letter)),
         Edge::SubskillCount(count) => {
