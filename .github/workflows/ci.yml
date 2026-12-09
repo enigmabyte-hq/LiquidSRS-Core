@@ -1,0 +1,54 @@
+# CI for LiquidSRS. Every action is pinned to a full commit SHA; the tag in the comment is for
+# humans and Dependabot.
+#
+# Caching: only builds of `main` may WRITE the cache. Pull requests can read it and never save, so
+# a malicious PR can't poison what later runs restore.
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+    RUST_VERSION: '1.100.1'
+
+jobs:
+    rust:
+        runs-on: ubuntu-26.04
+        services:
+            postgres:
+                image: postgres:19-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: >-
+                    --health-cmd "pg_isready -U postgres" --health-interval 5s
+                    --health-timeout 5s --health-retries 10
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Rust toolchain (exact version, via the runner's rustup)
+              run: |
+                  rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+                  rustup default "$RUST_VERSION"
+            - run: cargo fmt --check
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+            - run: cargo clippy --locked --all-targets -- -D warnings
+            - run: cargo test --locked

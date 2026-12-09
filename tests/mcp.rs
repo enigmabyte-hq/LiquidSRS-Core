@@ -1,0 +1,429 @@
+use app::models::{ApiToken, Card, CardState, PublicDeck, User};
+use app::seeders;
+use laravel::testing::prelude::*;
+use serde_json::Value;
+
+async fn learner() -> laravel::Result<(User, String)> {
+    let user = User::factory().create().await?;
+    let (_, token) = ApiToken::issue(&user, "Claude").await?;
+
+    Ok((user, token))
+}
+
+async fn rpc(app: &Application, token: &str, method: &str, params: Value) -> Value {
+    let response = app
+        .post("/mcp/v1")
+        .token(token)
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+        .header("accept", "application/json, text/event-stream")
+        .await;
+
+    response.assert_ok();
+    response.json()
+}
+
+async fn call(app: &Application, token: &str, name: &str, arguments: Value) -> Value {
+    let answer = rpc(
+        app,
+        token,
+        "tools/call",
+        json!({ "name": name, "arguments": arguments }),
+    )
+    .await;
+
+    assert_eq!(answer["result"]["isError"], false, "{name} failed: {answer}");
+
+    answer["result"]["structuredContent"].clone()
+}
+
+#[laravel::test]
+async fn requests_without_a_valid_token_are_rejected(app: Application) {
+    app.post("/mcp")
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+        .await
+        .assert_unauthorized()
+        .assert_header_present("www-authenticate");
+
+    app.post("/mcp")
+        .token("lsrs_not-a-real-token")
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+        .await
+        .assert_unauthorized();
+}
+
+#[laravel::test]
+async fn the_server_initializes_and_lists_its_eight_tools(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+
+    let initialized = rpc(
+        &app,
+        &token,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "test", "version": "1.0" },
+        }),
+    )
+    .await;
+    assert_eq!(initialized["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(initialized["result"]["serverInfo"]["name"], "liquidsrs");
+
+    let listed = rpc(&app, &token, "tools/list", json!({})).await;
+    let mut names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+
+    let create_cards = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "create_cards")
+        .unwrap();
+    assert_eq!(create_cards["inputSchema"]["required"], json!(["deck", "cards"]));
+    assert_eq!(create_cards["annotations"]["readOnlyHint"], false);
+
+    assert_eq!(
+        names,
+        [
+            "add_public_deck",
+            "create_cards",
+            "get_due_cards",
+            "list_decks",
+            "record_reviews",
+            "search_cards",
+            "study_summary",
+            "tutor_state",
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn notifications_are_accepted_without_an_answer(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+
+    app.post("/mcp")
+        .token(&token)
+        .json(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+        .header("accept", "application/json, text/event-stream")
+        .await
+        .assert_status(202);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn cards_made_in_chat_can_be_quizzed_and_graded(app: Application) -> laravel::Result<()> {
+    let (user, token) = learner().await?;
+
+    let created = call(
+        &app,
+        &token,
+        "create_cards",
+        json!({
+            "deck": "Biology",
+            "cards": [
+                { "front": "Powerhouse of the cell?", "back": "The mitochondrion" },
+                { "kind": "reverse", "front": "ATP", "back": "Adenosine triphosphate" },
+                { "kind": "cloze", "front": "{{c1::DNA}} is transcribed into {{c2::RNA}}." },
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(created["created"], 5);
+
+    let decks = call(&app, &token, "list_decks", json!({})).await;
+    assert_eq!(decks["decks"][0]["name"], "Biology");
+    assert_eq!(decks["decks"][0]["cards"], 5);
+    assert_eq!(decks["decks"][0]["due"], 5);
+
+    let due = call(&app, &token, "get_due_cards", json!({ "deck": "Biology", "limit": 2 })).await;
+    let cards = due["cards"].as_array().unwrap();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0]["question"], "Powerhouse of the cell?");
+
+    let card_id = cards[0]["id"].as_u64().unwrap();
+    let reviewed = call(
+        &app,
+        &token,
+        "record_reviews",
+        json!({ "reviews": [{ "card_id": card_id, "grade": "good" }] }),
+    )
+    .await;
+    assert_eq!(reviewed["recorded"][0]["card_id"], card_id);
+    assert!(reviewed["recorded"][0]["interval_days"].as_f64().unwrap() > 1.0);
+
+    let state = CardState::first_where(CardState::card_id.eq(card_id)).await?.unwrap();
+    assert_eq!(state.reps, 1);
+    assert!(state.stability.is_some());
+    assert!(state.due_at > laravel::now().timestamp());
+
+    app.assert_database_has(
+        "card_history",
+        json!({ "card_id": card_id, "user_id": user.id, "grade": 3, "source": "mcp" }),
+    )
+    .await;
+
+    let decks = call(&app, &token, "list_decks", json!({})).await;
+    assert_eq!(decks["decks"][0]["due"], 4);
+
+    let summary = call(&app, &token, "study_summary", json!({})).await;
+    assert_eq!(summary["reviews_today"], 1);
+    assert_eq!(summary["streak_days"], 1);
+    assert_eq!(summary["total_cards"], 5);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_cloze_card_hides_only_its_own_deletion(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+
+    call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Biology", "cards": [{ "kind": "cloze", "front": "{{c1::DNA}} makes {{c2::RNA}}." }] }),
+    )
+    .await;
+
+    let due = call(&app, &token, "get_due_cards", json!({})).await;
+
+    assert_eq!(due["cards"][0]["question"], "[...] makes RNA.");
+    assert_eq!(due["cards"][1]["question"], "DNA makes [...].");
+    assert_eq!(due["cards"][0]["answer"], "DNA makes RNA.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_forgotten_card_is_due_again_within_the_day(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+
+    let created = call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Biology", "cards": [{ "front": "Q", "back": "A" }] }),
+    )
+    .await;
+    let card_id = created["card_ids"][0].as_u64().unwrap();
+
+    call(
+        &app,
+        &token,
+        "record_reviews",
+        json!({ "reviews": [{ "card_id": card_id, "grade": "good" }] }),
+    )
+    .await;
+    assert_eq!(
+        call(&app, &token, "get_due_cards", json!({})).await["cards"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    app.travel(30.days());
+    assert_eq!(
+        call(&app, &token, "get_due_cards", json!({})).await["cards"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    call(
+        &app,
+        &token,
+        "record_reviews",
+        json!({ "reviews": [{ "card_id": card_id, "grade": "again" }] }),
+    )
+    .await;
+
+    let state = CardState::first_where(CardState::card_id.eq(card_id)).await?.unwrap();
+    assert_eq!(state.lapses, 1);
+
+    app.travel(1.day());
+    assert_eq!(
+        call(&app, &token, "get_due_cards", json!({})).await["cards"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nobody_can_grade_or_find_another_users_cards(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+    let (_, other_token) = learner().await?;
+
+    let created = call(
+        &app,
+        &other_token,
+        "create_cards",
+        json!({ "deck": "Secrets", "cards": [{ "front": "Private question", "back": "A" }] }),
+    )
+    .await;
+    let card_id = created["card_ids"][0].as_u64().unwrap();
+
+    let reviewed = call(
+        &app,
+        &token,
+        "record_reviews",
+        json!({ "reviews": [{ "card_id": card_id, "grade": "easy" }] }),
+    )
+    .await;
+    assert_eq!(reviewed["recorded"].as_array().unwrap().len(), 0);
+    assert_eq!(reviewed["unknown_card_ids"][0], card_id);
+
+    let found = call(&app, &token, "search_cards", json!({ "query": "Private" })).await;
+    assert_eq!(found["cards"].as_array().unwrap().len(), 0);
+
+    app.assert_database_empty("card_history").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn existing_cards_can_be_searched(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+
+    call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Geography", "cards": [{ "front": "Capital of France?", "back": "Paris" }, { "front": "Capital of Peru?", "back": "Lima" }] }),
+    )
+    .await;
+
+    let found = call(&app, &token, "search_cards", json!({ "query": "paris" })).await;
+
+    assert_eq!(found["cards"].as_array().unwrap().len(), 1);
+    assert_eq!(found["cards"][0]["front"], "Capital of France?");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_public_deck_is_copied_once(app: Application) -> laravel::Result<()> {
+    let (user, token) = learner().await?;
+    app.seed(seeders::public_decks).await;
+
+    let added = call(
+        &app,
+        &token,
+        "add_public_deck",
+        json!({ "slug": "mandarin-first-words" }),
+    )
+    .await;
+    assert_eq!(added["cards"], 20);
+
+    let again = call(
+        &app,
+        &token,
+        "add_public_deck",
+        json!({ "slug": "mandarin-first-words" }),
+    )
+    .await;
+    assert_eq!(again["deck"]["id"], added["deck"]["id"]);
+    assert_eq!(Card::query().filter(Card::user_id.eq(user.id)).count().await?, 20);
+
+    let public_deck = PublicDeck::first_where(PublicDeck::slug.eq("mandarin-first-words"))
+        .await?
+        .unwrap();
+    app.assert_database_has("decks", json!({ "user_id": user.id, "public_deck_id": public_deck.id }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_invalid_tool_call_explains_itself(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+
+    let answer = rpc(
+        &app,
+        &token,
+        "tools/call",
+        json!({ "name": "add_public_deck", "arguments": { "slug": "nope" } }),
+    )
+    .await;
+    assert_eq!(answer["result"]["isError"], true);
+
+    let answer = rpc(
+        &app,
+        &token,
+        "tools/call",
+        json!({ "name": "record_reviews", "arguments": { "reviews": [{ "card_id": 1, "grade": "perfect" }] } }),
+    )
+    .await;
+    assert_eq!(answer["result"]["isError"], true);
+
+    let answer = rpc(
+        &app,
+        &token,
+        "tools/call",
+        json!({ "name": "delete_everything", "arguments": {} }),
+    )
+    .await;
+    assert_eq!(answer["error"]["code"], -32602);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_tutoring_session_resumes_and_turns_misses_into_cards(app: Application) -> laravel::Result<()> {
+    let (user, token) = learner().await?;
+
+    let started = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({
+            "topic": "SQL joins",
+            "subskills": [{ "name": "Inner joins", "level": 3 }, { "name": "Outer joins", "level": 1, "notes": "Confuses left and right" }],
+            "cards": [{ "front": "Which rows does a LEFT JOIN keep?", "back": "Every row of the left table" }],
+        }),
+    )
+    .await;
+    assert_eq!(started["cards_created"], 1);
+    assert_eq!(started["newly_mastered"].as_array().unwrap().len(), 0);
+    assert_eq!(started["complete"], false);
+
+    let resumed = call(&app, &token, "tutor_state", json!({ "topic": "SQL joins" })).await;
+    assert_eq!(resumed["skill_map"]["subskills"][1]["notes"], "Confuses left and right");
+
+    let advanced = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "SQL joins", "subskills": [{ "name": "inner joins", "level": 4 }, { "name": "Outer joins", "level": 4 }] }),
+    )
+    .await;
+    assert_eq!(advanced["newly_mastered"], json!(["Inner joins", "Outer joins"]));
+    assert_eq!(advanced["complete"], true);
+    assert_eq!(
+        advanced["skill_map"]["subskills"][1]["notes"],
+        "Confuses left and right"
+    );
+
+    let topics = call(&app, &token, "tutor_state", json!({})).await;
+    assert_eq!(topics["skill_maps"].as_array().unwrap().len(), 1);
+
+    app.assert_database_has("decks", json!({ "user_id": user.id, "name": "Tutor: SQL joins" }))
+        .await;
+    app.assert_database_has("cards", json!({ "user_id": user.id, "source": "tutor" }))
+        .await;
+
+    Ok(())
+}

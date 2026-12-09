@@ -1,0 +1,7 @@
+# Rust
+/target
+
+# Local environment
+.env
+.env.testing
+/.cargo/config.local.toml

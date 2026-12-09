@@ -1,0 +1,133 @@
+use app::models::{ApiToken, Card, Deck, PublicDeck, User};
+use app::support::{accounts, database_scope};
+use laravel::db;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+
+async fn learner_with_a_deck(name: &str) -> laravel::Result<(User, Deck)> {
+    let user = User::factory().create().await?;
+    let deck = create!(Deck { user: &user, name }).await?;
+
+    Ok((user, deck))
+}
+
+#[laravel::test]
+async fn a_query_without_an_ownership_check_sees_only_the_learners_rows(_app: Application) -> laravel::Result<()> {
+    let (ada, _) = learner_with_a_deck("Ada's deck").await?;
+    learner_with_a_deck("Grace's deck").await?;
+
+    let seen = database_scope::within(Some(&ada), async || Deck::all().await).await?;
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].name, "Ada's deck");
+
+    let seen_by_nobody = database_scope::within(None, async || Deck::all().await).await?;
+    assert!(seen_by_nobody.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_learner_cannot_write_into_another_learners_deck(_app: Application) -> laravel::Result<()> {
+    let (ada, own) = learner_with_a_deck("Ada's deck").await?;
+    let (grace, other) = learner_with_a_deck("Grace's deck").await?;
+
+    let as_someone_else = database_scope::within(Some(&ada), async || {
+        create!(Card {
+            deck_id: other.id,
+            user_id: grace.id,
+            front: "Q",
+            back: "A"
+        })
+        .await
+    })
+    .await;
+    assert!(as_someone_else.is_err());
+
+    let into_their_deck = database_scope::within(Some(&ada), async || {
+        create!(Card {
+            deck_id: other.id,
+            user_id: ada.id,
+            front: "Q",
+            back: "A"
+        })
+        .await
+    })
+    .await;
+    assert!(into_their_deck.is_err());
+
+    let deleted = database_scope::within(Some(&ada), async || {
+        let other_id = other.id;
+
+        db::query!("DELETE FROM decks WHERE id = {other_id}").delete().await
+    })
+    .await?;
+    assert_eq!(deleted, 0);
+
+    database_scope::within(Some(&ada), async || {
+        create!(Card {
+            deck_id: own.id,
+            user_id: ada.id,
+            front: "Q",
+            back: "A"
+        })
+        .await
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn tokens_are_hidden_and_public_decks_are_read_only(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (_, plain_text) = ApiToken::issue(&user, "Claude").await?;
+    let hash = ApiToken::hash(&plain_text);
+
+    let visible = database_scope::within(None, async || ApiToken::all().await).await?;
+    assert!(visible.is_empty());
+
+    let owner = database_scope::within(None, async || {
+        db::query!("SELECT authenticate_api_token({hash})")
+            .select_as::<Option<i64>>()
+            .await
+    })
+    .await?;
+    assert_eq!(owner, [Some(i64::try_from(user.id).unwrap())]);
+
+    let forged = database_scope::within(Some(&user), async || {
+        db::query!("UPDATE api_tokens SET token_hash = 'x'").update().await
+    })
+    .await;
+    assert!(forged.is_err());
+
+    let published = database_scope::within(Some(&user), async || {
+        create!(PublicDeck {
+            slug: "mine",
+            title: "Mine",
+            description: "Not allowed"
+        })
+        .await
+    })
+    .await;
+    assert!(published.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn accounts_and_learners_data_are_out_of_each_others_reach(_app: Application) -> laravel::Result<()> {
+    let (ada, _) = learner_with_a_deck("Ada's deck").await?;
+
+    for table in ["users", "sessions", "cache", "jobs", "email_code_challenges"] {
+        let read = database_scope::within(Some(&ada), async || db::table(table).count().await).await;
+        assert!(read.is_err(), "the learners' role read {table}");
+    }
+
+    let found = accounts::within(async || User::find(ada.id).await).await??;
+    assert_eq!(found.map(|user| user.email), Some(ada.email.clone()));
+
+    let decks = accounts::within(async || Deck::all().await).await?;
+    assert!(decks.is_err());
+
+    Ok(())
+}
