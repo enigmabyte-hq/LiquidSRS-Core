@@ -51,7 +51,7 @@ async fn requests_without_a_valid_token_are_rejected(app: Application) {
 }
 
 #[laravel::test]
-async fn the_server_initializes_and_lists_its_seven_tools(app: Application) -> laravel::Result<()> {
+async fn the_server_initializes_and_lists_its_eight_tools(app: Application) -> laravel::Result<()> {
     let (_, token) = learner().await?;
 
     let initialized = rpc(
@@ -94,6 +94,7 @@ async fn the_server_initializes_and_lists_its_seven_tools(app: Application) -> l
             "list_decks",
             "record_reviews",
             "search_cards",
+            "send_feedback",
             "study_summary",
             "tutor_state",
         ]
@@ -141,7 +142,13 @@ async fn cards_made_in_chat_can_be_quizzed_and_graded(app: Application) -> larav
     assert_eq!(decks["decks"][0]["cards"], 5);
     assert_eq!(decks["decks"][0]["due"], 5);
 
-    let due = call(&app, &token, "get_due_cards", json!({ "deck": "Biology", "limit": 2 })).await;
+    let due = call(
+        &app,
+        &token,
+        "get_due_cards",
+        json!({ "deck": "Biology", "new_cards": 2 }),
+    )
+    .await;
     let cards = due["cards"].as_array().unwrap();
     assert_eq!(cards.len(), 2);
     assert_eq!(cards[0]["question"], "Powerhouse of the cell?");

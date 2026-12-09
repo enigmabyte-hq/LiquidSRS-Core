@@ -45,7 +45,8 @@ inside the AI assistant they already use, through MCP.
 - [Agent skills]({base}/.well-known/agent-skills/index.json): a Socratic tutor skill that saves progress \
 with the `tutor_state` tool.
 - Tools: `create_cards`, `list_decks`, `get_due_cards`, `record_reviews`, `search_cards`, \
-`study_summary`, `tutor_state`.
+`send_feedback`, `study_summary`, `tutor_state`. Assistants that support MCP Apps show due cards, the \
+study summary and the deck list in an interactive view.
 "
     )
 }

@@ -71,6 +71,8 @@ impl Card {
     }
 }
 
+const SECONDS_PER_DAY: f64 = 86_400.0;
+
 #[model(table = "card_state")]
 pub struct CardState {
     pub id: u64,
@@ -93,6 +95,13 @@ pub struct CardState {
 }
 
 impl CardState {
+    /// Days since the card was last reviewed, or zero for a card never reviewed.
+    pub fn elapsed_days(&self) -> f64 {
+        self.last_reviewed_at.map_or(0.0, |last| {
+            laravel::now().timestamp().duration_since(last).as_secs_f64().max(0.0) / SECONDS_PER_DAY
+        })
+    }
+
     pub fn memory(&self) -> Option<Memory> {
         Some(Memory {
             stability: self.stability?,
@@ -116,6 +125,7 @@ pub struct Review {
     pub stability: f64,
     pub difficulty: f64,
     pub retrievability: Option<f64>,
+    pub request_id: Option<String>,
 
     #[belongs_to]
     pub card: BelongsTo<Card>,

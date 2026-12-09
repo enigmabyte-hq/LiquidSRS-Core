@@ -3,7 +3,8 @@ use laravel::http::StatusCode;
 use rmcp::handler::server::tool::{IntoCallToolResult, ToolCallContext};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ServerCapabilities,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ExtensionCapabilities, Implementation,
+    ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities,
     ServerConfig,
 };
 use rmcp::service::RequestContext;
@@ -12,9 +13,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::study_app;
 use crate::actions::cards::{self, NewCard};
 use crate::actions::tutor::{self, Progress};
-use crate::actions::{decks, reviews, study};
+use crate::actions::{decks, feedback, reviews, study};
 use crate::models::{Card, CardSource, Deck, SkillMap, User};
 use crate::support::database_scope;
 use crate::support::scheduling::Grade;
@@ -24,6 +26,7 @@ const LONGEST_NAME: usize = 120;
 const DEFAULT_BATCH: u64 = 10;
 const LARGEST_BATCH: u64 = 50;
 const LONGEST_QUERY: usize = 500;
+const LONGEST_REQUEST_ID: usize = 100;
 
 const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app. Use create_cards to save \
 what they are learning, get_due_cards to quiz them one card at a time (show the question, wait for their \
@@ -50,9 +53,46 @@ impl Server {
 #[tool_handler]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let mut extensions = ExtensionCapabilities::new();
+        extensions.insert(
+            study_app::EXTENSION.to_owned(),
+            [("mimeTypes".to_owned(), json!([study_app::MIME_TYPE]))]
+                .into_iter()
+                .collect(),
+        );
+
+        let capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .enable_extensions_with(extensions)
+            .build();
+
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::new("liquidsrs", env!("CARGO_PKG_VERSION")).with_title("LiquidSRS"))
             .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(ListResourcesResult::with_all_items(vec![study_app::resource()]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        if request.uri == study_app::URI {
+            Ok(study_app::contents().into())
+        } else {
+            Err(ErrorData::resource_not_found(
+                format!("There is no resource `{}`.", request.uri),
+                None,
+            ))
+        }
     }
 
     /// The SDK runs each call on its own Tokio task, where the framework's database and
@@ -137,8 +177,12 @@ struct CreateCards {
 struct GetDueCards {
     #[serde(default)]
     deck: Option<String>,
+    /// How many due reviews the learner wants. Leave it out for all of them.
     #[serde(default)]
     limit: Option<u64>,
+    /// How many new cards the learner wants. Leave it out for what's left of their daily allowance.
+    #[serde(default)]
+    new_cards: Option<u64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -150,6 +194,21 @@ struct RecordReviews {
 struct ReviewInput {
     card_id: u64,
     grade: Grade,
+    /// Any unique string. A review sent again with the same id is recorded once.
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SendFeedback {
+    /// The learner's own words about what went wrong or what they'd like.
+    message: String,
+    /// Where it happened, such as the tool or screen. Never the learner's cards or personal details.
+    #[serde(default)]
+    context: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The learner's answer to whether this may go to the LiquidSRS team. Leave it out unless they answered.
+    #[serde(default)]
+    share_with_liquidsrs: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -207,26 +266,34 @@ impl Server {
 
     #[tool(
         description = "List the user's decks with how many cards each has and how many are due now.",
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        meta = study_app::tool_meta()
     )]
     async fn list_decks(&self) -> ToolResult {
         output(json!({ "decks": study::decks(&self.user).await? }))
     }
 
     #[tool(
-        description = "Get the next batch of cards due for review, to quiz the user in chat.",
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        description = "Get a study round: every card due for review, then new cards up to the learner's daily allowance. Pass `limit` or `new_cards` only when the learner asks for a number.",
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        meta = study_app::tool_meta()
     )]
     async fn get_due_cards(&self, Parameters(input): Parameters<GetDueCards>) -> ToolResult {
         let deck = match &input.deck {
             Some(name) => Some(find_deck(&self.user, name).await?),
             None => None,
         };
-        let limit = input.limit.unwrap_or(DEFAULT_BATCH).clamp(1, LARGEST_BATCH);
-        let cards = study::due_cards(&self.user, deck.as_ref(), limit).await?;
+        let size = study::RoundSize {
+            reviews: input.limit.map(|limit| limit.clamp(1, study::MOST_CARDS_PER_ROUND)),
+            new_cards: input.new_cards.map(|count| count.min(study::MOST_CARDS_PER_ROUND)),
+        };
+        let round = study::round(&self.user, deck.as_ref(), size).await?;
 
         output(json!({
-            "cards": cards,
+            "cards": round.cards,
+            "reviews_due": round.reviews_due,
+            "new_cards_left_today": round.new_cards_left_today,
+            "more_waiting": round.more_waiting,
             "instructions": "Ask one card at a time and show only `question`. Reveal `answer` after the learner replies, then grade with record_reviews.",
         }))
     }
@@ -242,11 +309,24 @@ impl Server {
             )));
         }
 
+        if input
+            .reviews
+            .iter()
+            .filter_map(|review| review.request_id.as_deref())
+            .any(|id| id.trim().chars().count() > LONGEST_REQUEST_ID)
+        {
+            return Err(invalid(format!(
+                "A request_id may be up to {LONGEST_REQUEST_ID} characters."
+            )));
+        }
+
         let mut recorded = Vec::new();
         let mut unknown_card_ids = Vec::new();
 
         for review in input.reviews {
-            match reviews::record(&self.user, review.card_id, review.grade, CardSource::Mcp).await? {
+            let request_id = review.request_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+
+            match reviews::record_once(&self.user, review.card_id, review.grade, CardSource::Mcp, request_id).await? {
                 Some(result) => recorded.push(result),
                 None => unknown_card_ids.push(review.card_id),
             }
@@ -312,8 +392,25 @@ impl Server {
     // }
 
     #[tool(
+        description = "Send the learner's feedback about LiquidSRS, such as a bug or an idea, to whoever runs it. Only send what the learner asked to send. If the result's status is `choose`, nothing was saved yet: ask whether it may go to the LiquidSRS team, mention they can instead open an issue at https://github.com/enigmabyte-hq/LiquidSRS-Core/issues or email hey@liquidsrs.com, then call again with `share_with_liquidsrs`.",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
+    )]
+    async fn send_feedback(&self, Parameters(input): Parameters<SendFeedback>) -> ToolResult {
+        output(
+            feedback::send(
+                &self.user,
+                &input.message,
+                input.context.map(serde_json::Value::Object),
+                input.share_with_liquidsrs,
+            )
+            .await?,
+        )
+    }
+
+    #[tool(
         description = "Summarize the user's study: streak, retention, reviews, what is due and which cards are slipping.",
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        meta = study_app::tool_meta()
     )]
     async fn study_summary(&self) -> ToolResult {
         output(study::summary(&self.user).await?)
