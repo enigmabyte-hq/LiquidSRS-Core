@@ -2,7 +2,7 @@ use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 
 use crate::config::database::ACCOUNTS;
-use crate::http::middleware::{add_security_headers, example_middleware, restrict_database_access};
+use crate::http::middleware::{add_security_headers, restrict_database_access};
 use crate::routes;
 use crate::support::{accounts, credentials};
 
@@ -45,7 +45,7 @@ pub fn configure() -> ApplicationBuilder {
                 .trust_proxies(["127.0.0.1/32", "::1/128"])
                 .append(add_security_headers);
             middleware.web(|web| {
-                web.prepend(restrict_database_access).append(example_middleware);
+                web.prepend(restrict_database_access);
             });
         })
 }

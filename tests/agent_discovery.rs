@@ -70,3 +70,82 @@ async fn responses_carry_security_headers(app: Application) {
         "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     );
 }
+
+#[laravel::test]
+async fn every_link_for_agents_starts_at_the_configured_address(app: Application) {
+    let base = laravel::config().app.url.trim_end_matches('/').to_owned();
+    let mcp = format!("{base}/mcp/v1");
+
+    let llms = app.get("/llms.txt").await;
+    let body = llms.text();
+    assert!(body.contains(&format!("]({mcp})")), "{body}");
+    llms.assert_header("vary", "Accept")
+        .assert_header("x-markdown-tokens", &(body.len() / 4).to_string());
+
+    let card = app.get("/.well-known/mcp/server-card.json").await;
+    assert_eq!(card.json()["transport"]["endpoint"], mcp);
+
+    let resource = app.get("/.well-known/oauth-protected-resource").await;
+    resource.assert_ok();
+    assert_eq!(resource.json()["resource"], mcp);
+    assert_eq!(resource.json()["bearer_methods_supported"], json!(["header"]));
+    assert_eq!(resource.json()["resource_documentation"], format!("{base}/llms.txt"));
+}
+
+#[laravel::test]
+async fn any_site_may_call_the_api_without_credentials(app: Application) {
+    app.request(laravel::http::Method::OPTIONS, "/api/v1/version")
+        .header("origin", "https://assistant.example")
+        .header("access-control-request-method", "GET")
+        .await
+        .assert_header("access-control-allow-origin", "*");
+
+    app.get("/api/v1/version")
+        .header("origin", "https://assistant.example")
+        .await
+        .assert_ok()
+        .assert_header("access-control-allow-origin", "*")
+        .assert_header_missing("access-control-allow-credentials");
+
+    app.get("/llms.txt")
+        .header("origin", "https://assistant.example")
+        .await
+        .assert_header_missing("access-control-allow-origin");
+}
+
+/// A page an application adds on top of the core, answering agents in Markdown.
+async fn page(request: laravel::prelude::Request) -> laravel::prelude::Response {
+    if app::support::agents::wants_markdown(&request) {
+        app::support::agents::markdown("# Page".to_owned())
+    } else {
+        laravel::prelude::IntoResponse::into_response("<h1>Page</h1>")
+    }
+}
+
+fn app_with_a_page() -> Application {
+    app::testing::configure()
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/page", page);
+            });
+        })
+        .create()
+}
+
+#[laravel::test(app = app_with_a_page)]
+async fn agents_that_ask_for_markdown_get_it(app: Application) {
+    let cases = [
+        ("text/markdown", true),
+        ("text/html;q=0.5, text/markdown", true),
+        ("text/markdown;q=0.4, text/html", false),
+        ("text/html", false),
+        ("application/json", false),
+    ];
+
+    for (accept, markdown) in cases {
+        let response = app.get("/page").header("accept", accept).await;
+
+        response.assert_ok();
+        assert_eq!(response.text().starts_with("# Page"), markdown, "Accept: {accept}");
+    }
+}

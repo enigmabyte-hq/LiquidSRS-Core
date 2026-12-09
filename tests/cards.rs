@@ -1,0 +1,204 @@
+//! Property-based tests of making cards: which notes are accepted, and what cards a note becomes.
+
+mod common;
+
+use app::actions::cards::{self, LONGEST_HTML, LONGEST_TEXT, NewCard};
+use app::models::CardKind;
+use app::support::cloze;
+use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
+use proptest::prelude::*;
+use serde_json::Value;
+
+use common::{call, learner, samples};
+
+/// A length near one of the limits, or anywhere below them.
+fn length_near(limit: usize) -> impl Strategy<Value = usize> {
+    prop_oneof![0..=8usize, (limit - 2)..=(limit + 2), 0..=(limit + 2),]
+}
+
+/// Text of `length` characters, some of them several bytes long.
+fn text(length: usize, letter: char) -> String {
+    std::iter::repeat_n(letter, length).collect()
+}
+
+fn note() -> impl Strategy<Value = NewCard> {
+    (
+        prop::sample::select(vec![" ", "a", "é", "語"]),
+        length_near(LONGEST_TEXT),
+        length_near(LONGEST_TEXT),
+        prop::option::of(length_near(LONGEST_HTML)),
+    )
+        .prop_map(|(letter, front, back, html)| {
+            let letter = letter.chars().next().unwrap();
+
+            NewCard {
+                kind: CardKind::Basic,
+                front: text(front, letter),
+                back: text(back, letter),
+                html: html.map(|bytes| text(bytes, 'x')),
+            }
+        })
+}
+
+/// The rules as the tools describe them: a front that isn't blank, front and back up to
+/// `LONGEST_TEXT` characters each, and custom HTML up to `LONGEST_HTML` bytes.
+fn acceptable(note: &NewCard) -> bool {
+    !note.front.trim().is_empty()
+        && note.front.chars().count() <= LONGEST_TEXT
+        && note.back.chars().count() <= LONGEST_TEXT
+        && note.html.as_ref().is_none_or(|html| html.len() <= LONGEST_HTML)
+}
+
+#[test]
+fn notes_are_accepted_exactly_when_they_follow_the_rules() {
+    proptest!(ProptestConfig::with_cases(512), |(notes in prop::collection::vec(note(), 0..4))| {
+        let expected = notes.iter().all(acceptable);
+
+        prop_assert_eq!(cards::check(&notes).is_ok(), expected, "{:?}", notes.iter().map(|note| {
+            (note.front.chars().count(), note.back.chars().count(), note.html.as_ref().map(String::len))
+        }).collect::<Vec<_>>());
+    });
+}
+
+/// A note as sent to `create_cards`, and the cards it should become, as `get_due_cards` shows them.
+#[derive(Clone, Debug)]
+struct Sent {
+    note: Value,
+    cards: Vec<Value>,
+}
+
+fn words() -> impl Strategy<Value = String> {
+    "[a-z]{1,8}( [a-z]{1,8}){0,2}"
+}
+
+/// Cloze text with some deletions, numbered from 1 and sometimes repeated, around plain words.
+fn cloze_text() -> impl Strategy<Value = (String, Vec<u32>)> {
+    prop::collection::vec((words(), prop::option::of((1u32..=3, words()))), 1..5).prop_map(|parts| {
+        let mut text = String::new();
+        let mut indexes = Vec::new();
+
+        for (plain, deletion) in parts {
+            text.push_str(&plain);
+            text.push(' ');
+
+            if let Some((index, answer)) = deletion {
+                text.push_str(&format!("{{{{c{index}::{answer}}}}} "));
+                indexes.push(index);
+            }
+        }
+
+        indexes.sort_unstable();
+        indexes.dedup();
+        (text.trim().to_owned(), indexes)
+    })
+}
+
+fn card(kind: &str, question: &str, answer: &str, custom: bool) -> Value {
+    json!({ "kind": kind, "question": question, "answer": answer, "has_custom_layout": custom })
+}
+
+fn sent() -> impl Strategy<Value = Sent> {
+    let basic = (words(), words()).prop_map(|(front, back)| Sent {
+        note: json!({ "front": format!("  {front} "), "back": back }),
+        cards: vec![card("basic", &front, &back, false)],
+    });
+    let reverse = (words(), words()).prop_map(|(front, back)| Sent {
+        note: json!({ "kind": "reverse", "front": front, "back": back }),
+        cards: vec![
+            card("basic", &front, &back, false),
+            card("reverse", &back, &front, false),
+        ],
+    });
+    let cloze = (cloze_text(), prop::option::of(words())).prop_map(|((front, indexes), extra)| {
+        let back = extra.clone().unwrap_or_default();
+        let answer = match &extra {
+            Some(extra) => format!("{}\n\n{extra}", cloze::answer(&front)),
+            None => cloze::answer(&front),
+        };
+        let cards = if indexes.is_empty() {
+            vec![card("basic", &front, &back, false)]
+        } else {
+            indexes
+                .iter()
+                .map(|&index| card("cloze", &cloze::question(&front, index), &answer, false))
+                .collect()
+        };
+
+        Sent {
+            note: json!({ "kind": "cloze", "front": front, "back": back }),
+            cards,
+        }
+    });
+    let custom = (
+        words(),
+        words(),
+        prop::option::of(prop_oneof!["  ", "<svg>[a-z]{1,8}</svg>"]),
+    )
+        .prop_map(|(front, back, html)| {
+            let drawn = html.as_ref().is_some_and(|html| !html.trim().is_empty());
+            let kind = if drawn { "custom" } else { "basic" };
+
+            Sent {
+                note: json!({ "kind": "custom", "front": front, "back": back, "html": html }),
+                cards: vec![card(kind, &front, &back, drawn)],
+            }
+        });
+
+    prop_oneof![basic, reverse, cloze, custom]
+}
+
+/// Notes sent in one call become cards in order, each kind expanding by its own rule, and each
+/// deck lists only its own cards.
+#[laravel::test]
+async fn notes_become_the_cards_their_kind_promises(app: Application) {
+    let decks = ["Spanish", "Chemistry"];
+    let batches = prop::collection::vec((0..decks.len(), prop::collection::vec(sent(), 1..5)), 1..4);
+
+    for (case, batches) in samples(batches).enumerate() {
+        // Each case gets its own window of the MCP rate limit.
+        app.travel_back();
+        app.travel((case as i64).hours());
+
+        let (_, token) = learner().await;
+        let mut expected = vec![Vec::new(); decks.len()];
+
+        for (deck, sent) in &batches {
+            let notes: Vec<Value> = sent.iter().map(|sent| sent.note.clone()).collect();
+            let cards: Vec<Value> = sent.iter().flat_map(|sent| sent.cards.clone()).collect();
+            let created = call(
+                &app,
+                &token,
+                "create_cards",
+                json!({ "deck": decks[*deck], "cards": notes }),
+            )
+            .await;
+
+            assert_eq!(created["created"], cards.len(), "{batches:#?}");
+            expected[*deck].extend(cards);
+        }
+
+        for (deck, expected) in decks.iter().zip(&expected) {
+            if expected.is_empty() {
+                continue;
+            }
+
+            let due = call(&app, &token, "get_due_cards", json!({ "deck": deck, "limit": 50 })).await;
+            let got: Vec<Value> = due["cards"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|card| {
+                    json!({
+                        "kind": card["kind"],
+                        "question": card["question"],
+                        "answer": card["answer"],
+                        "has_custom_layout": card["has_custom_layout"],
+                    })
+                })
+                .collect();
+
+            assert_eq!(&got, expected, "deck {deck} after {batches:#?}");
+        }
+    }
+}
