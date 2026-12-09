@@ -344,3 +344,28 @@ async fn retention_counts_the_learners_own_recalls(app: Application) {
     assert_eq!(stats["lapses"], 1);
     assert_eq!(stats["due"], 1);
 }
+
+#[laravel::test]
+async fn history_shows_the_latest_thirty_changes(app: Application) {
+    let (_, token) = learner().await;
+    let mut saved = Value::Null;
+
+    for step in 0..35u64 {
+        saved = call(
+            &app,
+            &token,
+            "tutor_state",
+            json!({ "topic": "Rust", "subskills": [{ "name": "Traits", "level": step % 6, "source": "review" }] }),
+        )
+        .await;
+    }
+
+    let levels: Vec<u64> = subskill(&saved, "Traits")["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change["level"].as_u64().unwrap())
+        .collect();
+
+    assert_eq!(levels, (5..35u64).map(|step| step % 6).collect::<Vec<_>>());
+}

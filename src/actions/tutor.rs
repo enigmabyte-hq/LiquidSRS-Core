@@ -20,7 +20,7 @@ pub const MOST_AREAS: usize = 10;
 const HISTORY_SHOWN: usize = 30;
 const CONCEPTS_SHOWN: i64 = 300;
 const STRONGEST_SHOWN: usize = 10;
-const MOST_CREDITED_PER_SUBSKILL: u64 = 1_000;
+const MOST_CREDITED_PER_SAVE: u64 = 1_000;
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub struct TutorCard {
@@ -448,11 +448,16 @@ async fn concept(user: &User, name: &str) -> laravel::Result<Concept> {
 }
 
 /// Reviews as known the new or due cards whose level a subskill has now reached, skipping cards
-/// made in the same save.
+/// made in the same save, up to a number per save.
 async fn credit(user: &User, raised: &[(u64, i16)], created: &HashSet<u64>) -> laravel::Result<usize> {
     let mut credited = 0;
 
     for &(subskill_id, level) in raised {
+        let left = MOST_CREDITED_PER_SAVE.saturating_sub(credited as u64);
+        if left == 0 {
+            break;
+        }
+
         let at_or_below = Card::query()
             .filter(Card::subskill_id.eq(subskill_id) & Card::level.le(level))
             .select_column(Card::id);
@@ -460,11 +465,15 @@ async fn credit(user: &User, raised: &[(u64, i16)], created: &HashSet<u64>) -> l
             .filter(CardState::user_id.eq(user.id) & CardState::card_id.is_in(at_or_below))
             .filter(CardState::reps.eq(0) | CardState::due_at.le(laravel::now()))
             .order_by(CardState::card_id)
-            .limit(MOST_CREDITED_PER_SUBSKILL)
+            .limit(left + created.len() as u64)
             .get()
             .await?;
 
-        for state in states.iter().filter(|state| !created.contains(&state.card_id)) {
+        for state in states
+            .iter()
+            .filter(|state| !created.contains(&state.card_id))
+            .take(left as usize)
+        {
             if reviews::record(user, state.card_id, Grade::Easy, CardSource::Tutor)
                 .await?
                 .is_some()
@@ -499,19 +508,7 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
     let mut elsewhere: HashMap<u64, Vec<KnownElsewhere>> = HashMap::new();
 
     if !ids.is_empty() {
-        for change in SubskillLevel::query()
-            .filter(SubskillLevel::subskill_id.is_in(ids))
-            .order_by(SubskillLevel::created_at)
-            .order_by(SubskillLevel::id)
-            .get()
-            .await?
-        {
-            history.entry(change.subskill_id).or_default().push(LevelChange {
-                level: change.level,
-                source: change.source,
-                at: change.created_at,
-            });
-        }
+        history = recent_changes(skill_map.id).await?;
 
         stats = card_stats(skill_map.id).await?;
 
@@ -543,8 +540,7 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
     let subskills = rows
         .into_iter()
         .map(|row| {
-            let mut changes = history.remove(&row.id).unwrap_or_default();
-            changes.drain(..changes.len().saturating_sub(HISTORY_SHOWN));
+            let changes = history.remove(&row.id).unwrap_or_default();
 
             SubskillView {
                 id: row.id,
@@ -623,6 +619,50 @@ async fn concepts(user: &User) -> laravel::Result<Vec<ConceptSummary>> {
             topics: serde_json::from_str(&row.topics).unwrap_or_default(),
         })
         .collect())
+}
+
+#[derive(db::FromRow)]
+struct ChangeRow {
+    subskill_id: i64,
+    level: i16,
+    source: LevelSource,
+    created_at: Timestamp,
+}
+
+/// The latest level changes of each of a topic's subskills, oldest first.
+async fn recent_changes(skill_map_id: u64) -> laravel::Result<HashMap<u64, Vec<LevelChange>>> {
+    let shown = HISTORY_SHOWN as i64;
+    let rows = db::query!(
+        "SELECT subskill_id, level, source, created_at FROM (
+             SELECT subskill_levels.subskill_id, subskill_levels.level, subskill_levels.source,
+                    subskill_levels.created_at, subskill_levels.id,
+                    row_number() OVER (
+                        PARTITION BY subskill_levels.subskill_id
+                        ORDER BY subskill_levels.created_at DESC, subskill_levels.id DESC
+                    ) AS recency
+             FROM subskill_levels
+             JOIN subskills ON subskills.id = subskill_levels.subskill_id
+             WHERE subskills.skill_map_id = {skill_map_id}
+         ) AS changes
+         WHERE recency <= {shown}
+         ORDER BY created_at, id"
+    )
+    .select_as::<ChangeRow>()
+    .await?;
+
+    let mut history: HashMap<u64, Vec<LevelChange>> = HashMap::new();
+    for row in rows {
+        history
+            .entry(row.subskill_id.unsigned_abs())
+            .or_default()
+            .push(LevelChange {
+                level: row.level,
+                source: row.source,
+                at: row.created_at,
+            });
+    }
+
+    Ok(history)
 }
 
 #[derive(db::FromRow)]
