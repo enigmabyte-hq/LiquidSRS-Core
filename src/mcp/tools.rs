@@ -208,7 +208,7 @@ struct SendFeedback {
     message: String,
     /// Where it happened, such as the tool or screen. Never the learner's cards or personal details.
     #[serde(default)]
-    context: Option<serde_json::Value>,
+    context: Option<serde_json::Map<String, serde_json::Value>>,
     /// The learner's answer to whether this may go to the LiquidSRS team. Leave it out unless they answered.
     #[serde(default)]
     share_with_liquidsrs: Option<bool>,
@@ -403,7 +403,15 @@ impl Server {
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
     )]
     async fn send_feedback(&self, Parameters(input): Parameters<SendFeedback>) -> ToolResult {
-        output(feedback::send(&self.user, &input.message, input.context, input.share_with_liquidsrs).await?)
+        output(
+            feedback::send(
+                &self.user,
+                &input.message,
+                input.context.map(serde_json::Value::Object),
+                input.share_with_liquidsrs,
+            )
+            .await?,
+        )
     }
 
     #[tool(
