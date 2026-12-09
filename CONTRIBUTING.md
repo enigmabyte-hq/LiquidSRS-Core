@@ -11,7 +11,10 @@ Thanks for helping. LiquidSRS is maintained by Enigma Byte LLC.
 
 ## Contributor License Agreement
 
-Every contributor signs the [CLA](CLA.md) once. Comment on your first pull request:
+Every contributor signs our Individual Contributor License Agreement ([CLA.md](CLA.md)) once. It is
+the Apache Software Foundation's Individual CLA (ICLA) v2.2 with Enigma Byte LLC in place of the
+Foundation: you keep the rights to your work and grant Enigma Byte LLC a license to use it. Comment
+on your first pull request:
 
 > I have read the CLA and I hereby sign it.
 
