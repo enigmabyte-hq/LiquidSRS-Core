@@ -2,7 +2,9 @@
 # to fail each time. A mutation that survives is behaviour no test pins down.
 #
 # Run it with the version CI pins: cargo install --locked --version 27.1.0 cargo-mutants
-# The tests need PostgreSQL: set DATABASE_URL as for `cargo test`.
+# The tests need PostgreSQL: set DATABASE_URL as for `cargo test`. Also set
+# CARGO_BUILD_BUILD_DIR='{workspace-root}/target', as CI does, or mutated builds land in the build
+# directory .cargo/config.toml shares with your normal builds, and a later `cargo test` can run one.
 timeout_multiplier = 3.0
 minimum_test_timeout = 120
 
