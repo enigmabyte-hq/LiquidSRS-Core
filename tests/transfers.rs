@@ -75,8 +75,9 @@ fn csv_of(rows: &[Row]) -> String {
     String::from_utf8(writer.into_inner().unwrap()).unwrap()
 }
 
-/// The cards each row should become, as export writes them: `[front, back, kind]`.
-fn expected_cards(rows: &[Row]) -> Vec<[String; 3]> {
+/// The cards each row should become, as export writes them: `[front, back, kind]`, or `None`
+/// when a reverse row has no back, which refuses the whole file.
+fn expected_cards(rows: &[Row]) -> Option<Vec<[String; 3]>> {
     let mut cards = Vec::new();
 
     for (line, row) in rows.iter().enumerate() {
@@ -89,6 +90,7 @@ fn expected_cards(rows: &[Row]) -> Vec<[String; 3]> {
         }
 
         match row.kind.map(str::to_ascii_lowercase).as_deref() {
+            Some("reverse") if back.is_empty() => return None,
             Some("reverse") => {
                 cards.push(card(&front, &back, "basic"));
                 cards.push(card(&back, &front, "reverse"));
@@ -100,7 +102,7 @@ fn expected_cards(rows: &[Row]) -> Vec<[String; 3]> {
         }
     }
 
-    cards
+    Some(cards)
 }
 
 fn exported_rows(csv: &str) -> Vec<[String; 3]> {
@@ -124,8 +126,13 @@ async fn import_and_export_agree_with_the_format(app: Application) {
         let csv = csv_of(&rows);
         let expected = expected_cards(&rows);
 
-        let imported = transfers::import_csv(&deck, &csv).await.unwrap();
-        assert_eq!(imported, expected.len(), "{rows:#?}\n{csv}");
+        let imported = transfers::import_csv(&deck, &csv).await;
+        let Some(expected) = expected else {
+            assert_eq!(imported.unwrap_err().status(), 422, "{rows:#?}\n{csv}");
+            assert_eq!(transfers::export_csv(&deck).await.unwrap(), "front,back,kind\n");
+            continue;
+        };
+        assert_eq!(imported.unwrap(), expected.len(), "{rows:#?}\n{csv}");
 
         let exported = transfers::export_csv(&deck).await.unwrap();
         assert!(exported.starts_with("front,back,kind\n"), "{exported}");
@@ -145,6 +152,10 @@ async fn an_exported_deck_imports_back(app: Application) {
     for (case, rows) in samples(rows).enumerate() {
         let original = decks::find_or_create(&user, &format!("Original {case}")).await.unwrap();
         let copy = decks::find_or_create(&user, &format!("Copy {case}")).await.unwrap();
+
+        if expected_cards(&rows).is_none() {
+            continue;
+        }
 
         transfers::import_csv(&original, &csv_of(&rows)).await.unwrap();
         let exported = transfers::export_csv(&original).await.unwrap();

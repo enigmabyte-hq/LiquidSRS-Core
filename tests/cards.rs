@@ -24,16 +24,17 @@ fn text(length: usize, letter: char) -> String {
 
 fn note() -> impl Strategy<Value = NewCard> {
     (
+        prop::sample::select(vec![CardKind::Basic, CardKind::Reverse, CardKind::Cloze]),
         prop::sample::select(vec![" ", "a", "é", "語"]),
         length_near(LONGEST_TEXT),
         length_near(LONGEST_TEXT),
         prop::option::of(length_near(LONGEST_HTML)),
     )
-        .prop_map(|(letter, front, back, html)| {
+        .prop_map(|(kind, letter, front, back, html)| {
             let letter = letter.chars().next().unwrap();
 
             NewCard {
-                kind: CardKind::Basic,
+                kind,
                 front: text(front, letter),
                 back: text(back, letter),
                 html: html.map(|bytes| text(bytes, 'x')),
@@ -41,10 +42,11 @@ fn note() -> impl Strategy<Value = NewCard> {
         })
 }
 
-/// The rules as the tools describe them: a front that isn't blank, front and back up to
-/// `LONGEST_TEXT` characters each, and custom HTML up to `LONGEST_HTML` bytes.
+/// The rules as the tools describe them: a front that isn't blank, a back too for a reverse card,
+/// front and back up to `LONGEST_TEXT` characters each, and custom HTML up to `LONGEST_HTML` bytes.
 fn acceptable(note: &NewCard) -> bool {
     !note.front.trim().is_empty()
+        && (note.kind != CardKind::Reverse || !note.back.trim().is_empty())
         && note.front.chars().count() <= LONGEST_TEXT
         && note.back.chars().count() <= LONGEST_TEXT
         && note.html.as_ref().is_none_or(|html| html.len() <= LONGEST_HTML)
