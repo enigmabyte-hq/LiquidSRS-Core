@@ -11,7 +11,6 @@ This is a headless Laravel for Rust application: models, scheduling, the MCP ser
 - `src/models/` — Database models and factories.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
-- `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — SQL migrations.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 

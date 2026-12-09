@@ -33,6 +33,12 @@ pub fn check(notes: &[NewCard]) -> Result<(), String> {
         if note.front.trim().is_empty() {
             return Err("Every card needs a front.".to_owned());
         }
+        if note.kind == CardKind::Reverse && note.back.trim().is_empty() {
+            return Err(
+                "A reverse card needs a back, because it is also studied back to front. Make it a basic card instead."
+                    .to_owned(),
+            );
+        }
         if note.front.chars().count() > LONGEST_TEXT || note.back.chars().count() > LONGEST_TEXT {
             return Err(format!(
                 "A card's front and back may each be up to {LONGEST_TEXT} characters."

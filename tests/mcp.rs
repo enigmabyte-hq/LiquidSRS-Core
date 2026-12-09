@@ -51,7 +51,7 @@ async fn requests_without_a_valid_token_are_rejected(app: Application) {
 }
 
 #[laravel::test]
-async fn the_server_initializes_and_lists_its_eight_tools(app: Application) -> laravel::Result<()> {
+async fn the_server_initializes_and_lists_its_seven_tools(app: Application) -> laravel::Result<()> {
     let (_, token) = learner().await?;
 
     let initialized = rpc(
@@ -415,6 +415,32 @@ async fn a_tutoring_session_resumes_and_turns_misses_into_cards(app: Application
         .await;
     app.assert_database_has("cards", json!({ "user_id": user.id, "source": "tutor" }))
         .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reverse_card_without_a_back_is_refused(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+
+    let answer = rpc(
+        &app,
+        &token,
+        "tools/call",
+        json!({
+            "name": "create_cards",
+            "arguments": { "deck": "Words", "cards": [{ "kind": "reverse", "front": "perro", "back": " " }] },
+        }),
+    )
+    .await;
+
+    assert_eq!(answer["result"]["isError"], true);
+    assert!(
+        answer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Make it a basic card instead.")
+    );
 
     Ok(())
 }

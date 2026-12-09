@@ -345,13 +345,13 @@ impl Server {
             || progress
                 .notes
                 .as_ref()
-                .is_some_and(|notes| notes.len() > cards::LONGEST_TEXT)
+                .is_some_and(|notes| notes.chars().count() > cards::LONGEST_TEXT)
             || progress.subskills.iter().any(|subskill| {
                 subskill.name.chars().count() > LONGEST_NAME
                     || subskill
                         .notes
                         .as_ref()
-                        .is_some_and(|notes| notes.len() > cards::LONGEST_TEXT)
+                        .is_some_and(|notes| notes.chars().count() > cards::LONGEST_TEXT)
             });
 
         if too_long {

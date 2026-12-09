@@ -3,11 +3,6 @@ use laravel::prelude::*;
 
 use crate::support::database_scope;
 
-#[middleware]
-pub async fn example_middleware(request: Request, next: Next) -> Response {
-    next.run(request).await
-}
-
 /// Runs the request in one transaction as the restricted database role.
 #[middleware]
 pub async fn restrict_database_access(request: Request, next: Next) -> laravel::Result<Response> {
