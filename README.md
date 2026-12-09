@@ -86,8 +86,9 @@ depending on this crate and chaining onto `liquidsrs::configure()`.
 
 ## Running it
 
-Needs Rust 1.99 or later, PostgreSQL 19, and the `laravel` CLI (or `cargo run --` in its place).
-PostgreSQL is the only service: sessions, the cache and the queue are tables in it.
+Core is for one person running LiquidSRS for themselves, on their own machine. It needs Rust 1.99
+or later, PostgreSQL 19, and the `laravel` CLI (or `cargo run --` in its place). PostgreSQL is the
+only service: sessions, the cache and the queue are tables in it.
 
 ```sh
 cp .env.example .env    # then set APP_ENV=local in .env for development
@@ -101,19 +102,9 @@ laravel serve                                # http://127.0.0.1:8000
 Add `{APP_URL}/mcp/v1` to your assistant as a remote MCP server, with the token as the bearer
 token.
 
-Locally, one database role can do everything: the application switches to `app_liquidsrs` for
-each request and to `app_liquidsrs_accounts` on its second connection, and the migrations create
-both roles if they are missing.
-
-In production, run `migrate --force` and `db:seed` as the role that owns the tables. Run the
-server with `DATABASE_URL` logging in as `app_liquidsrs` and `ACCOUNTS_DATABASE_URL` logging in as
-`app_liquidsrs_accounts`, with `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL` set to the
-address people use. Run the binary from the directory holding `storage/`, or set `APP_BASE_PATH`
-to it. A new migration must grant the right role what it needs on any table it adds, and give a
-learner-owned table a policy like the existing ones.
-
-Secrets may also be supplied as systemd credentials: a file in `$CREDENTIALS_DIRECTORY` named
-after the variable in lowercase replaces that variable.
+One database login is enough: the application
+switches to its restricted roles by itself, and the migrations create them if they are missing.
+Keep the server on `127.0.0.1`.
 
 ## Checks
 
