@@ -2397,6 +2397,7 @@ dependencies = [
  "fsrs",
  "hex",
  "laravel-rust",
+ "liquidsrs",
  "mimalloc",
  "proptest",
  "rmcp",

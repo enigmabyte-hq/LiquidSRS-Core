@@ -32,6 +32,7 @@ pub mod routes;
 pub mod seeders;
 pub mod support;
 /// For tests. `configure` refreshes the database it points at.
+#[cfg(feature = "testing")]
 #[doc(hidden)]
 pub mod testing;
 
