@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp, Unit};
 use serde::Serialize;
 
+use crate::config::limits::Limits;
 use crate::models::{Card, CardSource, CardState, Review, User};
 use crate::support::scheduling::{self, Grade};
 
@@ -52,6 +53,20 @@ pub async fn record_once(
             return Ok(None);
         }
 
+        if let Some(most) = laravel::config().section::<Limits>().most_reviews_per_day {
+            let today = Review::query()
+                .filter(Review::user_id.eq(user.id) & Review::reviewed_at.ge(laravel::now().start_of_day()?))
+                .count()
+                .await?;
+
+            if today >= most {
+                return Err(laravel::abort_with(
+                    422,
+                    format!("A learner may record up to {most} reviews a day. Record the rest tomorrow."),
+                ));
+            }
+        }
+
         // Kept to the database's precision, so a retried request answers exactly as the first did.
         let now = laravel::now().timestamp().round(Unit::Microsecond)?;
         let mut state = CardState::query()
@@ -86,8 +101,8 @@ pub async fn record_once(
             stability: outcome.memory.stability,
             difficulty: outcome.memory.difficulty,
             stability_fast: outcome.memory.stability_fast,
-            reps: state.reps + 1,
-            lapses: state.lapses + lapsed,
+            reps: state.reps.saturating_add(1),
+            lapses: state.lapses.saturating_add(lapsed),
             last_reviewed_at: now,
         })
         .await?;

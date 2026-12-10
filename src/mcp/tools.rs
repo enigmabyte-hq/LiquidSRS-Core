@@ -18,11 +18,12 @@ use crate::actions::cards::{self, NewCard};
 use crate::actions::tutor::{self, Progress};
 use crate::actions::{decks, feedback, reviews, study};
 use crate::models::{Card, CardSource, Deck, SkillMap, User};
-use crate::support::database_scope;
+use crate::support::database_scope::{self, Outcome};
+use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
 
 const MOST_CARDS_PER_CALL: usize = 100;
-const LONGEST_NAME: usize = 120;
+const LONGEST_NAME: usize = Name::LONGEST;
 const DEFAULT_BATCH: u64 = 10;
 const LARGEST_BATCH: u64 = 50;
 const LONGEST_QUERY: usize = 500;
@@ -42,11 +43,11 @@ pub struct Server {
 
 impl Server {
     /// Must be called while the application is handling a request.
-    pub fn new(user: User) -> Self {
-        Self {
-            user,
-            application: Context::current().expect("an MCP server is created while handling a request"),
-        }
+    pub fn new(user: User) -> laravel::Result<Self> {
+        let application = Context::current()
+            .ok_or_else(|| laravel::Error::msg("an MCP server is created while handling a request"))?;
+
+        Ok(Self { user, application })
     }
 }
 
@@ -108,18 +109,34 @@ impl ServerHandler for Server {
         self.application
             .clone()
             .scope(async {
-                database_scope::within(Some(&self.user), async || Ok(Self::tool_router().call(call).await))
-                    .await
-                    .unwrap_or_else(|error| {
-                        tracing::error!(error = ?error, "an MCP tool call could not use the database");
+                database_scope::deciding(Some(&self.user), async || {
+                    let result = Self::tool_router().call(call).await;
 
-                        Err(ErrorData::internal_error(
-                            "LiquidSRS could not complete this request.",
-                            None,
-                        ))
+                    Ok(if succeeded(&result) {
+                        Outcome::Keep(result)
+                    } else {
+                        Outcome::Discard(result)
                     })
+                })
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::error!(error = ?error, "an MCP tool call could not use the database");
+
+                    Err(ErrorData::internal_error(
+                        "LiquidSRS could not complete this request.",
+                        None,
+                    ))
+                })
             })
             .await
+    }
+}
+
+fn succeeded(result: &Result<CallToolResponse, ErrorData>) -> bool {
+    match result {
+        Ok(CallToolResponse::Complete(result)) => result.is_error != Some(true),
+        Ok(_) => true,
+        Err(_) => false,
     }
 }
 
@@ -244,21 +261,21 @@ impl Server {
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     async fn create_cards(&self, Parameters(input): Parameters<CreateCards>) -> ToolResult {
-        if input.deck.trim().is_empty() {
-            return Err(invalid("Name the deck the cards go into."));
-        }
+        let name = Name::new(&input.deck).map_err(|error| {
+            invalid(match error {
+                NameError::Empty => "Name the deck the cards go into.".to_owned(),
+                NameError::TooLong => format!("A deck name may be up to {} characters.", Name::LONGEST),
+            })
+        })?;
         if input.cards.is_empty() || input.cards.len() > MOST_CARDS_PER_CALL {
             return Err(invalid(format!(
                 "Send between 1 and {MOST_CARDS_PER_CALL} cards per call."
             )));
         }
-        if input.deck.chars().count() > LONGEST_NAME {
-            return Err(invalid(format!("A deck name may be up to {LONGEST_NAME} characters.")));
-        }
-        cards::check(&input.cards).map_err(invalid)?;
+        let notes = cards::checked(input.cards).map_err(invalid)?;
 
-        let deck = decks::find_or_create(&self.user, &input.deck).await?;
-        let created = cards::create(&deck, input.cards, CardSource::Mcp).await?;
+        let deck = decks::find_or_create(&self.user, &name).await?;
+        let created = cards::create(&deck, notes, CardSource::Mcp).await?;
 
         output(json!({
             "deck": { "id": deck.id, "name": deck.name },

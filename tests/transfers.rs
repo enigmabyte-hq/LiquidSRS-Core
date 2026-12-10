@@ -5,10 +5,15 @@ mod common;
 
 use app::actions::{decks, transfers};
 use app::models::User;
+use app::support::names::Name;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
 use common::samples;
+
+fn name(text: &str) -> Name {
+    Name::new(text).unwrap()
+}
 
 #[derive(Clone, Debug)]
 struct Row {
@@ -122,7 +127,9 @@ async fn import_and_export_agree_with_the_format(app: Application) {
     let rows = prop::collection::vec(row(), 0..8);
 
     for (case, rows) in samples(rows).enumerate() {
-        let deck = decks::find_or_create(&user, &format!("Import {case}")).await.unwrap();
+        let deck = decks::find_or_create(&user, &name(&format!("Import {case}")))
+            .await
+            .unwrap();
         let csv = csv_of(&rows);
         let expected = expected_cards(&rows);
 
@@ -150,8 +157,12 @@ async fn an_exported_deck_imports_back(app: Application) {
     let rows = prop::collection::vec(row(), 1..8);
 
     for (case, rows) in samples(rows).enumerate() {
-        let original = decks::find_or_create(&user, &format!("Original {case}")).await.unwrap();
-        let copy = decks::find_or_create(&user, &format!("Copy {case}")).await.unwrap();
+        let original = decks::find_or_create(&user, &name(&format!("Original {case}")))
+            .await
+            .unwrap();
+        let copy = decks::find_or_create(&user, &name(&format!("Copy {case}")))
+            .await
+            .unwrap();
 
         if expected_cards(&rows).is_none() {
             continue;
@@ -184,7 +195,7 @@ async fn an_exported_deck_imports_back(app: Application) {
 async fn a_row_that_breaks_the_card_rules_stops_the_whole_import(app: Application) {
     let _ = &app;
     let user = User::factory().create().await.unwrap();
-    let deck = decks::find_or_create(&user, "Too long").await.unwrap();
+    let deck = decks::find_or_create(&user, &name("Too long")).await.unwrap();
     let csv = format!("ok,fine\n{},back\n", "x".repeat(10_001));
 
     let error = transfers::import_csv(&deck, &csv).await.unwrap_err();
@@ -198,8 +209,8 @@ async fn a_row_that_breaks_the_card_rules_stops_the_whole_import(app: Applicatio
 async fn cells_starting_with_formula_characters_round_trip(app: Application) {
     let _ = &app;
     let user = User::factory().create().await.unwrap();
-    let deck = decks::find_or_create(&user, "Formulas").await.unwrap();
-    let copy = decks::find_or_create(&user, "Copy").await.unwrap();
+    let deck = decks::find_or_create(&user, &name("Formulas")).await.unwrap();
+    let copy = decks::find_or_create(&user, &name("Copy")).await.unwrap();
 
     transfers::import_csv(&deck, "=1+1,+1\n@home,-ing\nplain,'quoted\n")
         .await

@@ -31,7 +31,7 @@ pub async fn import_csv(deck: &Deck, csv: &str) -> laravel::Result<usize> {
         });
     }
 
-    cards::check(&notes).map_err(|message| laravel::abort_with(422, message))?;
+    let notes = cards::checked(notes).map_err(|message| laravel::abort_with(422, message))?;
 
     Ok(cards::create(deck, notes, CardSource::Import).await?.len())
 }

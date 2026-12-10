@@ -5,9 +5,11 @@ mod common;
 
 use std::collections::BTreeMap;
 
+use app::actions::cards::MOST_DELETIONS_PER_NOTE;
 use app::actions::public_decks;
-use app::models::{Card, CardKind, Deck, PublicDeck, User};
+use app::models::{Card, CardKind, Deck, PublicDeck, PublicDeckCard, User};
 use app::seeders;
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
@@ -87,4 +89,50 @@ async fn each_learner_gets_one_copy_of_each_public_deck(app: Application) {
             );
         }
     }
+}
+
+/// A public deck is copied only when its cards follow the rules every other card does, and a
+/// deck that doesn't is not copied in part.
+#[laravel::test]
+async fn a_public_deck_with_a_note_over_the_limits_is_not_copied(_app: Application) {
+    let user = User::factory().create().await.unwrap();
+    let deletions: String = (1..=MOST_DELETIONS_PER_NOTE + 1)
+        .map(|index| format!("{{{{c{index}::x}}}}"))
+        .collect();
+    let public_deck = create!(PublicDeck {
+        slug: "too-many-deletions",
+        title: "Too many deletions",
+        description: "",
+    })
+    .await
+    .unwrap();
+    create!(PublicDeckCard {
+        public_deck_id: public_deck.id,
+        kind: CardKind::Basic,
+        front: "Fine",
+        back: "",
+    })
+    .await
+    .unwrap();
+    create!(PublicDeckCard {
+        public_deck_id: public_deck.id,
+        kind: CardKind::Cloze,
+        front: deletions,
+        back: "",
+    })
+    .await
+    .unwrap();
+
+    let refused = public_decks::add_to_account(&user, &public_deck).await.unwrap_err();
+
+    assert_eq!(refused.status(), 422);
+    assert!(refused.to_string().contains("deletions"), "{refused}");
+    assert_eq!(
+        Deck::query().filter(Deck::user_id.eq(user.id)).count().await.unwrap(),
+        0
+    );
+    assert_eq!(
+        Card::query().filter(Card::user_id.eq(user.id)).count().await.unwrap(),
+        0
+    );
 }

@@ -152,7 +152,7 @@ pub async fn round(user: &User, scope: Scope<'_>, size: RoundSize) -> laravel::R
     let new_limit = size
         .new_cards
         .unwrap_or(left_today)
-        .min(MOST_CARDS_PER_ROUND - reviews.len() as u64);
+        .min(MOST_CARDS_PER_ROUND.saturating_sub(reviews.len() as u64));
     let unstudied_count = unstudied().count().await?;
     let new_cards = if new_limit == 0 {
         Vec::new()
@@ -321,7 +321,7 @@ async fn streak(user: &User, today: Date) -> laravel::Result<u32> {
     .select_as::<Date>()
     .await?;
 
-    let mut streak = 0;
+    let mut streak = 0u32;
     let mut expected = today;
 
     for day in days {
@@ -332,7 +332,7 @@ async fn streak(user: &User, today: Date) -> laravel::Result<u32> {
             break;
         }
 
-        streak += 1;
+        streak = streak.saturating_add(1);
         expected = expected.yesterday()?;
     }
 

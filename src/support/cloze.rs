@@ -36,12 +36,12 @@ fn render(text: &str, replace: impl Fn(&Deletion) -> String) -> String {
     let mut cursor = 0;
 
     for deletion in deletions(text) {
-        rendered.push_str(&text[cursor..deletion.start]);
+        rendered.push_str(text.get(cursor..deletion.start).unwrap_or_default());
         rendered.push_str(&replace(&deletion));
         cursor = deletion.end;
     }
 
-    rendered.push_str(&text[cursor..]);
+    rendered.push_str(text.get(cursor..).unwrap_or_default());
     rendered
 }
 
@@ -49,17 +49,17 @@ fn deletions(text: &str) -> Vec<Deletion> {
     let mut deletions = Vec::new();
     let mut rest = text;
 
+    let position = |rest: &str| text.len().saturating_sub(rest.len());
+
     // Each pass cuts `rest` past the `{{c` it found, so it always shrinks and the loop always ends,
     // whatever the positions work out to.
-    while let Some(open) = rest.find("{{c") {
-        let start = text.len() - rest.len() + open;
-        rest = &rest[open + 3..];
+    while let Some((before, opened)) = rest.split_once("{{c") {
+        let start = position(rest).saturating_add(before.len());
 
-        let Some(close) = rest.find("}}") else {
+        let Some((body, closed)) = opened.split_once("}}") else {
             break;
         };
-        let body = &rest[..close];
-        rest = &rest[close + 2..];
+        rest = closed;
 
         let Some((index, rest_of_body)) = body.split_once("::") else {
             continue;
@@ -75,7 +75,7 @@ fn deletions(text: &str) -> Vec<Deletion> {
         deletions.push(Deletion {
             index,
             start,
-            end: text.len() - rest.len(),
+            end: position(rest),
             answer: answer.to_owned(),
             hint,
         });

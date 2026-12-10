@@ -11,16 +11,18 @@ use crate::actions::{decks, reviews};
 use crate::models::{
     Card, CardSource, CardState, Concept, LevelSource, SkillMap, Subskill, SubskillEntry, SubskillLevel, User, name_key,
 };
+use crate::support::counts;
+use crate::support::names::Name;
 use crate::support::scheduling::Grade;
 
 const HIGHEST_LEVEL: u8 = 5;
 pub const MOST_SKILL_MAPS: u64 = 1_000;
 pub const MOST_SUBSKILLS: usize = 200;
 pub const MOST_AREAS: usize = 10;
-const HISTORY_SHOWN: usize = 30;
+const HISTORY_SHOWN: i64 = 30;
 const CONCEPTS_SHOWN: i64 = 300;
 const STRONGEST_SHOWN: usize = 10;
-const MOST_CREDITED_PER_SAVE: u64 = 1_000;
+const MOST_CREDITED_PER_SAVE: usize = 1_000;
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub struct TutorCard {
@@ -185,6 +187,10 @@ pub async fn topics(user: &User) -> laravel::Result<Vec<TopicSummary>> {
 pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Result<Saved> {
     let existing = find(user, topic).await?;
 
+    if existing.is_none() {
+        counts::hold(user.id).await?;
+    }
+
     if existing.is_none() && user.skill_maps().count().await? >= MOST_SKILL_MAPS {
         return Err(laravel::abort_with(
             422,
@@ -289,7 +295,10 @@ pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Resu
     let mut created = HashSet::new();
 
     if !progress.cards.is_empty() {
-        let deck = decks::find_or_create(user, &format!("Tutor: {}", skill_map.topic)).await?;
+        let refused = |message: String| laravel::abort_with(422, message);
+        let topic = Name::new(&skill_map.topic).map_err(|error| refused(error.to_string()))?;
+        let notes = cards::checked(progress.cards.iter().map(|card| card.card.clone()).collect()).map_err(refused)?;
+        let deck = decks::find_or_create(user, &Name::after("Tutor: ", &topic)).await?;
         let links: Vec<_> = progress
             .cards
             .iter()
@@ -304,12 +313,7 @@ pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Resu
                 (subskill_id, level, cards::cards_made(&card.card))
             })
             .collect();
-        let made = cards::create(
-            &deck,
-            progress.cards.into_iter().map(|card| card.card).collect(),
-            CardSource::Tutor,
-        )
-        .await?;
+        let made = cards::create(&deck, notes, CardSource::Tutor).await?;
         let mut made_ids = made.iter().map(|card| card.id);
 
         for (subskill_id, level, count) in links {
@@ -450,10 +454,10 @@ async fn concept(user: &User, name: &str) -> laravel::Result<Concept> {
 /// Reviews as known the new or due cards whose level a subskill has now reached, skipping cards
 /// made in the same save, up to a number per save.
 async fn credit(user: &User, raised: &[(u64, i16)], created: &HashSet<u64>) -> laravel::Result<usize> {
-    let mut credited = 0;
+    let mut credited = 0usize;
 
     for &(subskill_id, level) in raised {
-        let left = MOST_CREDITED_PER_SAVE.saturating_sub(credited as u64);
+        let left = MOST_CREDITED_PER_SAVE.saturating_sub(credited);
         if left == 0 {
             break;
         }
@@ -465,20 +469,20 @@ async fn credit(user: &User, raised: &[(u64, i16)], created: &HashSet<u64>) -> l
             .filter(CardState::user_id.eq(user.id) & CardState::card_id.is_in(at_or_below))
             .filter(CardState::reps.eq(0) | CardState::due_at.le(laravel::now()))
             .order_by(CardState::card_id)
-            .limit(left + created.len() as u64)
+            .limit(left.saturating_add(created.len()) as u64)
             .get()
             .await?;
 
         for state in states
             .iter()
             .filter(|state| !created.contains(&state.card_id))
-            .take(left as usize)
+            .take(left)
         {
             if reviews::record(user, state.card_id, Grade::Easy, CardSource::Tutor)
                 .await?
                 .is_some()
             {
-                credited += 1;
+                credited = credited.saturating_add(1);
             }
         }
     }
@@ -631,7 +635,7 @@ struct ChangeRow {
 
 /// The latest level changes of each of a topic's subskills, oldest first.
 async fn recent_changes(skill_map_id: u64) -> laravel::Result<HashMap<u64, Vec<LevelChange>>> {
-    let shown = HISTORY_SHOWN as i64;
+    let shown = HISTORY_SHOWN;
     let rows = db::query!(
         "SELECT subskill_id, level, source, created_at FROM (
              SELECT subskill_levels.subskill_id, subskill_levels.level, subskill_levels.source,

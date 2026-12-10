@@ -42,8 +42,8 @@ pub async fn public_decks() -> laravel::Result<()> {
     .await?;
 
     if deck.cards().count().await? == 0 {
-        for (position, (front, back)) in greetings.into_iter().enumerate() {
-            create!(deck.cards() { position: position as i32, kind: CardKind::Reverse, front, back }).await?;
+        for (position, (front, back)) in (0i32..).zip(greetings) {
+            create!(deck.cards() { position, kind: CardKind::Reverse, front, back }).await?;
         }
     }
 
