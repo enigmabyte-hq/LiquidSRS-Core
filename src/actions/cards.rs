@@ -198,7 +198,13 @@ struct Draft {
 
 impl Draft {
     fn bytes(&self) -> u64 {
-        (self.front.len() + self.back.len() + self.html.as_ref().map_or(0, String::len)) as u64
+        [
+            self.front.len(),
+            self.back.len(),
+            self.html.as_ref().map_or(0, String::len),
+        ]
+        .into_iter()
+        .fold(0u64, |bytes, length| bytes.saturating_add(length as u64))
     }
 }
 

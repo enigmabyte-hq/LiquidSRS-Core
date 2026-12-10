@@ -13,7 +13,7 @@ use tools::Server;
 
 /// The service that answers one learner's request. Each request stands alone and gets a plain JSON
 /// answer, so no session outlives it.
-pub fn service(user: User) -> StreamableHttpService<Server, LocalSessionManager> {
+pub fn service(user: User) -> laravel::Result<StreamableHttpService<Server, LocalSessionManager>> {
     // The Host allowlist guards unauthenticated servers on localhost against DNS rebinding.
     // Every request here already carries a bearer token.
     let config = StreamableHttpServerConfig::default()
@@ -22,11 +22,11 @@ pub fn service(user: User) -> StreamableHttpService<Server, LocalSessionManager>
         .with_sse_keep_alive(None)
         .disable_allowed_hosts();
 
-    let server = Server::new(user);
+    let server = Server::new(user)?;
 
-    StreamableHttpService::new(
+    Ok(StreamableHttpService::new(
         move || Ok(server.clone()),
         Arc::new(LocalSessionManager::default()),
         config,
-    )
+    ))
 }

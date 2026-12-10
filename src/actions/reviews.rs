@@ -101,8 +101,8 @@ pub async fn record_once(
             stability: outcome.memory.stability,
             difficulty: outcome.memory.difficulty,
             stability_fast: outcome.memory.stability_fast,
-            reps: state.reps + 1,
-            lapses: state.lapses + lapsed,
+            reps: state.reps.saturating_add(1),
+            lapses: state.lapses.saturating_add(lapsed),
             last_reviewed_at: now,
         })
         .await?;

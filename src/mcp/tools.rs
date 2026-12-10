@@ -43,11 +43,11 @@ pub struct Server {
 
 impl Server {
     /// Must be called while the application is handling a request.
-    pub fn new(user: User) -> Self {
-        Self {
-            user,
-            application: Context::current().expect("an MCP server is created while handling a request"),
-        }
+    pub fn new(user: User) -> laravel::Result<Self> {
+        let application = Context::current()
+            .ok_or_else(|| laravel::Error::msg("an MCP server is created while handling a request"))?;
+
+        Ok(Self { user, application })
     }
 }
 

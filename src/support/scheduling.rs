@@ -74,6 +74,7 @@ pub fn intervals(memory: Option<Memory>, elapsed_days: f64) -> laravel::Result<I
     })
 }
 
+#[expect(clippy::cast_possible_truncation, reason = "FSRS works in f32")]
 pub fn schedule(memory: Option<Memory>, elapsed_days: f64, grade: Grade) -> laravel::Result<Outcome> {
     let previous = memory.map(|memory| MemoryState {
         stability: memory.stability as f32,

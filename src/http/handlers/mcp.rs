@@ -21,7 +21,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         );
     };
 
-    Ok(mcp::service(user).handle(request.into_http()).await.into_response())
+    Ok(mcp::service(user)?.handle(request.into_http()).await.into_response())
 }
 
 /// A token is looked up by a database function, because the application's role can only read
