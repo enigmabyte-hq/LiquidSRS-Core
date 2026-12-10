@@ -15,6 +15,10 @@ pub struct Limits {
     /// The most feedback notes one learner may send in a day. Unset, there is no limit.
     #[env("MOST_FEEDBACK_PER_DAY")]
     pub most_feedback_per_day: Option<u64>,
+    /// How long one query of a request may run, or wait for a lock, in seconds. Unset, there is
+    /// no limit.
+    #[env("LONGEST_QUERY_SECONDS")]
+    pub longest_query_seconds: Option<u64>,
     /// How many never-studied cards a learner starts in a day, unless they ask for another number.
     #[env("NEW_CARDS_PER_DAY", default = 20)]
     pub new_cards_per_day: u64,

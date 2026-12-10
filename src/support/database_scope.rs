@@ -4,6 +4,7 @@
 
 use laravel::db;
 
+use crate::config::limits::Limits;
 use crate::models::User;
 
 /// What a request made, and whether what it wrote is kept.
@@ -77,8 +78,23 @@ pub async fn deciding<T>(
     }
 }
 
+fn longest_query() -> Option<String> {
+    laravel::config()
+        .section::<Limits>()
+        .longest_query_seconds
+        .map(|seconds| format!("{seconds}s"))
+}
+
 async fn enter() -> laravel::Result<()> {
     db::query!("SET LOCAL ROLE app_liquidsrs").statement().await?;
+
+    if let Some(longest) = longest_query() {
+        db::query!(
+            "SELECT set_config('statement_timeout', {longest}, true), set_config('lock_timeout', {longest}, true)"
+        )
+        .statement()
+        .await?;
+    }
 
     Ok(())
 }
@@ -100,6 +116,11 @@ async fn leave() -> laravel::Result<()> {
         .statement()
         .await?;
     db::query!("RESET ROLE").statement().await?;
+
+    if longest_query().is_some() {
+        db::query!("SET LOCAL statement_timeout TO DEFAULT").statement().await?;
+        db::query!("SET LOCAL lock_timeout TO DEFAULT").statement().await?;
+    }
 
     Ok(())
 }
