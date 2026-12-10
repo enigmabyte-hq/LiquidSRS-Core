@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::actions::cards::{self, NewCard};
 use crate::actions::{decks, reviews};
 use crate::models::{
-    Card, CardSource, CardState, Concept, LevelSource, SkillMap, Subskill, SubskillEntry, SubskillLevel, User, name_key,
+    Card, CardSource, CardState, Concept, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillEntry, SubskillLevel,
+    User, name_key,
 };
 use crate::support::counts;
 use crate::support::names::Name;
@@ -20,6 +21,14 @@ pub const MOST_SKILL_MAPS: u64 = 1_000;
 pub const MOST_SUBSKILLS: usize = 200;
 pub const MOST_AREAS: usize = 10;
 const HISTORY_SHOWN: i64 = 30;
+/// How many of a subskill's level changes are kept. Older ones are dropped.
+pub const MOST_LEVEL_CHANGES_KEPT: usize = 200;
+pub const MOST_CONCEPTS: u64 = 1_000;
+/// How many topics the list returns in full, the latest first. Every topic is in its summaries.
+pub const SKILL_MAPS_LISTED: usize = 20;
+pub const RELATED_TOPICS_SHOWN: usize = 20;
+/// How many other places a concept is known are shown for a subskill, the highest levels first.
+pub const KNOWN_ELSEWHERE_SHOWN: usize = 3;
 const CONCEPTS_SHOWN: i64 = 300;
 const STRONGEST_SHOWN: usize = 10;
 const MOST_CREDITED_PER_SAVE: usize = 1_000;
@@ -137,31 +146,15 @@ pub struct TopicSummary {
     pub complete: bool,
     pub updated_at: Timestamp,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub strongest: Vec<SubskillEntry>,
+    pub strongest: Vec<Strongest>,
 }
 
-impl TopicSummary {
-    fn new(skill_map: &SkillMap, with_strongest: bool) -> Self {
-        let entries = &skill_map.subskills.0;
-        let mut strongest = Vec::new();
-
-        if with_strongest {
-            strongest = entries.iter().filter(|entry| entry.level > 0).cloned().collect();
-            strongest.sort_by_key(|entry| std::cmp::Reverse(entry.level));
-            strongest.truncate(STRONGEST_SHOWN);
-        }
-
-        Self {
-            topic: skill_map.topic.clone(),
-            areas: skill_map.areas.0.clone(),
-            subskills: entries.len(),
-            mastered: entries.iter().filter(|entry| entry.is_mastered()).count(),
-            target_level: skill_map.target_level,
-            complete: is_complete(entries, skill_map.target_level),
-            updated_at: skill_map.updated_at,
-            strongest,
-        }
-    }
+#[derive(Clone, Debug, Serialize)]
+pub struct Strongest {
+    pub name: String,
+    pub level: i16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub concept: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -175,12 +168,68 @@ pub async fn find(user: &User, topic: &str) -> laravel::Result<Option<SkillMap>>
     SkillMap::first_where(SkillMap::user_id.eq(user.id) & SkillMap::topic.eq(topic.trim())).await
 }
 
+/// Every topic in brief, the latest first, counted from the subskill rows without reading any
+/// topic's notes.
 pub async fn topics(user: &User) -> laravel::Result<Vec<TopicSummary>> {
-    let skill_maps = user.skill_maps().order_by(SkillMap::updated_at.desc()).get().await?;
+    Ok(summaries(user).await?.into_iter().map(|(_, summary)| summary).collect())
+}
 
-    Ok(skill_maps
-        .iter()
-        .map(|skill_map| TopicSummary::new(skill_map, false))
+/// The learner's latest topics in full.
+pub async fn latest(user: &User) -> laravel::Result<Vec<SkillMap>> {
+    user.skill_maps()
+        .order_by(SkillMap::updated_at.desc())
+        .order_by(SkillMap::id.desc())
+        .limit(SKILL_MAPS_LISTED as u64)
+        .get()
+        .await
+}
+
+#[derive(db::FromRow)]
+struct SummaryRow {
+    id: i64,
+    topic: String,
+    areas: String,
+    target_level: i16,
+    updated_at: Timestamp,
+    subskills: i64,
+    mastered: i64,
+    at_target: i64,
+}
+
+async fn summaries(user: &User) -> laravel::Result<Vec<(u64, TopicSummary)>> {
+    let user_id = user.id;
+    let mastery = i16::from(MASTERY_LEVEL);
+    let rows = db::query!(
+        "SELECT skill_maps.id AS id, skill_maps.topic AS topic, skill_maps.areas::text AS areas,
+                skill_maps.target_level AS target_level, skill_maps.updated_at AS updated_at,
+                COUNT(subskills.id) AS subskills,
+                COUNT(subskills.id) FILTER (WHERE subskills.level >= {mastery}) AS mastered,
+                COUNT(subskills.id) FILTER (WHERE subskills.level >= skill_maps.target_level) AS at_target
+         FROM skill_maps
+         LEFT JOIN subskills ON subskills.skill_map_id = skill_maps.id
+         WHERE skill_maps.user_id = {user_id}
+         GROUP BY skill_maps.id
+         ORDER BY skill_maps.updated_at DESC, skill_maps.id DESC"
+    )
+    .select_as::<SummaryRow>()
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let summary = TopicSummary {
+                topic: row.topic,
+                areas: serde_json::from_str(&row.areas).unwrap_or_default(),
+                subskills: usize::try_from(row.subskills).unwrap_or_default(),
+                mastered: usize::try_from(row.mastered).unwrap_or_default(),
+                target_level: row.target_level,
+                complete: row.subskills > 0 && row.at_target == row.subskills,
+                updated_at: row.updated_at,
+                strongest: Vec::new(),
+            };
+
+            (row.id.unsigned_abs(), summary)
+        })
         .collect())
 }
 
@@ -429,6 +478,8 @@ async fn save_subskills(
                 created_at: laravel::now().timestamp(),
             })
             .await?;
+
+            drop_old_changes(row.id).await?;
         }
 
         rows.insert(key, row);
@@ -437,8 +488,38 @@ async fn save_subskills(
     Ok((rows, raised))
 }
 
+async fn drop_old_changes(subskill_id: u64) -> laravel::Result<()> {
+    let kept = MOST_LEVEL_CHANGES_KEPT as u64;
+
+    db::query!(
+        "DELETE FROM subskill_levels
+         WHERE subskill_id = {subskill_id}
+           AND id <= (SELECT id FROM subskill_levels WHERE subskill_id = {subskill_id}
+                      ORDER BY id DESC OFFSET {kept} LIMIT 1)"
+    )
+    .delete()
+    .await?;
+
+    Ok(())
+}
+
 async fn concept(user: &User, name: &str) -> laravel::Result<Concept> {
     let key = name_key(name);
+
+    if let Some(concept) = Concept::first_where(Concept::user_id.eq(user.id) & Concept::key.eq(key.as_str())).await? {
+        return Ok(concept);
+    }
+
+    counts::hold(user.id).await?;
+
+    let kept = Concept::query().filter(Concept::user_id.eq(user.id)).count().await?;
+
+    if kept >= MOST_CONCEPTS {
+        return Err(laravel::abort_with(
+            422,
+            format!("A learner may have up to {MOST_CONCEPTS} concepts. Reuse a name from `concepts`."),
+        ));
+    }
 
     Concept::first_or_create(
         Concept::user_id.eq(user.id) & Concept::key.eq(key.as_str()),
@@ -516,28 +597,8 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
 
         stats = card_stats(skill_map.id).await?;
 
-        let concept_ids: Vec<u64> = rows.iter().filter_map(|row| row.concept_id).collect();
-
-        if !concept_ids.is_empty() {
-            for other in Subskill::query()
-                .filter(
-                    Subskill::user_id.eq(user.id)
-                        & Subskill::concept_id.is_in(concept_ids)
-                        & Subskill::skill_map_id.ne(skill_map.id),
-                )
-                .with(Subskill::skill_map)
-                .order_by(Subskill::level.desc())
-                .get()
-                .await?
-            {
-                if let Some(concept_id) = other.concept_id {
-                    elsewhere.entry(concept_id).or_default().push(KnownElsewhere {
-                        topic: other.skill_map.topic.clone(),
-                        subskill: other.name.clone(),
-                        level: other.level,
-                    });
-                }
-            }
+        if rows.iter().any(|row| row.concept_id.is_some()) {
+            elsewhere = known_elsewhere(user, skill_map.id).await?;
         }
     }
 
@@ -572,24 +633,126 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
 
 pub async fn related(user: &User, areas: &[String], except: Option<u64>) -> laravel::Result<Related> {
     let keys: HashSet<String> = areas.iter().map(|area| name_key(area)).collect();
-    let topics = if keys.is_empty() {
-        Vec::new()
-    } else {
-        user.skill_maps()
-            .order_by(SkillMap::updated_at.desc())
-            .get()
+    let mut topics = Vec::new();
+
+    if !keys.is_empty() {
+        let sharing: Vec<(u64, TopicSummary)> = summaries(user)
             .await?
-            .iter()
-            .filter(|skill_map| Some(skill_map.id) != except)
-            .filter(|skill_map| skill_map.areas.0.iter().any(|area| keys.contains(&name_key(area))))
-            .map(|skill_map| TopicSummary::new(skill_map, true))
-            .collect()
-    };
+            .into_iter()
+            .filter(|(id, _)| Some(*id) != except)
+            .filter(|(_, summary)| summary.areas.iter().any(|area| keys.contains(&name_key(area))))
+            .take(RELATED_TOPICS_SHOWN)
+            .collect();
+        let mut strongest = strongest(sharing.iter().map(|(id, _)| *id).collect()).await?;
+
+        topics = sharing
+            .into_iter()
+            .map(|(id, summary)| TopicSummary {
+                strongest: strongest.remove(&id).unwrap_or_default(),
+                ..summary
+            })
+            .collect();
+    }
 
     Ok(Related {
         topics,
         concepts: concepts(user).await?,
     })
+}
+
+#[derive(db::FromRow)]
+struct StrongestRow {
+    skill_map_id: i64,
+    name: String,
+    level: i16,
+    concept: Option<String>,
+}
+
+/// Each topic's subskills above level zero, the highest first, up to a number per topic.
+async fn strongest(skill_map_ids: Vec<u64>) -> laravel::Result<HashMap<u64, Vec<Strongest>>> {
+    let mut strongest: HashMap<u64, Vec<Strongest>> = HashMap::new();
+
+    if skill_map_ids.is_empty() {
+        return Ok(strongest);
+    }
+
+    let shown = STRONGEST_SHOWN as u64;
+    let rows = db::query!(
+        "SELECT skill_map_id, name, level, concept FROM (
+             SELECT subskills.skill_map_id, subskills.name, subskills.level, concepts.name AS concept,
+                    row_number() OVER (
+                        PARTITION BY subskills.skill_map_id ORDER BY subskills.level DESC, subskills.id
+                    ) AS place
+             FROM subskills
+             LEFT JOIN concepts ON concepts.id = subskills.concept_id
+             WHERE subskills.skill_map_id IN ({...skill_map_ids}) AND subskills.level > 0
+         ) AS ranked
+         WHERE place <= {shown}
+         ORDER BY skill_map_id, place"
+    )
+    .select_as::<StrongestRow>()
+    .await?;
+
+    for row in rows {
+        strongest
+            .entry(row.skill_map_id.unsigned_abs())
+            .or_default()
+            .push(Strongest {
+                name: row.name,
+                level: row.level,
+                concept: row.concept,
+            });
+    }
+
+    Ok(strongest)
+}
+
+#[derive(db::FromRow)]
+struct ElsewhereRow {
+    concept_id: i64,
+    topic: String,
+    subskill: String,
+    level: i16,
+}
+
+/// Where the concepts of a topic's subskills are known in the learner's other topics, the highest
+/// levels first, up to a number per concept.
+async fn known_elsewhere(user: &User, skill_map_id: u64) -> laravel::Result<HashMap<u64, Vec<KnownElsewhere>>> {
+    let user_id = user.id;
+    let shown = KNOWN_ELSEWHERE_SHOWN as u64;
+    let rows = db::query!(
+        "SELECT concept_id, topic, subskill, level FROM (
+             SELECT subskills.concept_id, skill_maps.topic, subskills.name AS subskill, subskills.level,
+                    row_number() OVER (
+                        PARTITION BY subskills.concept_id ORDER BY subskills.level DESC, subskills.id
+                    ) AS place
+             FROM subskills
+             JOIN skill_maps ON skill_maps.id = subskills.skill_map_id
+             WHERE subskills.user_id = {user_id}
+               AND subskills.skill_map_id <> {skill_map_id}
+               AND subskills.concept_id IN (
+                   SELECT concept_id FROM subskills WHERE skill_map_id = {skill_map_id} AND concept_id IS NOT NULL
+               )
+         ) AS ranked
+         WHERE place <= {shown}
+         ORDER BY concept_id, place"
+    )
+    .select_as::<ElsewhereRow>()
+    .await?;
+
+    let mut elsewhere: HashMap<u64, Vec<KnownElsewhere>> = HashMap::new();
+    for row in rows {
+        elsewhere
+            .entry(row.concept_id.unsigned_abs())
+            .or_default()
+            .push(KnownElsewhere {
+                topic: row.topic,
+                subskill: row.subskill,
+                level: row.level,
+            });
+    }
+
+    Ok(elsewhere)
 }
 
 #[derive(db::FromRow)]
