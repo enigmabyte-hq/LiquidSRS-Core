@@ -56,28 +56,6 @@ impl StudyCard {
     }
 }
 
-pub async fn due_cards(user: &User, deck: Option<&Deck>, limit: u64) -> laravel::Result<Vec<StudyCard>> {
-    let mut query = CardState::query()
-        .filter(CardState::user_id.eq(user.id) & CardState::due_at.le(laravel::now()))
-        .with(CardState::card)
-        .order_by(CardState::due_at)
-        .order_by(CardState::id)
-        .limit(limit);
-
-    if let Some(deck) = deck {
-        let in_deck = Card::query().filter(Card::deck_id.eq(deck.id)).select_column(Card::id);
-
-        query = query.filter(CardState::card_id.is_in(in_deck));
-    }
-
-    let states = query.get().await?;
-
-    Ok(states
-        .iter()
-        .map(|state| StudyCard::new(&state.card, Some(state)))
-        .collect())
-}
-
 /// Every due review first, oldest first, then never-studied cards, up to what's left of the day's
 /// allowance unless the learner chose another number.
 pub const MOST_CARDS_PER_ROUND: u64 = 200;
