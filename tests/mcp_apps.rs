@@ -102,7 +102,7 @@ async fn study_tools_name_the_view_and_the_rest_do_not(app: Application) {
         let name = tool["name"].as_str().unwrap();
         let view = &tool["_meta"]["ui"]["resourceUri"];
 
-        if ["get_due_cards", "study_summary", "list_decks"].contains(&name) {
+        if ["get_due_cards", "study_summary", "list_decks", "tutor_state"].contains(&name) {
             assert_eq!(view, VIEW, "{name}");
         } else {
             assert!(view.is_null(), "{name} names a view");

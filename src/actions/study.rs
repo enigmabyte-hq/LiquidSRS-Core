@@ -6,7 +6,7 @@ use laravel::time::civil::Date;
 use serde::Serialize;
 
 use crate::config::limits::Limits;
-use crate::models::{Card, CardKind, CardState, Deck, Review, User};
+use crate::models::{Card, CardKind, CardSource, CardState, Deck, Review, User};
 use crate::support::scheduling::{self, Intervals};
 
 #[derive(Clone, Debug, Serialize)]
@@ -22,6 +22,11 @@ pub struct StudyCard {
     pub html: Option<String>,
     pub reps: i32,
     pub lapses: i32,
+    /// The tutor subskill the card practises, and its difficulty there from 1 to 5.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subskill_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<i16>,
     /// How long each grade would put the card away for, in days.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_intervals_days: Option<Intervals>,
@@ -39,6 +44,8 @@ impl StudyCard {
             html: card.html.clone(),
             reps: state.map_or(0, |state| state.reps),
             lapses: state.map_or(0, |state| state.lapses),
+            subskill_id: card.subskill_id,
+            level: card.level,
             next_intervals_days: scheduling::intervals(
                 state.and_then(CardState::memory),
                 state.map_or(0.0, CardState::elapsed_days),
@@ -93,19 +100,38 @@ pub struct Round {
     pub more_waiting: bool,
 }
 
-pub async fn round(user: &User, deck: Option<&Deck>, size: RoundSize) -> laravel::Result<Round> {
-    let in_deck = || deck.map(|deck| Card::query().filter(Card::deck_id.eq(deck.id)).select_column(Card::id));
+/// Which of the learner's cards a round draws from. Every card when empty.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Scope<'a> {
+    pub deck: Option<&'a Deck>,
+    pub subskill_id: Option<u64>,
+}
+
+pub async fn round(user: &User, scope: Scope<'_>, size: RoundSize) -> laravel::Result<Round> {
+    let in_scope = || {
+        if scope.deck.is_none() && scope.subskill_id.is_none() {
+            return None;
+        }
+        let mut cards = Card::query();
+        if let Some(deck) = scope.deck {
+            cards = cards.filter(Card::deck_id.eq(deck.id));
+        }
+        if let Some(subskill_id) = scope.subskill_id {
+            cards = cards.filter(Card::subskill_id.eq(subskill_id));
+        }
+        Some(cards.select_column(Card::id))
+    };
     let due = || {
         let query = CardState::query()
             .filter(CardState::user_id.eq(user.id) & CardState::due_at.le(laravel::now()) & CardState::reps.gt(0));
-        match in_deck() {
+        match in_scope() {
             Some(cards) => query.filter(CardState::card_id.is_in(cards)),
             None => query,
         }
     };
     let unstudied = || {
         let query = CardState::query().filter(CardState::user_id.eq(user.id) & CardState::reps.eq(0));
-        match in_deck() {
+        match in_scope() {
             Some(cards) => query.filter(CardState::card_id.is_in(cards)),
             None => query,
         }
@@ -155,12 +181,14 @@ pub async fn round(user: &User, deck: Option<&Deck>, size: RoundSize) -> laravel
     })
 }
 
-/// A card's first review is the only one graded without a memory to recall from.
+/// A card's first review is the only one graded without a memory to recall from. Cards the tutor
+/// credits aren't studied, so they don't use up the day's new cards.
 async fn new_cards_started_today(user: &User) -> laravel::Result<u64> {
     Review::query()
         .filter(
             Review::user_id.eq(user.id)
                 & Review::retrievability.is_null()
+                & Review::source.ne(CardSource::Tutor)
                 & Review::reviewed_at.ge(laravel::now().start_of_day()?),
         )
         .count()

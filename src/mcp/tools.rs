@@ -183,6 +183,9 @@ struct GetDueCards {
     /// How many new cards the learner wants. Leave it out for what's left of their daily allowance.
     #[serde(default)]
     new_cards: Option<u64>,
+    /// Only cards for this tutor subskill, from tutor_state.
+    #[serde(default)]
+    subskill_id: Option<u64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -287,7 +290,11 @@ impl Server {
             reviews: input.limit.map(|limit| limit.clamp(1, study::MOST_CARDS_PER_ROUND)),
             new_cards: input.new_cards.map(|count| count.min(study::MOST_CARDS_PER_ROUND)),
         };
-        let round = study::round(&self.user, deck.as_ref(), size).await?;
+        let scope = study::Scope {
+            deck: deck.as_ref(),
+            subskill_id: input.subskill_id,
+        };
+        let round = study::round(&self.user, scope, size).await?;
 
         output(json!({
             "cards": round.cards,
@@ -417,44 +424,67 @@ impl Server {
     }
 
     #[tool(
-        description = "Read or update the tutor skill map for a topic. With only `topic` it returns the saved map, and with no arguments it lists every topic. Send `subskills` to save levels, and `cards` to turn misses or newly mastered subskills into flashcards.",
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), and `cards` to turn misses or newly mastered subskills into flashcards, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it.",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
+        meta = study_app::tool_meta()
     )]
     async fn tutor_state(&self, Parameters(input): Parameters<TutorState>) -> ToolResult {
         let Some(topic) = input.topic.as_deref().map(str::trim).filter(|topic| !topic.is_empty()) else {
-            let topics = self
+            let skill_maps = self
                 .user
                 .skill_maps()
                 .order_by(SkillMap::updated_at.desc())
                 .get()
                 .await?;
 
-            return output(json!({ "skill_maps": topics }));
+            return output(json!({
+                "skill_maps": skill_maps,
+                "topics": tutor::topics(&self.user).await?,
+            }));
         };
 
         let progress = input.progress;
         let is_read = progress.subskills.is_empty()
             && progress.cards.is_empty()
             && progress.notes.is_none()
-            && progress.target_level.is_none();
+            && progress.target_level.is_none()
+            && progress.areas.is_none();
 
         if is_read {
-            return output(json!({ "skill_map": tutor::find(&self.user, topic).await? }));
+            let skill_map = tutor::find(&self.user, topic).await?;
+            let overview = match &skill_map {
+                Some(skill_map) => tutor::overview(&self.user, skill_map).await?,
+                None => tutor::Overview {
+                    subskills: Vec::new(),
+                    related: tutor::related(&self.user, &[], None).await?,
+                },
+            };
+
+            return output(json!({
+                "skill_map": skill_map,
+                "subskills": overview.subskills,
+                "related": overview.related,
+            }));
         }
         if progress.cards.len() > MOST_CARDS_PER_CALL || progress.subskills.len() > MOST_CARDS_PER_CALL {
             return Err(invalid(format!(
                 "Send at most {MOST_CARDS_PER_CALL} cards and {MOST_CARDS_PER_CALL} subskills."
             )));
         }
-        cards::check(&progress.cards).map_err(invalid)?;
+        let notes: Vec<_> = progress.cards.iter().map(|card| card.card.clone()).collect();
+        cards::check(&notes).map_err(invalid)?;
 
-        let too_long = topic.chars().count() > LONGEST_NAME
+        let areas = progress.areas.as_deref().unwrap_or_default();
+        let too_long_name = |name: &str| name.chars().count() > LONGEST_NAME;
+        let too_long = too_long_name(topic)
+            || areas.iter().any(|area| too_long_name(area))
             || progress
                 .notes
                 .as_ref()
                 .is_some_and(|notes| notes.chars().count() > cards::LONGEST_TEXT)
             || progress.subskills.iter().any(|subskill| {
-                subskill.name.chars().count() > LONGEST_NAME
+                too_long_name(&subskill.name)
+                    || subskill.concept.as_deref().is_some_and(too_long_name)
                     || subskill
                         .notes
                         .as_ref()
@@ -463,9 +493,12 @@ impl Server {
 
         if too_long {
             return Err(invalid(format!(
-                "Topics and subskill names may be up to {LONGEST_NAME} characters, and notes up to {} characters.",
+                "Topics, areas, subskill and concept names may be up to {LONGEST_NAME} characters, and notes up to {} characters.",
                 cards::LONGEST_TEXT
             )));
+        }
+        if areas.len() > tutor::MOST_AREAS {
+            return Err(invalid(format!("A topic may be in up to {} areas.", tutor::MOST_AREAS)));
         }
         if progress
             .subskills

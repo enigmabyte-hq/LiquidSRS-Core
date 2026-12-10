@@ -11,5 +11,5 @@ pub use card::{Card, CardKind, CardSource, CardState, Review};
 pub use deck::{Deck, DeckFactory};
 pub use feedback::Feedback;
 pub use public_deck::{PublicDeck, PublicDeckCard};
-pub use skill_map::{SkillMap, Subskill};
+pub use skill_map::{Concept, LevelSource, SkillMap, Subskill, SubskillEntry, SubskillLevel, name_key};
 pub use user::{User, UserFactory};

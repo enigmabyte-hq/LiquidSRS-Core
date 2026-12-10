@@ -1,4 +1,4 @@
-use app::models::{ApiToken, Card, Deck, Feedback, PublicDeck, User};
+use app::models::{ApiToken, Card, Deck, Feedback, PublicDeck, SkillMap, Subskill, SubskillLevel, User};
 use app::support::{accounts, database_scope};
 use laravel::db;
 use laravel::model::create;
@@ -109,6 +109,72 @@ async fn feedback_is_seen_and_written_only_by_its_learner(_app: Application) -> 
     })
     .await;
     assert!(changed.is_err(), "feedback can't be edited once sent");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn subskills_and_their_levels_stay_with_their_learner(_app: Application) -> laravel::Result<()> {
+    let (ada, own_deck) = learner_with_a_deck("Ada's deck").await?;
+    let (grace, _) = learner_with_a_deck("Grace's deck").await?;
+
+    let (graces_map, graces_subskill) = database_scope::within(Some(&grace), async || {
+        let skill_map = create!(SkillMap {
+            user_id: grace.id,
+            topic: "Rust"
+        })
+        .await?;
+        let subskill = create!(Subskill {
+            user_id: grace.id,
+            skill_map_id: skill_map.id,
+            name: "Traits",
+            key: "traits"
+        })
+        .await?;
+
+        Ok((skill_map, subskill))
+    })
+    .await?;
+
+    let seen = database_scope::within(Some(&ada), async || Subskill::all().await).await?;
+    assert!(seen.is_empty());
+
+    let under_their_map = database_scope::within(Some(&ada), async || {
+        create!(Subskill {
+            user_id: ada.id,
+            skill_map_id: graces_map.id,
+            name: "Traits",
+            key: "traits"
+        })
+        .await
+    })
+    .await;
+    assert!(under_their_map.is_err());
+
+    let on_their_subskill = database_scope::within(Some(&ada), async || {
+        create!(SubskillLevel {
+            user_id: ada.id,
+            subskill_id: graces_subskill.id,
+            level: 5_i16,
+            created_at: laravel::now().timestamp()
+        })
+        .await
+    })
+    .await;
+    assert!(on_their_subskill.is_err());
+
+    let linked_to_theirs = database_scope::within(Some(&ada), async || {
+        create!(Card {
+            deck_id: own_deck.id,
+            user_id: ada.id,
+            front: "Q",
+            back: "A",
+            subskill_id: graces_subskill.id
+        })
+        .await
+    })
+    .await;
+    assert!(linked_to_theirs.is_err());
 
     Ok(())
 }

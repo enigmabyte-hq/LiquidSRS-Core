@@ -211,6 +211,40 @@ h2 { font-size: 26px; line-height: 1.2; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 .notice { padding: 18px; border-radius: var(--radius); background: var(--bg-soft); color: var(--text-soft); font-size: 14px; }
 
+.overview { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; align-items: center; padding: 18px 20px; }
+.overview .big { font-family: var(--serif); font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; grid-row: span 2; }
+.overview .big small { font-size: 18px; color: var(--text-faint); margin-left: 1px; }
+.overview .meter { margin-top: 0; height: 8px; }
+.overview .meta { font-size: 13px; color: var(--text-soft); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.tags { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.tag { font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--bg-sunk); color: var(--text-soft); white-space: nowrap; }
+.tag.concept { background: var(--liquid-soft); color: var(--liquid); }
+.skills li { flex-wrap: wrap; align-items: flex-start; row-gap: 8px; }
+.skills .grow { display: grid; gap: 3px; min-width: 180px; }
+.skills .title { white-space: normal; font-weight: var(--font-weight-medium, 500); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.skills .meta { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.skills .elsewhere { color: var(--easy); }
+.skills .act { width: 84px; display: flex; justify-content: flex-end; }
+.gauge { display: grid; justify-items: end; gap: 5px; padding-top: 3px; }
+.gauge .value { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; display: flex; gap: 8px; align-items: center; }
+.gauge .value b { color: var(--text); font-weight: var(--font-weight-semibold, 600); font-size: 13px; }
+.levels { display: flex; gap: 3px; width: 118px; }
+.levels i { position: relative; flex: 1; height: 8px; border-radius: 3px; background: var(--line); }
+.levels i.on { background: var(--liquid); }
+.levels.mastered i.on { background: var(--easy); }
+.levels i.diag::after { content: ""; position: absolute; left: 50%; top: -7px; width: 5px; height: 5px; border-radius: 50%; transform: translateX(-50%); background: var(--hard); }
+.levels i.target::before { content: ""; position: absolute; right: -2.5px; top: -3px; bottom: -3px; width: 2px; border-radius: 2px; background: var(--text-soft); }
+.spark { width: 64px; height: 18px; overflow: visible; }
+.spark polyline { fill: none; stroke: var(--liquid); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.spark circle { fill: var(--hard); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-faint); padding: 0 4px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hard); }
+.legend .bar { width: 2px; height: 12px; border-radius: 2px; background: var(--text-soft); }
+.area-name { font-size: 11px; font-weight: var(--font-weight-semibold, 600); letter-spacing: .09em; text-transform: uppercase; color: var(--text-faint); }
+.topic-meter { width: 90px; }
+.topic-meter .meter { margin-top: 4px; }
+
 @media (max-width: 420px) {
     .card { padding: 22px 18px 18px; }
     .grades { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -480,7 +514,7 @@ h2 { font-size: 26px; line-height: 1.2; }
     let interacted = false;
     const startSession = (data) => {
         const cards = Array.isArray(data.cards) ? data.cards : [];
-        session = { cards, deck: (toolInput && toolInput.deck) || null, index: 0, revealed: false, graded: [], moreWaiting: data.more_waiting === true };
+        session = { cards, deck: (toolInput && toolInput.deck) || label || null, index: 0, revealed: false, graded: [], moreWaiting: data.more_waiting === true, back };
         if (cards.length === 0) return nothingDue();
         showCard();
     };
@@ -585,8 +619,12 @@ h2 { font-size: 26px; line-height: 1.2; }
     const tellModel = () => {
         const parts = tally().filter((g) => g.count > 0).map((g) => `${g.text.toLowerCase()} ${g.count}`).join(", ");
         const finished = session.index >= session.cards.length;
+        const easyOnHard = session.cards.slice(0, session.graded.length)
+            .filter((card, i) => session.graded[i] === 4 && card.subskill_id && card.level >= 3)
+            .map((card) => `card ${card.id} (subskill_id ${card.subskill_id}, level ${card.level})`);
         const text = `${finished ? "The learner finished" : "The learner is partway through"} a LiquidSRS review on the card: ` +
-            `graded ${session.graded.length} of ${session.cards.length} (${parts}). The card already saved these grades with record_reviews, so don't record them again or re-quiz these cards.`;
+            `graded ${session.graded.length} of ${session.cards.length} (${parts}). The card already saved these grades with record_reviews, so don't record them again or re-quiz these cards.` +
+            (easyOnHard.length ? ` They graded Easy on harder tutor cards: ${easyOnHard.join(", ")}. If tutoring that topic, consider checking whether the subskill's level should rise.` : "");
         host.request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
     };
 
@@ -621,7 +659,9 @@ h2 { font-size: 26px; line-height: 1.2; }
                 el("div", { class: "chips" }, counts.filter((g) => g.count > 0).map((g) => el("span", { class: `chip ${g.key}`, text: `${g.text} ${g.count}` }))),
             ]),
             el("div", { class: "row" }, [
-                el("button", { class: "btn" + (session.moreWaiting ? "" : " primary"), type: "button", text: "See your progress", onclick: () => switchTo("study_summary", {}) }),
+                session.back
+                    ? el("button", { class: "btn", type: "button", text: "Back to skill map", onclick: () => switchTo(session.back.name, session.back.args) })
+                    : el("button", { class: "btn" + (session.moreWaiting ? "" : " primary"), type: "button", text: "See your progress", onclick: () => switchTo("study_summary", {}) }),
                 session.moreWaiting
                     ? el("button", { class: "btn primary", type: "button", text: "Keep going", onclick: () => switchTo("get_due_cards", toolInput || {}) })
                     : null,
@@ -737,20 +777,172 @@ h2 { font-size: 26px; line-height: 1.2; }
         );
     };
 
+    // ---- Tutor ----------------------------------------------------------------------------
+
+    const levelGauge = (level, target, diagnosed) => el("div", { class: "levels" + (level >= target ? " mastered" : ""), role: "img", "aria-label": `Level ${level} of 5` },
+        [1, 2, 3, 4, 5].map((n) => el("i", { class: [n <= level ? "on" : "", n === diagnosed ? "diag" : "", n === target ? "target" : ""].join(" ").trim() })));
+    const sparkline = (history) => {
+        if (!Array.isArray(history) || history.length < 2) return null;
+        const w = 64, h = 18;
+        const x = (i) => (i / (history.length - 1)) * w;
+        const y = (level) => h - (level / 5) * h;
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("class", "spark");
+        svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+        svg.setAttribute("aria-hidden", "true");
+        const points = history.map((change, i) => `${x(i).toFixed(1)},${y(change.level).toFixed(1)}`).join(" ");
+        svg.innerHTML = `<polyline points="${points}"/>` + history
+            .map((change, i) => change.source === "diagnostic" ? `<circle cx="${x(i).toFixed(1)}" cy="${y(change.level).toFixed(1)}" r="2.2"/>` : "")
+            .join("");
+        return svg;
+    };
+    const cardsLine = (cards) => {
+        if (!cards || !cards.total) return "No cards yet";
+        const parts = [plural(cards.total, "card")];
+        if (cards.due) parts.push(`${cards.due} due`);
+        if (cards.new) parts.push(`${cards.new} new`);
+        if (typeof cards.retention === "number") parts.push(`${Math.round(cards.retention * 100)}% kept`);
+        return parts.join(" · ");
+    };
+
+    const showSkillMap = (data) => {
+        const map = data.skill_map;
+        if (!map) {
+            screen = "skill-map";
+            return render(masthead("Tutor"), el("div", { class: "notice", role: "status", text: "There's no skill map for this topic yet. Ask Claude to tutor you on it." }), ...footer());
+        }
+        screen = "skill-map";
+        const subskills = Array.isArray(data.subskills) ? data.subskills : [];
+        const target = map.target_level || 4;
+        const mastered = subskills.filter((s) => s.level >= target).length;
+        const overall = subskills.length ? Math.round(subskills.reduce((sum, s) => sum + Math.min(s.level, target), 0) / (target * subskills.length) * 100) : 0;
+        const areas = Array.isArray(map.areas) ? map.areas : [];
+        const related = (data.related && Array.isArray(data.related.topics)) ? data.related.topics : [];
+        const back = { name: "tutor_state", args: { topic: map.topic } };
+
+        const overview = el("section", { class: "panel overview" }, [
+            el("span", { class: "big" }, [String(overall), el("small", { text: "%" })]),
+            el("div", { class: "meter", "aria-hidden": "true" }, el("i", { style: `width:${overall}%` })),
+            el("div", { class: "meta" }, [
+                el("span", { text: `${mastered} of ${plural(subskills.length, "subskill")} at ${target}/5` }),
+                areas.length ? el("span", { class: "tags" }, areas.map((area) => el("span", { class: "tag", text: area }))) : null,
+                data.complete || (subskills.length && mastered === subskills.length) ? el("span", { class: "pill", text: "Complete" }) : null,
+            ]),
+        ]);
+
+        const list = el("section", { class: "panel" }, [
+            el("header", {}, ["Skill map", el("span", { class: "count", text: "levels 0–5" })]),
+            subskills.length
+                ? el("ul", { class: "list skills" }, subskills.map((s) => {
+                    const known = Array.isArray(s.known_elsewhere) ? s.known_elsewhere : [];
+                    const studyable = s.cards && (s.cards.due + s.cards.new) > 0;
+                    return el("li", {}, [
+                        el("div", { class: "grow" }, [
+                            el("div", { class: "title" }, [s.name, s.concept && s.concept.toLowerCase() !== s.name.toLowerCase() ? el("span", { class: "tag concept", text: s.concept }) : null]),
+                            el("div", { class: "meta" }, [
+                                el("span", { text: cardsLine(s.cards) }),
+                                typeof s.diagnosed_level === "number" ? el("span", { text: `placed at ${s.diagnosed_level}` }) : null,
+                                known.length ? el("span", { class: "elsewhere", text: `Known from ${known[0].topic} · ${known[0].level}/5` }) : null,
+                            ]),
+                        ]),
+                        el("div", { class: "gauge" }, [
+                            levelGauge(s.level, target, s.diagnosed_level),
+                            el("span", { class: "value" }, [sparkline(s.history), el("b", { text: `${s.level}/5` })]),
+                        ]),
+                        el("div", { class: "act" }, studyable
+                            ? el("button", { class: "btn", type: "button", text: "Review", onclick: () => switchTo("get_due_cards", { subskill_id: s.id }, { label: s.name, back }) })
+                            : null),
+                    ]);
+                }))
+                : el("div", { class: "empty", text: "No subskills yet. The tutor adds them after the first few questions." }),
+        ]);
+
+        const legend = el("div", { class: "legend" }, [
+            el("span", {}, [el("i", { class: "dot" }), "Diagnostic placement"]),
+            el("span", {}, [el("i", { class: "bar" }), `Target ${target}/5`]),
+        ]);
+
+        const relatedPanel = related.length
+            ? el("section", { class: "panel" }, [
+                el("header", {}, [`Related in ${areas.join(", ")}`]),
+                el("ul", { class: "list" }, related.map((topic) => el("li", {}, [
+                    el("div", { class: "grow" }, [
+                        el("div", { class: "title", text: topic.topic }),
+                        el("div", { class: "meta", text: (topic.strongest || []).slice(0, 3).map((s) => `${s.name} ${s.level}/5`).join(" · ") || plural(topic.subskills, "subskill") }),
+                    ]),
+                    el("button", { class: "btn quiet", type: "button", text: "Open", onclick: () => switchTo("tutor_state", { topic: topic.topic }) }),
+                ]))),
+            ])
+            : null;
+
+        render(
+            masthead(map.topic, "Tutor"),
+            overview,
+            list,
+            subskills.length ? legend : null,
+            relatedPanel,
+            el("div", { class: "row" }, el("button", { class: "btn quiet", type: "button", text: "All topics", onclick: () => switchTo("tutor_state", {}) })),
+            ...footer(),
+        );
+    };
+
+    const showTopics = (data) => {
+        screen = "topics";
+        const topics = Array.isArray(data.topics) ? data.topics : [];
+        const groups = new Map();
+        for (const topic of topics) {
+            const areas = Array.isArray(topic.areas) && topic.areas.length ? topic.areas : ["Other topics"];
+            for (const area of areas) {
+                if (!groups.has(area)) groups.set(area, []);
+                groups.get(area).push(topic);
+            }
+        }
+        const ordered = [...groups.entries()].sort(([a], [b]) => (a === "Other topics") - (b === "Other topics") || a.localeCompare(b));
+        const row = (topic) => {
+            const fraction = topic.subskills ? topic.mastered / topic.subskills : 0;
+            return el("li", {}, [
+                el("div", { class: "grow" }, [
+                    el("div", { class: "title", text: topic.topic }),
+                    el("div", { class: "meta", text: topic.complete ? "Complete" : `${topic.mastered} of ${plural(topic.subskills, "subskill")} mastered` }),
+                ]),
+                el("div", { class: "topic-meter", "aria-hidden": "true" }, el("div", { class: "meter" }, el("i", { style: `width:${Math.round(fraction * 100)}%` }))),
+                el("button", { class: "btn", type: "button", text: "Open", onclick: () => switchTo("tutor_state", { topic: topic.topic }) }),
+            ]);
+        };
+
+        render(
+            masthead("Tutor", plural(topics.length, "topic")),
+            topics.length
+                ? el("div", { class: "view" }, ordered.map(([area, list]) => el("section", { class: "panel" }, [
+                    el("header", {}, [el("span", { class: "area-name", text: area }), el("span", { class: "count", text: plural(list.length, "topic") })]),
+                    el("ul", { class: "list" }, list.map(row)),
+                ])))
+                : el("section", { class: "panel" }, el("div", { class: "empty", text: "No tutoring topics yet. Ask Claude to teach you something." })),
+            ...footer(),
+        );
+    };
+
     // ---- Routing --------------------------------------------------------------------------
 
     const show = (name, data) => {
+        if ("skill_map" in data && "related" in data) return showSkillMap(data);
+        if (Array.isArray(data.topics) && "skill_maps" in data) return showTopics(data);
         if (name === "study_summary" || "streak_days" in data) return showSummary(data);
         if (name === "list_decks" || (Array.isArray(data.decks) && !data.cards)) return showDecks(data);
         if (name === "get_due_cards" || Array.isArray(data.cards)) return startSession(data);
         notice("This result has no card view.");
     };
-    const switchTo = async (name, args) => {
+    // A round started from a skill map is labelled with its subskill and leads back to the map.
+    let label = null;
+    let back = null;
+    const switchTo = async (name, args, options) => {
         loading();
         try {
             const data = await host.callTool(name, args);
             toolName = name;
             toolInput = args;
+            label = (options && options.label) || (name === "get_due_cards" && args.subskill_id ? label : null);
+            back = (options && options.back) || (name === "get_due_cards" && args.subskill_id ? back : null);
             show(name, data);
         } catch (error) {
             notice(error.message);
