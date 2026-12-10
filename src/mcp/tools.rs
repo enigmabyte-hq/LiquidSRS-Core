@@ -15,17 +15,16 @@ use serde_json::json;
 
 use super::study_app;
 use crate::actions::cards::{self, NewCard};
+use crate::actions::reviews::{self, RequestId};
 use crate::actions::tutor::{self, Progress};
-use crate::actions::{decks, feedback, reviews, study};
+use crate::actions::{decks, feedback, study};
 use crate::models::{CardSource, Deck, User};
 use crate::support::database_scope::{self, Outcome};
 use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
 
 const MOST_CARDS_PER_CALL: usize = 100;
-const LONGEST_NAME: usize = Name::LONGEST;
 const DEFAULT_BATCH: u64 = 10;
-const LONGEST_REQUEST_ID: usize = 100;
 
 const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app. Use create_cards to save \
 what they are learning, get_due_cards to quiz them one card at a time (show the question, wait for their \
@@ -331,26 +330,27 @@ impl Server {
             )));
         }
 
-        if input
-            .reviews
-            .iter()
-            .filter_map(|review| review.request_id.as_deref())
-            .any(|id| id.trim().chars().count() > LONGEST_REQUEST_ID)
-        {
-            return Err(invalid(format!(
-                "A request_id may be up to {LONGEST_REQUEST_ID} characters."
-            )));
+        let mut graded = Vec::new();
+
+        for review in input.reviews {
+            let request_id =
+                match review.request_id.as_deref().map(str::trim) {
+                    None | Some("") => None,
+                    Some(id) => Some(RequestId::new(id).ok_or_else(|| {
+                        invalid(format!("A request_id may be up to {} characters.", RequestId::LONGEST))
+                    })?),
+                };
+
+            graded.push((review.card_id, review.grade, request_id));
         }
 
         let mut recorded = Vec::new();
         let mut unknown_card_ids = Vec::new();
 
-        for review in input.reviews {
-            let request_id = review.request_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
-
-            match reviews::record_once(&self.user, review.card_id, review.grade, CardSource::Mcp, request_id).await? {
+        for (card_id, grade, request_id) in graded {
+            match reviews::record_once(&self.user, card_id, grade, CardSource::Mcp, request_id.as_ref()).await? {
                 Some(result) => recorded.push(result),
-                None => unknown_card_ids.push(review.card_id),
+                None => unknown_card_ids.push(card_id),
             }
         }
 
@@ -467,44 +467,9 @@ impl Server {
                 "Send at most {MOST_CARDS_PER_CALL} cards and {MOST_CARDS_PER_CALL} subskills."
             )));
         }
-        let notes: Vec<_> = progress.cards.iter().map(|card| card.card.clone()).collect();
-        cards::check(&notes).map_err(invalid)?;
+        let progress = tutor::checked(topic, progress).map_err(invalid)?;
 
-        let areas = progress.areas.as_deref().unwrap_or_default();
-        let too_long_name = |name: &str| name.chars().count() > LONGEST_NAME;
-        let too_long = too_long_name(topic)
-            || areas.iter().any(|area| too_long_name(area))
-            || progress
-                .notes
-                .as_ref()
-                .is_some_and(|notes| notes.chars().count() > cards::LONGEST_TEXT)
-            || progress.subskills.iter().any(|subskill| {
-                too_long_name(&subskill.name)
-                    || subskill.concept.as_deref().is_some_and(too_long_name)
-                    || subskill
-                        .notes
-                        .as_ref()
-                        .is_some_and(|notes| notes.chars().count() > cards::LONGEST_TEXT)
-            });
-
-        if too_long {
-            return Err(invalid(format!(
-                "Topics, areas, subskill and concept names may be up to {LONGEST_NAME} characters, and notes up to {} characters.",
-                cards::LONGEST_TEXT
-            )));
-        }
-        if areas.len() > tutor::MOST_AREAS {
-            return Err(invalid(format!("A topic may be in up to {} areas.", tutor::MOST_AREAS)));
-        }
-        if progress
-            .subskills
-            .iter()
-            .any(|subskill| subskill.name.trim().is_empty())
-        {
-            return Err(invalid("Every subskill needs a name."));
-        }
-
-        output(tutor::save(&self.user, topic, progress).await?)
+        output(tutor::save(&self.user, progress).await?)
     }
 }
 

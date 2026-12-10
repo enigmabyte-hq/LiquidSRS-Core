@@ -19,6 +19,26 @@ pub struct Recorded {
     pub difficulty: f64,
 }
 
+/// What a client sends with a review so that sending it again records it once: any text of one
+/// to [`RequestId::LONGEST`] characters, with the space around it trimmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestId(String);
+
+impl RequestId {
+    pub const LONGEST: usize = 100;
+
+    /// `None` for text that is empty or too long.
+    pub fn new(text: &str) -> Option<Self> {
+        let text = text.trim();
+
+        (!text.is_empty() && text.chars().count() <= Self::LONGEST).then(|| Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Grade one of the user's cards, wherever the review happened. Returns `None` for a card that
 /// isn't theirs.
 pub async fn record(user: &User, card_id: u64, grade: Grade, source: CardSource) -> laravel::Result<Option<Recorded>> {
@@ -32,12 +52,12 @@ pub async fn record_once(
     card_id: u64,
     grade: Grade,
     source: CardSource,
-    request_id: Option<&str>,
+    request_id: Option<&RequestId>,
 ) -> laravel::Result<Option<Recorded>> {
     db::transaction(async |_| {
         if let Some(request_id) = request_id
             && let Some(earlier) = Review::query()
-                .filter(Review::user_id.eq(user.id) & Review::request_id.eq(request_id))
+                .filter(Review::user_id.eq(user.id) & Review::request_id.eq(request_id.as_str()))
                 .first()
                 .await?
         {
@@ -118,7 +138,7 @@ pub async fn record_once(
             stability: outcome.memory.stability,
             difficulty: outcome.memory.difficulty,
             retrievability: outcome.retrievability,
-            request_id: request_id.map(str::to_owned),
+            request_id: request_id.map(|id| id.as_str().to_owned()),
         })
         .await?;
 
