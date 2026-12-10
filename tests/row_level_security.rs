@@ -182,7 +182,8 @@ async fn subskills_and_their_levels_stay_with_their_learner(_app: Application) -
 #[laravel::test]
 async fn tokens_are_hidden_and_public_decks_are_read_only(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let (_, plain_text) = ApiToken::issue(&user, "Claude").await?;
+    let (_, plain_text) =
+        app::actions::tokens::issue(&user, &app::support::names::Name::new("Claude").unwrap()).await?;
     let hash = ApiToken::hash(&plain_text);
 
     let visible = database_scope::within(None, async || ApiToken::all().await).await?;

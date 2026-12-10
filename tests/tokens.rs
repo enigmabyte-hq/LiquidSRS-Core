@@ -55,8 +55,9 @@ async fn it_refuses_something_that_is_not_an_email_address(app: Application) -> 
 #[laravel::test]
 async fn tokens_are_listed_and_a_revoked_one_stops_working(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let (claude, plain_text) = ApiToken::issue(&user, "Claude").await?;
-    ApiToken::issue(&user, "Cursor").await?;
+    let (claude, plain_text) =
+        app::actions::tokens::issue(&user, &app::support::names::Name::new("Claude").unwrap()).await?;
+    app::actions::tokens::issue(&user, &app::support::names::Name::new("Cursor").unwrap()).await?;
 
     app.command_args(["tokens:list", user.email.as_str()])
         .await
@@ -85,7 +86,7 @@ async fn tokens_are_listed_and_a_revoked_one_stops_working(app: Application) -> 
 async fn a_learner_cannot_revoke_someone_elses_token(app: Application) -> laravel::Result<()> {
     let ada = User::factory().create().await?;
     let grace = User::factory().create().await?;
-    let (token, _) = ApiToken::issue(&grace, "Claude").await?;
+    let (token, _) = app::actions::tokens::issue(&grace, &app::support::names::Name::new("Claude").unwrap()).await?;
     let id = token.id.to_string();
 
     app.command_args(["tokens:revoke", ada.email.as_str(), id.as_str()])

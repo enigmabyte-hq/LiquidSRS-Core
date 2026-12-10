@@ -1,10 +1,10 @@
-use app::models::{ApiToken, CardState, User};
+use app::models::{CardState, User};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
 async fn learner() -> laravel::Result<(User, String)> {
     let user = User::factory().create().await?;
-    let (_, token) = ApiToken::issue(&user, "Claude").await?;
+    let (_, token) = app::actions::tokens::issue(&user, &app::support::names::Name::new("Claude").unwrap()).await?;
 
     Ok((user, token))
 }

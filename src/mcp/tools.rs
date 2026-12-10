@@ -17,7 +17,7 @@ use super::study_app;
 use crate::actions::cards::{self, NewCard};
 use crate::actions::tutor::{self, Progress};
 use crate::actions::{decks, feedback, reviews, study};
-use crate::models::{Card, CardSource, Deck, User};
+use crate::models::{CardSource, Deck, User};
 use crate::support::database_scope::{self, Outcome};
 use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
@@ -25,8 +25,6 @@ use crate::support::scheduling::Grade;
 const MOST_CARDS_PER_CALL: usize = 100;
 const LONGEST_NAME: usize = Name::LONGEST;
 const DEFAULT_BATCH: u64 = 10;
-const LARGEST_BATCH: u64 = 50;
-const LONGEST_QUERY: usize = 500;
 const LONGEST_REQUEST_ID: usize = 100;
 
 const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app. Use create_cards to save \
@@ -364,26 +362,12 @@ impl Server {
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn search_cards(&self, Parameters(input): Parameters<SearchCards>) -> ToolResult {
-        let text = input.query.trim();
-
-        if text.is_empty() {
-            return Err(invalid("Say what to search for."));
-        }
-        if text.chars().count() > LONGEST_QUERY {
-            return Err(invalid(format!("A search may be up to {LONGEST_QUERY} characters.")));
-        }
-
-        let mut query = Card::query()
-            .filter(Card::user_id.eq(self.user.id))
-            .filter(Card::front.contains(text) | Card::back.contains(text))
-            .order_by(Card::id.desc())
-            .limit(input.limit.unwrap_or(DEFAULT_BATCH).clamp(1, LARGEST_BATCH));
-
-        if let Some(name) = &input.deck {
-            query = query.filter(Card::deck_id.eq(find_deck(&self.user, name).await?.id));
-        }
-
-        let cards = query.get().await?;
+        let deck = match &input.deck {
+            Some(name) => Some(find_deck(&self.user, name).await?),
+            None => None,
+        };
+        let limit = input.limit.unwrap_or(DEFAULT_BATCH);
+        let cards = cards::search(&self.user, &input.query, deck.as_ref(), limit).await?;
 
         output(json!({ "cards": cards }))
     }

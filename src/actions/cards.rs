@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::config::limits::Limits;
-use crate::models::{Card, CardKind, CardSource, CardState, Deck};
+use crate::models::{Card, CardKind, CardSource, CardState, Deck, User};
 use crate::support::{cloze, counts};
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
@@ -30,6 +30,8 @@ pub const LONGEST_HTML: usize = 100_000;
 /// A cloze note becomes one card per deletion, each holding the whole text.
 pub const MOST_DELETIONS_PER_NOTE: usize = 50;
 pub const MOST_CARDS_PER_BATCH: usize = 1_000;
+pub const LONGEST_SEARCH: usize = 500;
+pub const MOST_CARDS_PER_SEARCH: u64 = 50;
 
 /// Says what is wrong with the first note that can't be saved, whichever surface it came from.
 pub fn check(notes: &[NewCard]) -> Result<(), String> {
@@ -261,4 +263,42 @@ fn expand(note: NewCard) -> Vec<Draft> {
         }
         CardKind::Custom => vec![basic(front, back)],
     }
+}
+
+/// The learner's cards whose front or back contains `text`, newest first, in one deck when one is
+/// given. `limit` is kept between one and [`MOST_CARDS_PER_SEARCH`].
+pub async fn search(user: &User, text: &str, deck: Option<&Deck>, limit: u64) -> laravel::Result<Vec<Card>> {
+    let text = text.trim();
+
+    if text.is_empty() {
+        return Err(laravel::abort_with(422, "Say what to search for."));
+    }
+    if text.chars().count() > LONGEST_SEARCH {
+        return Err(laravel::abort_with(
+            422,
+            format!("A search may be up to {LONGEST_SEARCH} characters."),
+        ));
+    }
+
+    let mut query = Card::query()
+        .filter(Card::user_id.eq(user.id))
+        .filter(Card::front.contains(text) | Card::back.contains(text))
+        .order_by(Card::id.desc())
+        .limit(limit.clamp(1, MOST_CARDS_PER_SEARCH));
+
+    if let Some(deck) = deck {
+        query = query.filter(Card::deck_id.eq(deck.id));
+    }
+
+    query.get().await
+}
+
+/// Delete one of the learner's cards with its reviews. Says whether there was such a card.
+pub async fn delete(user: &User, card_id: u64) -> laravel::Result<bool> {
+    let deleted = Card::query()
+        .filter(Card::id.eq(card_id) & Card::user_id.eq(user.id))
+        .delete()
+        .await?;
+
+    Ok(deleted > 0)
 }
