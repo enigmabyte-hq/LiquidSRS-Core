@@ -43,6 +43,9 @@ pub struct Card {
     pub cloze_index: Option<i32>,
     #[default]
     pub source: CardSource,
+    /// The tutor subskill this card practises, and how hard it is within it, from 1 to 5.
+    pub subskill_id: Option<u64>,
+    pub level: Option<i16>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

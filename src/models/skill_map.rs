@@ -1,5 +1,6 @@
 use laravel::db::Json;
-use laravel::model::{BelongsTo, model};
+use laravel::model::{BelongsTo, HasMany, model};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -8,20 +9,40 @@ use crate::models::{Deck, User};
 
 pub const MASTERY_LEVEL: u8 = 4;
 
+/// A subskill as the tutor reports it, and as `skill_maps.subskills` keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Subskill {
+pub struct SubskillEntry {
     pub name: String,
     /// From 0 (not started) to 5.
     pub level: u8,
     /// Misconceptions and what has been covered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// A general name for what this subskill teaches, shared across topics, such as "closures"
+    /// for both "Closures in PHP" and "Closures in Rust". Reuse names from `concepts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concept: Option<String>,
+    /// How this level was found. `session` by default.
+    #[serde(default, skip_serializing)]
+    pub source: Option<LevelSource>,
 }
 
-impl Subskill {
+impl SubskillEntry {
     pub fn is_mastered(&self) -> bool {
         self.level >= MASTERY_LEVEL
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LevelSource {
+    /// The diagnostic placement at the start of a topic.
+    Diagnostic,
+    /// Teaching and questions in a session.
+    #[default]
+    Session,
+    /// A spaced review of the topic, or a flashcard answer.
+    Review,
 }
 
 #[model]
@@ -33,7 +54,9 @@ pub struct SkillMap {
     #[default]
     pub target_level: i16,
     #[default]
-    pub subskills: Json<Vec<Subskill>>,
+    pub subskills: Json<Vec<SubskillEntry>>,
+    #[default]
+    pub areas: Json<Vec<String>>,
     pub notes: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -42,4 +65,58 @@ pub struct SkillMap {
     pub user: BelongsTo<User>,
     #[belongs_to]
     pub deck: BelongsTo<Option<Deck>>,
+}
+
+/// A learner-wide idea that subskills in different topics teach.
+#[model]
+pub struct Concept {
+    pub id: u64,
+    pub user_id: u64,
+    pub name: String,
+    #[serde(skip)]
+    pub key: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+#[model]
+pub struct Subskill {
+    pub id: u64,
+    pub user_id: u64,
+    pub skill_map_id: u64,
+    pub concept_id: Option<u64>,
+    pub name: String,
+    #[serde(skip)]
+    pub key: String,
+    #[default]
+    pub level: i16,
+    /// The level the latest diagnostic placed this subskill at.
+    pub diagnosed_level: Option<i16>,
+    pub notes: Option<String>,
+    pub mastered_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub skill_map: BelongsTo<SkillMap>,
+    #[belongs_to]
+    pub concept: BelongsTo<Option<Concept>>,
+    #[has_many]
+    pub levels: HasMany<SubskillLevel>,
+}
+
+#[model]
+pub struct SubskillLevel {
+    pub id: u64,
+    pub user_id: u64,
+    pub subskill_id: u64,
+    pub level: i16,
+    #[default]
+    pub source: LevelSource,
+    pub created_at: Timestamp,
+}
+
+/// Matches names the way the tutor always has: trimmed, ignoring ASCII case.
+pub fn name_key(name: &str) -> String {
+    name.trim().to_ascii_lowercase()
 }

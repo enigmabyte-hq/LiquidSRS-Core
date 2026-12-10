@@ -180,7 +180,7 @@ async fn bytes_kept(user_id: u64) -> laravel::Result<u64> {
     Ok(bytes.unwrap_or(0).unsigned_abs())
 }
 
-fn cards_made(note: &NewCard) -> usize {
+pub fn cards_made(note: &NewCard) -> usize {
     match note.kind {
         CardKind::Reverse => 2,
         CardKind::Cloze => cloze::indexes(note.front.trim()).len().max(1),

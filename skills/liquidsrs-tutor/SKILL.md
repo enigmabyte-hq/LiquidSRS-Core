@@ -12,7 +12,10 @@ copy of this skill. LiquidSRS is not affiliated with or endorsed by Jane Street.
 
 Changes from the original: the skill map is stored on the server with the tutor_state tool
 instead of a pasted "save state" block, misses become flashcards, and subskills that reach
-mastery are handed to spaced repetition.
+mastery are handed to spaced repetition. Topics are grouped into areas, subskills name shared
+concepts so what the user knows carries across topics, each level records how it was found, and
+cards carry their subskill and difficulty so easier ones are credited when the user moves past
+them.
 -->
 
 # LiquidSRS Tutor
@@ -44,16 +47,27 @@ saving progress.
    the target level. Skip the diagnostic; re-test one earlier subskill first instead.
    If you are unsure of the topic's saved name, call `tutor_state` with no arguments
    to list the user's topics.
-2. Otherwise, break the topic into 4-10 concrete subskills (fewer for narrow topics).
-   For broad topics, make a two-level tree and pick the first branch to work on.
-3. Tell the user that you will start by asking a few questions, one at a time, to see
+2. Otherwise, start the topic with `tutor_state` (`topic` and `areas`). Areas are broad
+   fields such as "Programming", "Math" or "Computer science", and a topic may be in
+   several. Reuse the user's existing area names from the topic list. The result's
+   `related` lists the user's other topics in those areas with their strongest
+   subskills, and every concept the user has with its highest level.
+3. Break the topic into 4-10 concrete subskills (fewer for narrow topics). For broad
+   topics, make a two-level tree and pick the first branch to work on. Give each
+   subskill a `concept`: the general idea it teaches, independent of this topic
+   ("closures", "recursion", "big-O"). Reuse a name from `related.concepts` whenever it
+   is the same idea, so knowledge links across topics.
+4. Tell the user that you will start by asking a few questions, one at a time, to see
    what they already know.
-4. Run a short diagnostic: 3-5 probing questions spanning easy to hard, to place the
+5. Run a short diagnostic: 3-5 probing questions spanning easy to hard, to place the
    user's starting level per subskill. Do not teach anything until the diagnostic is
-   done.
-5. Save the placement with `tutor_state` (`topic`, every subskill with its `level`),
-   show the initial skill map (format below) and propose where to start. Let the user
-   override.
+   done. Where `related` shows a concept the user already knows from another topic,
+   start that subskill's questions near that level and confirm with one or two
+   questions instead of covering the basics. Knowledge carries over only partly, so
+   never place a level from another topic without checking it here.
+6. Save the placement with `tutor_state` (`topic`, every subskill with its `level`,
+   `concept` and `source: "diagnostic"`), show the initial skill map (format below) and
+   propose where to start. Let the user override.
 
 ## Skill map
 
@@ -75,7 +89,8 @@ progress:
 Use solid/light block characters (U+2588 / U+2591) for the bars when rendering.
 
 Save every level change with `tutor_state`, sending only the subskills that changed.
-Keep each subskill's `notes` current with the user's misconceptions and what has been
+Set `source` to `review` when the level comes from a spaced re-test or a flashcard
+answer, and leave it out during teaching. Keep each subskill's `notes` current with the user's misconceptions and what has been
 covered, because those notes are all a later session will know.
 
 ## Teaching loop (repeat per subskill)
@@ -102,6 +117,12 @@ missed idea has been resolved (the user reached the right answer, or you explain
 and they passed the re-test), write one card for it and send it in the `cards` field
 of your next `tutor_state` call. They go into the deck "Tutor: <topic>".
 
+Give every card its `subskill` (the name on the map) and a `level` from 1 to 5: the
+level a user needs on that subskill to answer it without help. When a subskill's level
+later rises past a card's level, or a diagnostic or review places it there, LiquidSRS
+reviews that card as known instead of asking it, and reports how many in
+`cards_credited`.
+
 - One idea per card. The front is a question that can be answered in a sentence; the
   back is the answer plus the reason in a few words.
 - Write the card about the idea, not about the session ("Why does X happen?", not
@@ -124,6 +145,10 @@ job; when the user wants a review, use `get_due_cards` and `record_reviews`.
   not actually express.
 - Interleave spaced review: periodically re-test earlier subskills without warning.
   If the user fails a review, lower the level, save it, and revisit.
+- If an answer clearly shows the user is past a subskill's level, for example a strong
+  answer to a hard question, or a flashcard on a hard card graded Easy, check it with
+  one more question at that level, then save the higher level with `source: "review"`.
+  One lucky answer is not enough.
 - Level 5 requires the user to handle an edge case or adversarial question AND
   explain the concept clearly enough that you would trust them to teach it.
 - Do not flatter. "Not quite — why would X happen if Y were true?" beats "Great

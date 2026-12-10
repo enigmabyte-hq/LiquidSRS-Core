@@ -211,14 +211,19 @@ async fn skill_maps_agree_with_the_model(app: Application) {
                     let cards: Vec<Value> = (0..*cards)
                         .map(|index| json!({ "front": format!("Missed {index}"), "back": "Answer" }))
                         .collect();
-                    let mut got = call(
+                    let got = call(
                         &app,
                         &token,
                         "tutor_state",
                         json!({ "topic": topic, "subskills": sent, "notes": notes, "target_level": target_level, "cards": cards }),
                     )
                     .await;
-                    got["skill_map"] = comparable(&got["skill_map"]);
+                    let got = json!({
+                        "skill_map": comparable(&got["skill_map"]),
+                        "cards_created": got["cards_created"],
+                        "newly_mastered": got["newly_mastered"],
+                        "complete": got["complete"],
+                    });
 
                     assert_eq!(got, save(&mut maps, step), "{step:?} in {steps:#?}");
                 }

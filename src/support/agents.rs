@@ -46,7 +46,7 @@ inside the AI assistant they already use, through MCP.
 with the `tutor_state` tool.
 - Tools: `create_cards`, `list_decks`, `get_due_cards`, `record_reviews`, `search_cards`, \
 `send_feedback`, `study_summary`, `tutor_state`. Assistants that support MCP Apps show due cards, the \
-study summary and the deck list in an interactive view.
+study summary, the deck list and tutor skill maps in an interactive view.
 "
     )
 }
