@@ -285,7 +285,13 @@ async fn a_transaction_acts_as_one_learner(_app: Application) -> laravel::Result
     assert_eq!(acting, Some(ada.id.to_string()));
 
     // The next transaction starts with no learner, so it may act as another.
-    database_scope::within(Some(&grace), async || Ok(())).await
+    database_scope::within(Some(&grace), async || Ok(())).await?;
+
+    // Outside a scope there is no transaction for the setting to last in.
+    let outside = database_scope::act_as(&ada).await;
+    assert!(outside.unwrap_err().to_string().contains("database scope"));
+
+    Ok(())
 }
 
 /// The check the server makes of its own login: the role the tests log in with owns the tables,

@@ -136,15 +136,27 @@ async fn enter() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Lets the rest of the transaction see `user`'s rows. A transaction acts as one learner: asking
-/// again for the same one changes nothing, and asking for another fails.
+/// Lets the rest of the transaction see `user`'s rows. It works inside [`within`] or
+/// [`deciding`], which the `web` and `api` route groups run every request in: outside one there
+/// is no transaction for the setting to last in, so that fails instead of being lost. A
+/// transaction acts as one learner: asking again for the same one changes nothing, and asking
+/// for another fails.
 pub async fn act_as(user: &User) -> laravel::Result<()> {
     let id = user.id.to_string();
-    let acting = db::query!("SELECT COALESCE(current_setting('app.user_id', true), '')")
-        .scalar::<String>()
-        .await?
-        .unwrap_or_default();
+    let (role, acting) =
+        db::query!("SELECT current_setting('role'), COALESCE(current_setting('app.user_id', true), '')")
+            .select_as::<(String, String)>()
+            .await?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
 
+    if role != "app_liquidsrs" {
+        return Err(laravel::Error::msg(
+            "a learner's rows are read inside a request's database scope: \
+             register the route in the web or api group, or call database_scope::within",
+        ));
+    }
     if acting == id {
         return Ok(());
     }
