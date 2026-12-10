@@ -4,10 +4,14 @@ use crate::actions::cards::{self, NewCard};
 use crate::actions::decks;
 use crate::actions::refusals::refuse;
 use crate::models::{CardSource, Deck, PublicDeck, PublicDeckCard, User};
+use crate::support::counts;
 use crate::support::names::Name;
 
 /// Copy a public deck into the user's account. Adding the same deck twice returns the first copy.
 pub async fn add_to_account(user: &User, public_deck: &PublicDeck) -> laravel::Result<Deck> {
+    // The second of two requests at once waits here and then finds the first one's copy.
+    counts::hold(user.id).await?;
+
     let copied = Deck::first_where(Deck::user_id.eq(user.id) & Deck::public_deck_id.eq(public_deck.id)).await?;
 
     if let Some(deck) = copied {

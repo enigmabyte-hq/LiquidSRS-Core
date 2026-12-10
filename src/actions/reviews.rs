@@ -1,3 +1,5 @@
+use std::num::NonZeroU64;
+
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp, Unit};
@@ -5,8 +7,8 @@ use serde::Serialize;
 
 use crate::actions::refusals::{Limit, over};
 use crate::models::{Card, CardSource, CardState, Review, User};
-use crate::support::limits;
 use crate::support::scheduling::{self, Grade};
+use crate::support::{counts, limits};
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
 
@@ -56,7 +58,15 @@ pub async fn record_once(
     source: CardSource,
     request_id: Option<&RequestId>,
 ) -> laravel::Result<Option<Recorded>> {
+    let most_today = limits::of(user.id).await?.most_reviews_per_day.map(NonZeroU64::get);
+
     db::transaction(async |_| {
+        // Two requests at once would both count the day's reviews, or both find a request id
+        // unused, before either wrote.
+        if most_today.is_some() || request_id.is_some() {
+            counts::hold(user.id).await?;
+        }
+
         if let Some(request_id) = request_id
             && let Some(earlier) = Review::query()
                 .filter(Review::user_id.eq(user.id) & Review::request_id.eq(request_id.as_str()))
@@ -75,7 +85,7 @@ pub async fn record_once(
             return Ok(None);
         }
 
-        if let Some(most) = limits::of(user.id).await?.most_reviews_per_day {
+        if let Some(most) = most_today {
             let today = Review::query()
                 .filter(Review::user_id.eq(user.id) & Review::reviewed_at.ge(laravel::now().start_of_day()?))
                 .count()

@@ -1,3 +1,5 @@
+use std::num::NonZeroU64;
+
 use laravel::http::client;
 use laravel::model::create;
 use laravel::prelude::*;
@@ -7,7 +9,7 @@ use serde_json::{Value, json};
 use crate::actions::refusals::{Limit, over, refuse};
 use crate::config::feedback::{Feedback as Settings, Sharing};
 use crate::models::{Feedback, User};
-use crate::support::limits;
+use crate::support::{counts, limits};
 
 pub const LONGEST_MESSAGE: usize = 4_000;
 pub const LARGEST_CONTEXT: usize = 2_000;
@@ -69,7 +71,9 @@ pub async fn send(user: &User, message: &str, context: Option<Value>, share: Opt
         },
     };
 
-    if let Some(most) = limits::of(user.id).await?.most_feedback_per_day {
+    if let Some(most) = limits::of(user.id).await?.most_feedback_per_day.map(NonZeroU64::get) {
+        counts::hold(user.id).await?;
+
         let today = Feedback::query()
             .filter(Feedback::user_id.eq(user.id) & Feedback::created_at.ge(laravel::now().start_of_day()?))
             .count()

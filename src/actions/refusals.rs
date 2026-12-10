@@ -9,6 +9,7 @@ use std::fmt;
 pub enum Limit {
     Cards,
     CardBytes,
+    TutorBytes,
     ReviewsPerDay,
     FeedbackPerDay,
     Decks,

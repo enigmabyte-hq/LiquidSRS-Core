@@ -1,3 +1,5 @@
+mod common;
+
 use app::models::{ApiToken, Card, Deck, Feedback, PublicDeck, SkillMap, Subskill, SubskillLevel, User};
 use app::support::{accounts, database_scope};
 use laravel::db;
@@ -359,6 +361,128 @@ async fn every_table_has_a_policy_or_is_listed_as_shared(_app: Application) -> l
                 "{name} holds learners' rows without a policy for app_liquidsrs"
             );
         }
+    }
+
+    Ok(())
+}
+
+/// What a scope leaves behind: the role queries run as and the learner whose rows they see.
+async fn standing() -> laravel::Result<(String, String)> {
+    Ok(
+        db::query!("SELECT current_user::text, COALESCE(current_setting('app.user_id', true), '')")
+            .select_as::<(String, String)>()
+            .await?
+            .into_iter()
+            .next()
+            .unwrap_or_default(),
+    )
+}
+
+/// A scope opened inside another one ends without ending the outer one: the rest of the outer
+/// scope still runs as the restricted role and still sees its learner's rows.
+#[laravel::test]
+async fn a_scope_inside_another_leaves_the_outer_one_as_it_was(_app: Application) -> laravel::Result<()> {
+    let (ada, _) = learner_with_a_deck("Ada's deck").await?;
+    let (grace, _) = learner_with_a_deck("Grace's deck").await?;
+    let before = standing().await?;
+
+    let (after_inner, seen) = database_scope::within(Some(&ada), async || {
+        database_scope::within(None, async || Ok(())).await?;
+        database_scope::within(Some(&ada), async || Ok(())).await?;
+
+        let as_another = database_scope::within(Some(&grace), async || Ok(())).await;
+        assert!(as_another.is_err());
+
+        let failed: laravel::Result<()> =
+            database_scope::within(None, async || Err(laravel::Error::msg("the work failed"))).await;
+        assert!(failed.is_err());
+
+        Ok((standing().await?, Deck::all().await?))
+    })
+    .await?;
+
+    assert_eq!(after_inner, ("app_liquidsrs".to_owned(), ada.id.to_string()));
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].name, "Ada's deck");
+    assert_eq!(standing().await?, before);
+
+    Ok(())
+}
+
+/// Scopes inside scopes, to any depth: who each one acts as, and whether its work fails.
+#[derive(Clone, Debug)]
+struct Nested {
+    learner: Option<usize>,
+    fails: bool,
+    inner: Vec<Nested>,
+}
+
+fn nested() -> impl proptest::strategy::Strategy<Value = Nested> {
+    use proptest::prelude::*;
+
+    let scope = (prop::option::of(0usize..2), prop::bool::weighted(0.2));
+    let leaf = scope.clone().prop_map(|(learner, fails)| Nested {
+        learner,
+        fails,
+        inner: Vec::new(),
+    });
+
+    leaf.prop_recursive(4, 12, 3, move |inner| {
+        (scope.clone(), prop::collection::vec(inner, 0..3)).prop_map(|((learner, fails), inner)| Nested {
+            learner,
+            fails,
+            inner,
+        })
+    })
+}
+
+/// Plays `scope` and checks, at every step, the role and learner against a plain model: a scope
+/// acts as its own learner or else the one around it, a second learner is refused, and when a
+/// scope ends, whether its work failed or not, what stood before it stands again.
+async fn play(scope: &Nested, learners: &[User; 2], acting: Option<usize>) -> laravel::Result<()> {
+    let before = standing().await?;
+    let refused = matches!((scope.learner, acting), (Some(wanted), Some(already)) if wanted != already);
+    let inside = scope.learner.or(acting);
+
+    let outcome = database_scope::within(scope.learner.map(|index| &learners[index]), async || {
+        assert!(!refused, "{scope:?} acts as a second learner");
+
+        let expected = (
+            "app_liquidsrs".to_owned(),
+            inside.map(|index| learners[index].id.to_string()).unwrap_or_default(),
+        );
+        assert_eq!(standing().await?, expected, "{scope:?}");
+
+        for inner in &scope.inner {
+            Box::pin(play(inner, learners, inside)).await?;
+            assert_eq!(standing().await?, expected, "{scope:?} after {inner:?}");
+        }
+
+        let seen = Deck::all().await?;
+        assert_eq!(seen.len(), usize::from(inside.is_some()), "{scope:?}");
+
+        if scope.fails {
+            return Err(laravel::Error::msg("the work failed"));
+        }
+
+        Ok(())
+    })
+    .await;
+
+    assert_eq!(outcome.is_err(), refused || scope.fails, "{scope:?}: {outcome:?}");
+    assert_eq!(standing().await?, before, "{scope:?}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nested_scopes_agree_with_the_model(_app: Application) -> laravel::Result<()> {
+    let (ada, _) = learner_with_a_deck("Ada's deck").await?;
+    let (grace, _) = learner_with_a_deck("Grace's deck").await?;
+    let learners = [ada, grace];
+
+    for scope in common::samples(nested()) {
+        play(&scope, &learners, None).await?;
     }
 
     Ok(())

@@ -57,3 +57,14 @@ async fn a_server_without_the_setting_gives_queries_all_the_time_they_take(_app:
 
     assert_eq!(inside, "0");
 }
+
+fn app_with_no_seconds_per_query() -> Application {
+    app::testing::configure()
+        .with_envs([("LONGEST_QUERY_SECONDS", "0")])
+        .create()
+}
+
+/// PostgreSQL reads a time of zero as no limit at all, so a limit is a number above zero.
+#[laravel::test(app = app_with_no_seconds_per_query)]
+#[should_panic(expected = "LONGEST_QUERY_SECONDS")]
+async fn a_limit_of_zero_stops_the_application_at_boot(_app: Application) {}
