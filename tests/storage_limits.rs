@@ -185,6 +185,8 @@ async fn a_learners_cards_hold_up_to_the_servers_bytes(app: Application) {
     let calls = prop::collection::vec(prop::collection::vec(note(), 1..3), 1..8);
 
     for calls in samples(calls) {
+        // Each case's calls stay inside one minute's share of the MCP rate limit.
+        app.travel(1.minutes());
         let (user, token) = learner().await;
         let mut kept = 0;
 
@@ -208,6 +210,21 @@ async fn a_learners_cards_hold_up_to_the_servers_bytes(app: Application) {
                 .sum();
             assert_eq!(stored, kept, "{calls:?}");
         }
+
+        // Filling the account exactly to its limit fits, and one byte more doesn't.
+        if kept < CARD_BYTES {
+            let fill = json!([{ "front": "a".repeat(CARD_BYTES - kept), "back": "" }]);
+            let filled = try_call(&app, &token, "create_cards", json!({ "deck": "Deck", "cards": fill })).await;
+            assert!(!refused(&filled), "{calls:?}: {filled}");
+        }
+        let over = try_call(
+            &app,
+            &token,
+            "create_cards",
+            json!({ "deck": "Deck", "cards": [{ "front": "a", "back": "" }] }),
+        )
+        .await;
+        assert!(refused(&over), "{calls:?}: {over}");
     }
 }
 
@@ -411,6 +428,17 @@ async fn topics_hold_notes_up_to_the_servers_limit_in_bytes(app: Application) {
 
             assert_eq!(tutor_bytes_kept(&user).await, model.bytes(), "{saves:?} at {save:?}");
         }
+
+        // Filling the topics exactly to the limit fits, and one byte more doesn't.
+        let save_notes = |topic: &str, notes: String| json!({ "topic": topic, "notes": notes, "target_level": 4 });
+        if model.bytes() < TUTOR_BYTES {
+            let fill = save_notes("Filled", "a".repeat(TUTOR_BYTES - model.bytes()));
+            let filled = try_call(&app, &token, "tutor_state", fill).await;
+            assert!(!refused(&filled), "{saves:?}: {filled}");
+        }
+        let over = try_call(&app, &token, "tutor_state", save_notes("Over", "a".to_owned())).await;
+        assert!(refused(&over), "{saves:?}: {over}");
+        assert_eq!(tutor_bytes_kept(&user).await, TUTOR_BYTES, "{saves:?}");
     }
 }
 
