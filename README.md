@@ -32,6 +32,39 @@ cargo run -- serve                 # http://127.0.0.1:8000
 Add `http://127.0.0.1:8000/mcp/v1` to your assistant as a remote MCP server, with the token as the
 bearer token.
 
+`tokens:list you@example.com` shows a learner's tokens and `tokens:revoke you@example.com <id>`
+removes one. `.env.example` lists the optional limits on what one learner may keep and do in a day.
+
+## Building on it
+
+The crate is also a library. An application depends on it and chains onto `configure()` to add its
+own routes, middleware, migrations and services:
+
+```toml
+[dependencies]
+liquidsrs = { package = "liquidsrs", git = "https://github.com/enigmabyte-hq/LiquidSRS-Core" }
+```
+
+```rust
+pub fn configure() -> ApplicationBuilder {
+    liquidsrs::configure().with_routing(|routing, _| {
+        routing.web(routes::web::routes);
+    })
+}
+```
+
+- `actions` holds what a learner can do: `decks`, `cards`, `reviews`, `study`, `tutor`, `tokens`,
+  `transfers`, `feedback` and `public_decks`. They take checked input (`Name`, `CheckedNotes`,
+  `CheckedProgress`, `RequestId`) and say no with a `Refusal`, which names the `Limit` that was
+  reached when there is one.
+- Routes in the `web` and `api` groups run each request in one database transaction.
+  `support::database_scope::act_as(&user)` lets the rest of it read and write that learner's rows.
+- `support::limits::LearnerLimits` gives every learner the server's settings. Register your own to
+  give each learner theirs.
+- The `testing` feature adds `testing::configure()`, which builds the application for a test.
+
+The public API may change between minor versions while the version is 0.x.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions need a signed
