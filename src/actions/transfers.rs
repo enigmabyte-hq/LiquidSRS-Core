@@ -69,11 +69,17 @@ pub async fn export_csv(deck: &Deck) -> laravel::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// A cell that starts with one of these is written behind a `'`, which spreadsheets should show as text.
+/// A cell that starts with one of these is written behind a `'`, which spreadsheets should show
+/// as text. So is a cell that has apostrophes before one, so that reading takes off only the `'`
+/// that writing put there.
 const FORMULA_STARTS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
+fn is_written_behind_an_apostrophe(text: &str) -> bool {
+    text.trim_start_matches('\'').starts_with(FORMULA_STARTS)
+}
+
 fn for_spreadsheet(text: &str) -> Cow<'_, str> {
-    if text.starts_with(FORMULA_STARTS) {
+    if is_written_behind_an_apostrophe(text) {
         Cow::Owned(format!("'{text}"))
     } else {
         Cow::Borrowed(text)
@@ -82,7 +88,7 @@ fn for_spreadsheet(text: &str) -> Cow<'_, str> {
 
 fn from_spreadsheet(text: &str) -> &str {
     match text.strip_prefix('\'') {
-        Some(rest) if rest.starts_with(FORMULA_STARTS) => rest,
+        Some(rest) if is_written_behind_an_apostrophe(rest) => rest,
         _ => text,
     }
 }
@@ -125,4 +131,33 @@ pub async fn export_json(deck: &Deck) -> laravel::Result<DeckExport> {
 
 async fn cards_of(deck: &Deck) -> laravel::Result<Vec<Card>> {
     deck.cards().order_by(Card::id).get().await
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn a_cell_that_already_starts_with_an_apostrophe_keeps_it() {
+        assert_eq!(for_spreadsheet("'=1+1"), "''=1+1");
+        assert_eq!(from_spreadsheet("''=1+1"), "'=1+1");
+        assert_eq!(for_spreadsheet("'quoted"), "'quoted");
+        assert_eq!(from_spreadsheet("'quoted"), "'quoted");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+
+        /// Reading a written cell gives the text back, and no written cell starts with a
+        /// formula character.
+        #[test]
+        fn a_written_cell_reads_back(text in "'{0,4}[=+@\\t\\r-]{0,2}[a-z' =]{0,6}") {
+            let written = for_spreadsheet(&text);
+
+            prop_assert!(!written.starts_with(FORMULA_STARTS));
+            prop_assert_eq!(from_spreadsheet(&written), text.as_str());
+        }
+    }
 }

@@ -60,7 +60,7 @@ pub struct Card {
 impl Card {
     pub fn question(&self) -> String {
         match (self.kind, self.cloze_index) {
-            (CardKind::Cloze, Some(index)) => cloze::question(&self.front, index.unsigned_abs()),
+            (CardKind::Cloze, Some(index)) => cloze::question(&self.front, index),
             _ => self.front.clone(),
         }
     }

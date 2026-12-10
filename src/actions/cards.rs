@@ -246,7 +246,7 @@ fn expand(note: NewCard) -> Vec<Draft> {
                     front: front.clone(),
                     back: back.clone(),
                     html: None,
-                    cloze_index: i32::try_from(index).ok(),
+                    cloze_index: Some(index),
                 })
                 .collect()
         }

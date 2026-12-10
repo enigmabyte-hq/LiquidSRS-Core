@@ -208,6 +208,33 @@ async fn a_cloze_card_hides_only_its_own_deletion(app: Application) -> laravel::
 }
 
 #[laravel::test]
+async fn a_cloze_note_makes_a_card_for_each_deletion_numbered_from_one(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+
+    let created = call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Biology", "cards": [
+            { "kind": "cloze", "front": "{{c0::DNA}} makes {{c1::RNA}}." },
+            { "kind": "cloze", "front": "{{c4294967295::DNA}} makes {{c2::RNA}}." },
+            { "kind": "cloze", "front": "{{c0::DNA}} makes RNA." },
+        ] }),
+    )
+    .await;
+    assert_eq!(created["created"], 3);
+
+    let due = call(&app, &token, "get_due_cards", json!({})).await;
+
+    assert_eq!(due["cards"][0]["question"], "{{c0::DNA}} makes [...].");
+    assert_eq!(due["cards"][1]["question"], "{{c4294967295::DNA}} makes [...].");
+    assert_eq!(due["cards"][2]["kind"], "basic");
+    assert_eq!(due["cards"][2]["question"], "{{c0::DNA}} makes RNA.");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_forgotten_card_is_due_again_within_the_day(app: Application) -> laravel::Result<()> {
     let (_, token) = learner().await?;
 

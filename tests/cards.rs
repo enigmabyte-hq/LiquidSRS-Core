@@ -4,7 +4,6 @@ mod common;
 
 use app::actions::cards::{self, LONGEST_HTML, LONGEST_TEXT, MOST_CARDS_PER_BATCH, MOST_DELETIONS_PER_NOTE, NewCard};
 use app::models::CardKind;
-use app::support::cloze;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use proptest::prelude::*;
@@ -74,25 +73,55 @@ fn words() -> impl Strategy<Value = String> {
     "[a-z]{1,8}( [a-z]{1,8}){0,2}"
 }
 
-/// Cloze text with some deletions, numbered from 1 and sometimes repeated, around plain words.
-fn cloze_text() -> impl Strategy<Value = (String, Vec<u32>)> {
-    prop::collection::vec((words(), prop::option::of((1u32..=3, words()))), 1..5).prop_map(|parts| {
-        let mut text = String::new();
-        let mut indexes = Vec::new();
+/// A cloze note as its text, its answer, and the question of each card it makes.
+#[derive(Debug)]
+struct Cloze {
+    text: String,
+    answer: String,
+    questions: Vec<String>,
+}
 
-        for (plain, deletion) in parts {
-            text.push_str(&plain);
-            text.push(' ');
+/// Cloze text around plain words. Some deletions are numbered from 1 and sometimes repeated.
+/// Others carry a number no card can have, and stay in the text as written.
+fn cloze_text() -> impl Strategy<Value = Cloze> {
+    let uncounted = prop::sample::select(vec!["0", "00", "2147483648", "4294967295", "+1", "-1"]);
+    let piece = prop_oneof![
+        3 => Just(None),
+        4 => (1i32..=3, words()).prop_map(|(index, answer)| Some((Ok(index), answer))),
+        2 => (uncounted, words()).prop_map(|(number, answer)| Some((Err(number), answer))),
+    ];
 
-            if let Some((index, answer)) = deletion {
-                text.push_str(&format!("{{{{c{index}::{answer}}}}} "));
-                indexes.push(index);
-            }
-        }
-
+    prop::collection::vec((words(), piece), 1..5).prop_map(|parts| {
+        let mut indexes: Vec<i32> = parts.iter().filter_map(|(_, piece)| piece.as_ref()?.0.ok()).collect();
         indexes.sort_unstable();
         indexes.dedup();
-        (text.trim().to_owned(), indexes)
+
+        // The text with the deletions of `hidden` behind `[...]` and the others shown, or as
+        // written when `written` is set.
+        let shown = |hidden: Option<i32>, written: bool| -> String {
+            let mut text = String::new();
+
+            for (plain, piece) in &parts {
+                text.push_str(plain);
+                text.push(' ');
+
+                match piece {
+                    Some((Ok(index), answer)) if written => text.push_str(&format!("{{{{c{index}::{answer}}}}} ")),
+                    Some((Ok(index), _)) if Some(*index) == hidden => text.push_str("[...] "),
+                    Some((Ok(_), answer)) => text.push_str(&format!("{answer} ")),
+                    Some((Err(number), answer)) => text.push_str(&format!("{{{{c{number}::{answer}}}}} ")),
+                    None => {}
+                }
+            }
+
+            text.trim().to_owned()
+        };
+
+        Cloze {
+            text: shown(None, true),
+            answer: shown(None, false),
+            questions: indexes.iter().map(|&index| shown(Some(index), false)).collect(),
+        }
     })
 }
 
@@ -112,23 +141,24 @@ fn sent() -> impl Strategy<Value = Sent> {
             card("reverse", &back, &front, false),
         ],
     });
-    let cloze = (cloze_text(), prop::option::of(words())).prop_map(|((front, indexes), extra)| {
+    let cloze = (cloze_text(), prop::option::of(words())).prop_map(|(cloze, extra)| {
         let back = extra.clone().unwrap_or_default();
         let answer = match &extra {
-            Some(extra) => format!("{}\n\n{extra}", cloze::answer(&front)),
-            None => cloze::answer(&front),
+            Some(extra) => format!("{}\n\n{extra}", cloze.answer),
+            None => cloze.answer.clone(),
         };
-        let cards = if indexes.is_empty() {
-            vec![card("basic", &front, &back, false)]
+        let cards = if cloze.questions.is_empty() {
+            vec![card("basic", &cloze.text, &back, false)]
         } else {
-            indexes
+            cloze
+                .questions
                 .iter()
-                .map(|&index| card("cloze", &cloze::question(&front, index), &answer, false))
+                .map(|question| card("cloze", question, &answer, false))
                 .collect()
         };
 
         Sent {
-            note: json!({ "kind": "cloze", "front": front, "back": back }),
+            note: json!({ "kind": "cloze", "front": cloze.text, "back": back }),
             cards,
         }
     });
