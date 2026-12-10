@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::config::feedback::{Feedback as Settings, Sharing};
+use crate::config::limits::Limits;
 use crate::models::{Feedback, User};
 
 pub const LONGEST_MESSAGE: usize = 4_000;
@@ -68,6 +69,20 @@ pub async fn send(user: &User, message: &str, context: Option<Value>, share: Opt
             },
         },
     };
+
+    if let Some(most) = laravel::config().section::<Limits>().most_feedback_per_day {
+        let today = Feedback::query()
+            .filter(Feedback::user_id.eq(user.id) & Feedback::created_at.ge(laravel::now().start_of_day()?))
+            .count()
+            .await?;
+
+        if today >= most {
+            return Err(laravel::abort_with(
+                422,
+                format!("A learner may send up to {most} feedback notes a day."),
+            ));
+        }
+    }
 
     let feedback = create!(Feedback {
         user_id: user.id,

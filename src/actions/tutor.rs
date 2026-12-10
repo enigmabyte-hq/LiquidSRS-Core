@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::actions::cards::{self, NewCard};
 use crate::actions::decks;
 use crate::models::{CardSource, SkillMap, Subskill, User};
+use crate::support::counts;
 use crate::support::names::Name;
 
 const HIGHEST_LEVEL: u8 = 5;
@@ -43,6 +44,10 @@ pub async fn find(user: &User, topic: &str) -> laravel::Result<Option<SkillMap>>
 
 pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Result<Saved> {
     let existing = find(user, topic).await?;
+
+    if existing.is_none() {
+        counts::hold(user.id).await?;
+    }
 
     if existing.is_none() && user.skill_maps().count().await? >= MOST_SKILL_MAPS {
         return Err(laravel::abort_with(

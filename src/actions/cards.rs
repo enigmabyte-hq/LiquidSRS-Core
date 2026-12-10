@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::config::limits::Limits;
 use crate::models::{Card, CardKind, CardSource, CardState, Deck};
-use crate::support::cloze;
+use crate::support::{cloze, counts};
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 pub struct NewCard {
@@ -88,36 +88,35 @@ pub fn checked(notes: Vec<NewCard>) -> Result<CheckedNotes, String> {
 /// One note may become several cards: a reverse note is studied in both directions and a cloze
 /// note once per deletion.
 pub async fn create(deck: &Deck, notes: CheckedNotes, source: CardSource) -> laravel::Result<Vec<Card>> {
-    let notes = notes.0;
+    let drafts: Vec<Draft> = notes.0.into_iter().flat_map(expand).collect();
 
-    check_room(deck, notes.iter().map(cards_made).sum()).await?;
+    counts::hold(deck.user_id).await?;
+    check_room(deck, &drafts).await?;
 
     db::transaction(async |_| {
         let mut cards = Vec::new();
 
-        for note in notes {
-            for draft in expand(note) {
-                let card = create!(Card {
-                    deck_id: deck.id,
-                    user_id: deck.user_id,
-                    kind: draft.kind,
-                    front: draft.front,
-                    back: draft.back,
-                    html: draft.html,
-                    cloze_index: draft.cloze_index,
-                    source,
-                })
-                .await?;
+        for draft in drafts {
+            let card = create!(Card {
+                deck_id: deck.id,
+                user_id: deck.user_id,
+                kind: draft.kind,
+                front: draft.front,
+                back: draft.back,
+                html: draft.html,
+                cloze_index: draft.cloze_index,
+                source,
+            })
+            .await?;
 
-                create!(CardState {
-                    card_id: card.id,
-                    user_id: card.user_id,
-                    due_at: laravel::now(),
-                })
-                .await?;
+            create!(CardState {
+                card_id: card.id,
+                user_id: card.user_id,
+                due_at: laravel::now(),
+            })
+            .await?;
 
-                cards.push(card);
-            }
+            cards.push(card);
         }
 
         Ok(cards)
@@ -138,20 +137,47 @@ Send fewer notes."
     Ok(())
 }
 
-async fn check_room(deck: &Deck, making: usize) -> laravel::Result<()> {
-    let Some(most) = laravel::config().section::<Limits>().most_cards_per_learner else {
-        return Ok(());
-    };
-    let kept = Card::query().filter(Card::user_id.eq(deck.user_id)).count().await?;
+async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
+    let limits = laravel::config().section::<Limits>().clone();
 
-    if kept + making as u64 > most {
-        return Err(laravel::abort_with(
-            422,
-            format!("This account may keep up to {most} cards and has {kept}, so these {making} won't fit."),
-        ));
+    if let Some(most) = limits.most_cards_per_learner {
+        let making = drafts.len() as u64;
+        let kept = Card::query().filter(Card::user_id.eq(deck.user_id)).count().await?;
+
+        if kept.saturating_add(making) > most {
+            return Err(laravel::abort_with(
+                422,
+                format!("This account may keep up to {most} cards and has {kept}, so these {making} won't fit."),
+            ));
+        }
+    }
+
+    if let Some(most) = limits.most_card_bytes_per_learner {
+        let adding = drafts.iter().map(Draft::bytes).fold(0u64, u64::saturating_add);
+        let kept = bytes_kept(deck.user_id).await?;
+
+        if kept.saturating_add(adding) > most {
+            return Err(laravel::abort_with(
+                422,
+                format!(
+                    "This account's cards may hold up to {most} bytes and hold {kept}, so these {adding} bytes won't fit."
+                ),
+            ));
+        }
     }
 
     Ok(())
+}
+
+async fn bytes_kept(user_id: u64) -> laravel::Result<u64> {
+    let bytes = db::query!(
+        "SELECT COALESCE(SUM(octet_length(front) + octet_length(back) + COALESCE(octet_length(html), 0)), 0)::int8
+         FROM cards WHERE user_id = {user_id}"
+    )
+    .scalar::<i64>()
+    .await?;
+
+    Ok(bytes.unwrap_or(0).unsigned_abs())
 }
 
 fn cards_made(note: &NewCard) -> usize {
@@ -168,6 +194,12 @@ struct Draft {
     back: String,
     html: Option<String>,
     cloze_index: Option<i32>,
+}
+
+impl Draft {
+    fn bytes(&self) -> u64 {
+        (self.front.len() + self.back.len() + self.html.as_ref().map_or(0, String::len)) as u64
+    }
 }
 
 fn expand(note: NewCard) -> Vec<Draft> {
