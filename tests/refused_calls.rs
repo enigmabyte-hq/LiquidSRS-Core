@@ -5,6 +5,7 @@ mod common;
 use app::actions::decks;
 use app::models::{Deck, User};
 use app::support::database_scope::{self, Outcome};
+use app::support::names::Name;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -113,7 +114,7 @@ async fn decks_of(user: &User) -> u64 {
 }
 
 async fn add_deck(user: &User, name: &str) -> laravel::Result<Deck> {
-    decks::find_or_create(user, name).await
+    decks::find_or_create(user, &Name::new(name).unwrap()).await
 }
 
 #[laravel::test]

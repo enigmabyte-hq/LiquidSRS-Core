@@ -3,6 +3,7 @@ use laravel::model::update;
 use crate::actions::cards::{self, NewCard};
 use crate::actions::decks;
 use crate::models::{CardSource, Deck, PublicDeck, PublicDeckCard, User};
+use crate::support::names::Name;
 
 /// Copy a public deck into the user's account. Adding the same deck twice returns the first copy.
 pub async fn add_to_account(user: &User, public_deck: &PublicDeck) -> laravel::Result<Deck> {
@@ -12,14 +13,8 @@ pub async fn add_to_account(user: &User, public_deck: &PublicDeck) -> laravel::R
         return Ok(deck);
     }
 
-    let mut deck = decks::find_or_create(user, &public_deck.title).await?;
-
-    update!(deck {
-        public_deck_id: public_deck.id,
-        description: &public_deck.description,
-    })
-    .await?;
-
+    let refused = |message: String| laravel::abort_with(422, message);
+    let name = Name::new(&public_deck.title).map_err(|error| refused(error.to_string()))?;
     let notes = public_deck
         .cards()
         .order_by(PublicDeckCard::position)
@@ -34,6 +29,15 @@ pub async fn add_to_account(user: &User, public_deck: &PublicDeck) -> laravel::R
             html: card.html,
         })
         .collect();
+    let notes = cards::checked(notes).map_err(refused)?;
+
+    let mut deck = decks::find_or_create(user, &name).await?;
+
+    update!(deck {
+        public_deck_id: public_deck.id,
+        description: &public_deck.description,
+    })
+    .await?;
 
     cards::create(&deck, notes, CardSource::PublicDeck).await?;
 

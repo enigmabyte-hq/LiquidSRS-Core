@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::actions::cards::{self, NewCard};
 use crate::actions::decks;
 use crate::models::{CardSource, SkillMap, Subskill, User};
+use crate::support::names::Name;
 
 const HIGHEST_LEVEL: u8 = 5;
 pub const MOST_SKILL_MAPS: u64 = 1_000;
@@ -111,9 +112,12 @@ pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Resu
     let mut cards_created = 0;
 
     if !progress.cards.is_empty() {
-        let deck = decks::find_or_create(user, &format!("Tutor: {}", skill_map.topic)).await?;
+        let refused = |message: String| laravel::abort_with(422, message);
+        let topic = Name::new(&skill_map.topic).map_err(|error| refused(error.to_string()))?;
+        let notes = cards::checked(progress.cards).map_err(refused)?;
+        let deck = decks::find_or_create(user, &Name::after("Tutor: ", &topic)).await?;
 
-        cards_created = cards::create(&deck, progress.cards, CardSource::Tutor).await?.len();
+        cards_created = cards::create(&deck, notes, CardSource::Tutor).await?.len();
 
         update!(skill_map { deck_id: deck.id }).await?;
     }

@@ -61,10 +61,35 @@ pub fn check(notes: &[NewCard]) -> Result<(), String> {
     check_batch(notes)
 }
 
+/// Notes that passed [`check`]. Only [`checked`] makes one, and [`create`] takes nothing else:
+///
+/// ```compile_fail
+/// use app::actions::cards::{CheckedNotes, NewCard};
+///
+/// let unchecked = CheckedNotes(vec![NewCard::default()]);
+/// ```
+#[derive(Clone, Debug)]
+pub struct CheckedNotes(Vec<NewCard>);
+
+impl CheckedNotes {
+    /// How many cards the notes become.
+    pub fn cards(&self) -> usize {
+        self.0.iter().map(cards_made).sum()
+    }
+}
+
+/// The notes, once [`check`] finds nothing wrong with them.
+pub fn checked(notes: Vec<NewCard>) -> Result<CheckedNotes, String> {
+    check(&notes)?;
+
+    Ok(CheckedNotes(notes))
+}
+
 /// One note may become several cards: a reverse note is studied in both directions and a cloze
-/// note once per deletion. A batch that would make too many cards is refused whole.
-pub async fn create(deck: &Deck, notes: Vec<NewCard>, source: CardSource) -> laravel::Result<Vec<Card>> {
-    check_batch(&notes).map_err(|message| laravel::abort_with(422, message))?;
+/// note once per deletion.
+pub async fn create(deck: &Deck, notes: CheckedNotes, source: CardSource) -> laravel::Result<Vec<Card>> {
+    let notes = notes.0;
+
     check_room(deck, notes.iter().map(cards_made).sum()).await?;
 
     db::transaction(async |_| {

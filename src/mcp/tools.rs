@@ -19,10 +19,11 @@ use crate::actions::tutor::{self, Progress};
 use crate::actions::{decks, feedback, reviews, study};
 use crate::models::{Card, CardSource, Deck, SkillMap, User};
 use crate::support::database_scope::{self, Outcome};
+use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
 
 const MOST_CARDS_PER_CALL: usize = 100;
-const LONGEST_NAME: usize = 120;
+const LONGEST_NAME: usize = Name::LONGEST;
 const DEFAULT_BATCH: u64 = 10;
 const LARGEST_BATCH: u64 = 50;
 const LONGEST_QUERY: usize = 500;
@@ -257,21 +258,21 @@ impl Server {
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     async fn create_cards(&self, Parameters(input): Parameters<CreateCards>) -> ToolResult {
-        if input.deck.trim().is_empty() {
-            return Err(invalid("Name the deck the cards go into."));
-        }
+        let name = Name::new(&input.deck).map_err(|error| {
+            invalid(match error {
+                NameError::Empty => "Name the deck the cards go into.".to_owned(),
+                NameError::TooLong => format!("A deck name may be up to {} characters.", Name::LONGEST),
+            })
+        })?;
         if input.cards.is_empty() || input.cards.len() > MOST_CARDS_PER_CALL {
             return Err(invalid(format!(
                 "Send between 1 and {MOST_CARDS_PER_CALL} cards per call."
             )));
         }
-        if input.deck.chars().count() > LONGEST_NAME {
-            return Err(invalid(format!("A deck name may be up to {LONGEST_NAME} characters.")));
-        }
-        cards::check(&input.cards).map_err(invalid)?;
+        let notes = cards::checked(input.cards).map_err(invalid)?;
 
-        let deck = decks::find_or_create(&self.user, &input.deck).await?;
-        let created = cards::create(&deck, input.cards, CardSource::Mcp).await?;
+        let deck = decks::find_or_create(&self.user, &name).await?;
+        let created = cards::create(&deck, notes, CardSource::Mcp).await?;
 
         output(json!({
             "deck": { "id": deck.id, "name": deck.name },
