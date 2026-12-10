@@ -89,6 +89,15 @@ struct Map {
 }
 
 impl Map {
+    /// Complete once every subskill reaches the target, and there is at least one.
+    fn complete(&self) -> bool {
+        !self.subskills.is_empty()
+            && self
+                .subskills
+                .iter()
+                .all(|subskill| subskill.level >= self.target_level)
+    }
+
     fn json(&self, topic: &str) -> Value {
         json!({
             "topic": topic,
@@ -160,7 +169,7 @@ fn save(maps: &mut BTreeMap<String, Map>, step: &Step) -> Value {
     }
     map.has_deck |= *cards > 0;
 
-    let complete = !map.subskills.is_empty() && map.subskills.iter().all(|subskill| subskill.level >= map.target_level);
+    let complete = map.complete();
 
     json!({
         "skill_map": map.json(&topic),
@@ -262,6 +271,27 @@ async fn skill_maps_agree_with_the_model(app: Application) {
                         maps.keys().map(String::as_str).collect::<Vec<_>>(),
                         "{steps:#?}"
                     );
+
+                    for listed in got["topics"].as_array().unwrap() {
+                        let map = &maps[listed["topic"].as_str().unwrap()];
+                        let summary = json!({
+                            "subskills": map.subskills.len(),
+                            "mastered": map.subskills.iter().filter(|subskill| subskill.level >= MASTERY).count(),
+                            "target_level": map.target_level,
+                            "complete": map.complete(),
+                        });
+
+                        assert_eq!(
+                            json!({
+                                "subskills": listed["subskills"],
+                                "mastered": listed["mastered"],
+                                "target_level": listed["target_level"],
+                                "complete": listed["complete"],
+                            }),
+                            summary,
+                            "{listed} in {steps:#?}"
+                        );
+                    }
                 }
             }
         }
