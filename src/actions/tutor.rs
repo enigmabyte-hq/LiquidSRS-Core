@@ -245,7 +245,8 @@ pub async fn topics(user: &User) -> laravel::Result<Vec<TopicSummary>> {
 
 /// The learner's latest topics in full.
 pub async fn latest(user: &User) -> laravel::Result<Vec<SkillMap>> {
-    user.skill_maps()
+    SkillMap::query()
+        .filter(SkillMap::user_id.eq(user.id))
         .order_by(SkillMap::updated_at.desc())
         .order_by(SkillMap::id.desc())
         .limit(SKILL_MAPS_LISTED as u64)
@@ -314,7 +315,7 @@ pub async fn save(user: &User, checked: CheckedProgress) -> laravel::Result<Save
         counts::hold(user.id).await?;
     }
 
-    if existing.is_none() && user.skill_maps().count().await? >= MOST_SKILL_MAPS {
+    if existing.is_none() && SkillMap::query().filter(SkillMap::user_id.eq(user.id)).count().await? >= MOST_SKILL_MAPS {
         return Err(over(
             Limit::Topics,
             format!("A learner may have up to {MOST_SKILL_MAPS} tutoring topics. Continue an existing one."),

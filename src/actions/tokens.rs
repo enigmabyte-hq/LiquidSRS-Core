@@ -13,7 +13,7 @@ pub const MOST_TOKENS: u64 = 100;
 pub async fn issue(user: &User, name: &Name) -> laravel::Result<(ApiToken, String)> {
     counts::hold(user.id).await?;
 
-    if user.api_tokens().count().await? >= MOST_TOKENS {
+    if ApiToken::query().filter(ApiToken::user_id.eq(user.id)).count().await? >= MOST_TOKENS {
         return Err(over(
             Limit::Tokens,
             format!("A learner may have up to {MOST_TOKENS} tokens. Revoke one that is no longer used."),
@@ -33,7 +33,11 @@ pub async fn issue(user: &User, name: &Name) -> laravel::Result<(ApiToken, Strin
 
 /// The learner's tokens, newest first.
 pub async fn list(user: &User) -> laravel::Result<Vec<ApiToken>> {
-    user.api_tokens().order_by(ApiToken::id.desc()).get().await
+    ApiToken::query()
+        .filter(ApiToken::user_id.eq(user.id))
+        .order_by(ApiToken::id.desc())
+        .get()
+        .await
 }
 
 /// Revoke one of the learner's tokens. Says whether there was such a token.

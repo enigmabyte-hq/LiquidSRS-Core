@@ -232,7 +232,12 @@ pub struct DeckOverview {
 
 pub async fn decks(user: &User) -> laravel::Result<Vec<DeckOverview>> {
     let due = due_counts(user).await?;
-    let decks = user.decks().with_count(Deck::cards).order_by(Deck::name).get().await?;
+    let decks = Deck::query()
+        .filter(Deck::user_id.eq(user.id))
+        .with_count(Deck::cards)
+        .order_by(Deck::name)
+        .get()
+        .await?;
 
     Ok(decks
         .into_iter()

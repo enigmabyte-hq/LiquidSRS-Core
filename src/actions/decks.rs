@@ -56,7 +56,7 @@ pub async fn delete(user: &User, deck_id: u64) -> laravel::Result<bool> {
 
 /// The caller holds the learner's turn, so the count can't change before the deck is written.
 async fn create_counted(user: &User, name: &Name, description: Option<&str>) -> laravel::Result<Deck> {
-    if user.decks().count().await? >= MOST_DECKS {
+    if Deck::query().filter(Deck::user_id.eq(user.id)).count().await? >= MOST_DECKS {
         return Err(over(
             Limit::Decks,
             format!("A learner may have up to {MOST_DECKS} decks. Add these cards to an existing deck."),
