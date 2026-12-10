@@ -11,6 +11,7 @@ use crate::support::scheduling::{self, Grade};
 const SECONDS_PER_DAY: f64 = 86_400.0;
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Recorded {
     pub card_id: u64,
     pub grade: Grade,

@@ -136,6 +136,7 @@ pub fn checked(topic: &str, progress: Progress) -> Result<CheckedProgress, Strin
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Saved {
     pub skill_map: SkillMap,
     pub cards_created: usize,
@@ -150,12 +151,14 @@ pub struct Saved {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+#[non_exhaustive]
 pub struct Overview {
     pub subskills: Vec<SubskillView>,
     pub related: Related,
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct SubskillView {
     pub id: u64,
     pub name: String,
@@ -173,6 +176,7 @@ pub struct SubskillView {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct LevelChange {
     pub level: i16,
     pub source: LevelSource,
@@ -180,6 +184,7 @@ pub struct LevelChange {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+#[non_exhaustive]
 pub struct CardStats {
     pub total: i64,
     pub new: i64,
@@ -190,6 +195,7 @@ pub struct CardStats {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct KnownElsewhere {
     pub topic: String,
     pub subskill: String,
@@ -197,6 +203,7 @@ pub struct KnownElsewhere {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+#[non_exhaustive]
 pub struct Related {
     /// The learner's other topics that share an area with this one.
     pub topics: Vec<TopicSummary>,
@@ -206,6 +213,7 @@ pub struct Related {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct TopicSummary {
     pub topic: String,
     pub areas: Vec<String>,
@@ -219,6 +227,7 @@ pub struct TopicSummary {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Strongest {
     pub name: String,
     pub level: i16,
@@ -227,6 +236,7 @@ pub struct Strongest {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct ConceptSummary {
     pub name: String,
     pub level: i64,

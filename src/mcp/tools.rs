@@ -237,12 +237,6 @@ struct SearchCards {
     limit: Option<u64>,
 }
 
-// TODO: used by add_public_deck, see below.
-// #[derive(Deserialize, JsonSchema)]
-// struct AddPublicDeck {
-//     slug: String,
-// }
-
 #[derive(Deserialize, JsonSchema)]
 struct TutorState {
     #[serde(default)]
@@ -372,32 +366,8 @@ impl Server {
         output(json!({ "cards": cards }))
     }
 
-    // TODO: add_public_deck is off in core: one learner has no one to share decks with. Bring it back
-    // pulling decks from the liquidsrs.com library.
-    // #[tool(
-    //     description = "Copy a pre-built public deck into the user's account.",
-    //     annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
-    // )]
-    // async fn add_public_deck(&self, Parameters(input): Parameters<AddPublicDeck>) -> ToolResult {
-    //     let Some(public_deck) = PublicDeck::first_where(PublicDeck::slug.eq(input.slug.trim())).await? else {
-    //         let available = PublicDeck::query()
-    //             .order_by(PublicDeck::slug)
-    //             .limit(LARGEST_BATCH)
-    //             .pluck(PublicDeck::slug)
-    //             .await?;
-    //
-    //         return Err(invalid(format!(
-    //             "There is no public deck `{}`. Available: {}.",
-    //             input.slug,
-    //             available.join(", ")
-    //         )));
-    //     };
-    //
-    //     let deck = public_decks::add_to_account(&self.user, &public_deck).await?;
-    //     let cards = deck.cards().count().await?;
-    //
-    //     output(json!({ "deck": { "id": deck.id, "name": deck.name }, "cards": cards }))
-    // }
+    // TODO: bring back add_public_deck, pulling decks from the liquidsrs.com library. One learner
+    // has no one to share decks with.
 
     #[tool(
         description = "Send the learner's feedback about LiquidSRS, such as a bug or an idea, to whoever runs it. Only send what the learner asked to send. If the result's status is `choose`, nothing was saved yet: ask whether it may go to the LiquidSRS team, mention they can instead open an issue at https://github.com/enigmabyte-hq/LiquidSRS-Core/issues or email hey@liquidsrs.com, then call again with `share_with_liquidsrs`.",

@@ -14,6 +14,7 @@ pub const LARGEST_CONTEXT: usize = 2_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Delivery {
     ThisServer,
     Team,
@@ -21,6 +22,7 @@ pub enum Delivery {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Outcome {
     /// Nothing was saved: the learner hasn't said whether their feedback may go to the team.
     Choose,

@@ -95,6 +95,7 @@ fn from_spreadsheet(text: &str) -> &str {
 }
 
 #[derive(Serialize)]
+#[non_exhaustive]
 pub struct DeckExport {
     pub name: String,
     pub description: Option<String>,
@@ -102,6 +103,7 @@ pub struct DeckExport {
 }
 
 #[derive(Serialize)]
+#[non_exhaustive]
 pub struct CardExport {
     pub kind: CardKind,
     pub front: String,

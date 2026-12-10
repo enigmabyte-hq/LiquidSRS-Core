@@ -10,6 +10,7 @@ use crate::support::limits;
 use crate::support::scheduling::{self, Intervals};
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct StudyCard {
     pub id: u64,
     pub deck_id: u64,
@@ -90,6 +91,7 @@ pub struct RoundSize {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Round {
     pub cards: Vec<StudyCard>,
     /// Reviews due now, including any this round leaves for the next.
@@ -222,6 +224,7 @@ pub async fn due_counts(user: &User) -> laravel::Result<HashMap<u64, i64>> {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct DeckOverview {
     pub id: u64,
     pub name: String,
@@ -252,6 +255,7 @@ pub async fn decks(user: &User) -> laravel::Result<Vec<DeckOverview>> {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Slipping {
     pub card_id: u64,
     pub question: String,
@@ -259,6 +263,7 @@ pub struct Slipping {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Summary {
     pub total_cards: u64,
     pub due_now: u64,

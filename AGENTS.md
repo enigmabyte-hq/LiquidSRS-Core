@@ -27,14 +27,18 @@ This is a headless Laravel for Rust application: models, scheduling, the MCP ser
 - Check sibling files before adding new code and match the application's existing patterns. Be disciplined about creating new folders—organize cleanly by domain, keep a model's factory and policy in the same file as the model, and group small sets of events or listeners together rather than splitting every type into its own file.
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.
 - Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
+- An action refuses what it can't take, with `refuse` or `over` from `src/actions/refusals.rs`, or takes a checked type (`Name`, `CheckedNotes`, `CheckedProgress`, `RequestId`). MCP tools and commands translate input and call actions; they don't hold checks or queries of their own.
+- An action finds a learner's rows by `user_id`, never through `user.decks()` and the like: a relationship queries the connection the user was read from, which for a user is the accounts connection.
+- An action that needs a learner's limits asks `support::limits::of(user_id)`, not the `Limits` settings.
 - Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
 
 ## Versions and rollbacks
 
 - MCP is served at `/mcp/v1` and the HTTP API under `/api/v1`. Within a version, only add optional tool arguments, output fields, and routes. A breaking change goes into a new version beside the old one.
+- Other crates build on `configure`, `actions`, `models`, `config`, `seeders` and `support` (`accounts`, `agents`, `cloze`, `credentials`, `database_scope`, `limits`, `names`, `scheduling`). Changing or removing a public item there is a breaking change and takes a new minor version while the version is 0.x. Types the actions return are `#[non_exhaustive]`, so adding a field isn't one. Everything else stays private.
 - Every migration must leave the previous release working: add columns as nullable or with a default, and drop or rename only in the release after the code stopped using it.
 - A migration that adds a table grants `app_liquidsrs` what it needs, and gives a learner-owned table a row-level security policy like the existing ones.
-- `users`, sessions, the cache and the queue are reachable only on the `accounts` connection. Read or write a user inside `accounts::within(async || ..)` (`src/support/accounts.rs`), building the query inside the closure, and never join learner tables to `users`. Tests can't catch a miss, because they share one connection, so check account changes on a real run with two roles.
+- `users`, sessions, the cache and the queue are reachable only on the `accounts` connection. Read or write a user inside `accounts::within(async || ..)` (`src/support/accounts.rs`), building the query inside the closure, and never join learner tables to `users`. Tests can't catch a miss, because they share one connection. `.github/scripts/two-roles.sh` runs the server with both roles and CI runs it; add a call there when a change touches accounts.
 
 ## Skills
 
