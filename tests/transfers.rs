@@ -3,7 +3,9 @@
 
 mod common;
 
+use app::actions::cards::{self, NewCard};
 use app::actions::{decks, transfers};
+use app::models::CardSource;
 use app::models::User;
 use app::support::names::Name;
 use laravel::testing::prelude::*;
@@ -230,4 +232,51 @@ async fn cells_starting_with_formula_characters_round_trip(app: Application) {
     transfers::import_csv(&copy, &exported).await.unwrap();
 
     assert_eq!(transfers::export_csv(&copy).await.unwrap(), exported);
+}
+
+/// Text that starts with apostrophes, a formula character, both or neither.
+fn cell() -> impl Strategy<Value = String> {
+    "'{0,3}[=+@-]?[a-z]{1,5}"
+}
+
+/// Whatever a card's sides start with, exporting its deck and importing the file gives a card
+/// with the same sides.
+#[laravel::test]
+async fn sides_come_back_as_they_were_stored(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let sides = prop::collection::vec((cell(), cell()), 1..6);
+
+    for (case, sides) in samples(sides).enumerate() {
+        let original = decks::find_or_create(&user, &name(&format!("Stored {case}")))
+            .await
+            .unwrap();
+        let copy = decks::find_or_create(&user, &name(&format!("Read back {case}")))
+            .await
+            .unwrap();
+        let notes = sides
+            .iter()
+            .map(|(front, back)| NewCard {
+                front: front.clone(),
+                back: back.clone(),
+                ..NewCard::default()
+            })
+            .collect();
+
+        cards::create(&original, cards::checked(notes).unwrap(), CardSource::Web)
+            .await
+            .unwrap();
+        let exported = transfers::export_csv(&original).await.unwrap();
+        transfers::import_csv(&copy, &exported).await.unwrap();
+
+        let read_back: Vec<(String, String)> = transfers::export_json(&copy)
+            .await
+            .unwrap()
+            .cards
+            .into_iter()
+            .map(|card| (card.front, card.back))
+            .collect();
+
+        assert_eq!(read_back, sides, "{exported}");
+    }
 }
