@@ -5,6 +5,7 @@ mod common;
 
 use app::models::Feedback;
 use laravel::http::{Method, client};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 use serde_json::Value;
@@ -208,6 +209,51 @@ async fn feedback_must_say_something_and_not_too_much(app: Application) {
             .unwrap(),
         0
     );
+}
+
+#[laravel::test]
+async fn feedback_may_be_as_long_as_its_limits(app: Application) {
+    let _http = client::fake();
+    let (_, token) = learner().await;
+    // `{"blob":""}` is 11 bytes of JSON around the text.
+    let context = json!({ "blob": "x".repeat(2_000 - 11) });
+    assert_eq!(context.to_string().len(), 2_000);
+
+    for arguments in [
+        json!({ "message": "語".repeat(4_000), "share_with_liquidsrs": false }),
+        json!({ "message": "Hi", "context": context, "share_with_liquidsrs": false }),
+    ] {
+        let got = call(&app, &token, "send_feedback", arguments).await;
+        assert_eq!(got["status"], "saved", "{got}");
+    }
+}
+
+/// A note saved without an answer, as on a server that sent everything to the team, doesn't
+/// take the place of the learner's last answer.
+#[laravel::test]
+async fn the_last_answer_is_the_last_note_that_has_one(app: Application) {
+    let http = client::fake();
+    let (user, token) = learner().await;
+
+    call(
+        &app,
+        &token,
+        "send_feedback",
+        json!({ "message": "First", "share_with_liquidsrs": true }),
+    )
+    .await;
+    create!(Feedback {
+        user_id: user.id,
+        message: "Sent before the server asked",
+        shared: None::<bool>,
+    })
+    .await
+    .unwrap();
+
+    let got = call(&app, &token, "send_feedback", json!({ "message": "Second" })).await;
+    assert_eq!(got["status"], "saved", "{got}");
+    assert_eq!(got["shared"], true, "{got}");
+    http.assert_sent_count(2);
 }
 
 fn mistyped_sharing() -> Application {

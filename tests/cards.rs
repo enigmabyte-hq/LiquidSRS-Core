@@ -180,6 +180,17 @@ fn sent() -> impl Strategy<Value = Sent> {
     prop_oneof![basic, reverse, cloze, custom]
 }
 
+/// Checked notes count the cards they will become before any is made, by the same rule.
+#[test]
+fn checked_notes_count_the_cards_they_become() {
+    proptest!(|(sent in prop::collection::vec(sent(), 1..6))| {
+        let notes: Vec<NewCard> = sent.iter().map(|sent| serde_json::from_value(sent.note.clone()).unwrap()).collect();
+        let cards: usize = sent.iter().map(|sent| sent.cards.len()).sum();
+
+        prop_assert_eq!(cards::checked(notes).unwrap().cards(), cards);
+    });
+}
+
 /// Notes sent in one call become cards in order, each kind expanding by its own rule, and each
 /// deck lists only its own cards.
 #[laravel::test]

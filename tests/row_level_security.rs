@@ -1,8 +1,10 @@
 use app::models::{ApiToken, Card, Deck, Feedback, PublicDeck, SkillMap, Subskill, SubskillLevel, User};
 use app::support::{accounts, database_scope};
 use laravel::db;
+use laravel::http::StatusCode;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use serde_json::json;
 
 async fn learner_with_a_deck(name: &str) -> laravel::Result<(User, Deck)> {
     let user = User::factory().create().await?;
@@ -261,6 +263,57 @@ async fn api_routes_run_as_the_restricted_role(app: Application) {
     assert_eq!(response.text(), "app_liquidsrs");
 }
 
+const WRITER: &str = "writer@example.com";
+
+/// A route an application adds to the API: it makes a deck for the writer, then answers `status`.
+async fn write_then(status: u16) -> laravel::Result<Response> {
+    let writer = accounts::within(async || User::query().filter(User::email.eq(WRITER)).first().await).await??;
+    let writer = writer.expect("the test makes the writer first");
+
+    database_scope::act_as(&writer).await?;
+    create!(Deck {
+        user_id: writer.id,
+        name: format!("Answered {status}")
+    })
+    .await?;
+
+    Ok(Json(json!({}))
+        .with_status(StatusCode::from_u16(status).unwrap())
+        .into_response())
+}
+
+fn app_with_a_writing_route() -> Application {
+    app::testing::configure()
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                for status in [200, 201, 302, 404, 422, 500, 503] {
+                    route.post(&format!("/write/{status}"), async move || write_then(status).await);
+                }
+            });
+        })
+        .create()
+}
+
+/// What a request wrote is kept when it succeeds or redirects, and dropped when it answers with
+/// a client or server error.
+#[laravel::test(app = app_with_a_writing_route)]
+async fn a_request_keeps_its_writes_only_without_an_error(app: Application) -> laravel::Result<()> {
+    let writer = User::factory().state(|user, _| user.email(WRITER)).create().await?;
+
+    for status in [200, 201, 302, 404, 422, 500, 503] {
+        let response = app.post(format!("/api/v1/write/{status}")).await;
+        assert_eq!(response.status().as_u16(), status);
+
+        let kept = Deck::query()
+            .filter(Deck::user_id.eq(writer.id) & Deck::name.eq(format!("Answered {status}")))
+            .count()
+            .await?;
+        assert_eq!(kept, u64::from(status < 400), "answered {status}");
+    }
+
+    Ok(())
+}
+
 /// A transaction acts as one learner. Acting as the same one again is allowed, and acting as
 /// another fails and leaves the first in place.
 #[laravel::test]
@@ -302,6 +355,22 @@ async fn a_login_that_owns_the_tables_is_reported(_app: Application) -> laravel:
 
     assert!(database_scope::login_sees_every_row().await?);
     assert!(database_scope::within(None, async || database_scope::login_sees_every_row().await).await?);
+
+    Ok(())
+}
+
+/// A server that logs in as the application's own role isn't reported.
+#[laravel::test]
+async fn a_login_as_the_applications_role_is_not_reported(_app: Application) -> laravel::Result<()> {
+    use app::support::database_scope;
+
+    db::query!("SET LOCAL SESSION AUTHORIZATION app_liquidsrs")
+        .statement()
+        .await?;
+    let sees_every_row = database_scope::login_sees_every_row().await;
+    db::query!("RESET SESSION AUTHORIZATION").statement().await?;
+
+    assert!(!sees_every_row?);
 
     Ok(())
 }
