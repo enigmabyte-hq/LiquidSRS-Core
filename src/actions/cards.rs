@@ -1,3 +1,5 @@
+use std::num::NonZeroU64;
+
 use laravel::db;
 use laravel::model::create;
 use schemars::JsonSchema;
@@ -142,7 +144,7 @@ Send fewer notes."
 async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
     let limits = limits::of(deck.user_id).await?;
 
-    if let Some(most) = limits.most_cards_per_learner {
+    if let Some(most) = limits.most_cards_per_learner.map(NonZeroU64::get) {
         let making = drafts.len() as u64;
         let kept = Card::query().filter(Card::user_id.eq(deck.user_id)).count().await?;
 
@@ -154,7 +156,7 @@ async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
         }
     }
 
-    if let Some(most) = limits.most_card_bytes_per_learner {
+    if let Some(most) = limits.most_card_bytes_per_learner.map(NonZeroU64::get) {
         let adding = drafts.iter().map(Draft::bytes).fold(0u64, u64::saturating_add);
         let kept = bytes_kept(deck.user_id).await?;
 

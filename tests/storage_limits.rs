@@ -284,3 +284,249 @@ async fn adding_a_deck_or_cards_holds_the_learners_count(_app: Application) {
     assert!(holds_the_learners_count(&other).await);
     let _ = deck;
 }
+
+const TUTOR_BYTES: usize = 120;
+
+fn app_with_a_tutor_limit() -> Application {
+    app::testing::configure()
+        .with_envs([("MOST_TUTOR_BYTES_PER_LEARNER", "120")])
+        .create()
+}
+
+/// One `tutor_state` save: a topic, maybe its notes, and some of its subskills with maybe notes.
+#[derive(Clone, Debug)]
+struct TutorSave {
+    topic: usize,
+    notes: Option<(char, usize)>,
+    subskills: Vec<(usize, Option<(char, usize)>)>,
+}
+
+fn tutor_saves() -> impl Strategy<Value = Vec<TutorSave>> {
+    let notes = || prop::option::of((prop::sample::select(vec!['a', 'é', '語']), 0usize..40));
+    let save = (0usize..3, notes(), prop::collection::vec((0usize..4, notes()), 0..4)).prop_map(
+        |(topic, notes, subskills)| TutorSave {
+            topic,
+            notes,
+            subskills,
+        },
+    );
+
+    prop::collection::vec(save, 1..12)
+}
+
+fn written((letter, length): (char, usize)) -> String {
+    letter.to_string().repeat(length)
+}
+
+/// What a learner's topics hold in the model: each topic's notes, and each subskill's name and notes.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct TutorModel {
+    notes: std::collections::BTreeMap<usize, String>,
+    subskills: std::collections::BTreeMap<(usize, usize), String>,
+}
+
+impl TutorModel {
+    fn after(&self, save: &TutorSave) -> Self {
+        let mut next = self.clone();
+
+        // Empty notes are kept as written, and notes left out stay as they were.
+        if let Some(notes) = save.notes {
+            next.notes.insert(save.topic, written(notes));
+        }
+        for &(subskill, notes) in &save.subskills {
+            let kept = next.subskills.entry((save.topic, subskill)).or_default();
+
+            if let Some(notes) = notes {
+                *kept = written(notes);
+            }
+        }
+
+        next
+    }
+
+    fn bytes(&self) -> usize {
+        let names: usize = self
+            .subskills
+            .keys()
+            .map(|(_, subskill)| format!("S{subskill}").len())
+            .sum();
+        let notes: usize = self
+            .notes
+            .values()
+            .chain(self.subskills.values())
+            .map(String::len)
+            .sum();
+
+        names + notes
+    }
+}
+
+async fn tutor_bytes_kept(user: &app::models::User) -> usize {
+    let user_id = user.id;
+    let bytes = laravel::db::query!(
+        "SELECT (COALESCE((SELECT SUM(octet_length(notes)) FROM skill_maps WHERE user_id = {user_id}), 0)
+               + COALESCE((SELECT SUM(octet_length(name) + COALESCE(octet_length(notes), 0))
+                           FROM subskills WHERE user_id = {user_id}), 0))::int8"
+    )
+    .scalar::<i64>()
+    .await
+    .unwrap();
+
+    bytes.unwrap_or(0) as usize
+}
+
+/// Whatever a learner saves, their topics hold notes and subskill names up to the server's limit
+/// in bytes and no further, and a save that would go past it leaves everything as it was.
+#[laravel::test(app = app_with_a_tutor_limit)]
+async fn topics_hold_notes_up_to_the_servers_limit_in_bytes(app: Application) {
+    for saves in samples(tutor_saves()) {
+        app.travel(2.minutes());
+
+        let (user, token) = learner().await;
+        let mut model = TutorModel::default();
+
+        for save in &saves {
+            let mut arguments = json!({
+                "topic": format!("T{}", save.topic),
+                "subskills": save.subskills.iter().map(|&(subskill, notes)| match notes {
+                    Some(notes) => json!({ "name": format!("S{subskill}"), "level": 1, "notes": written(notes) }),
+                    None => json!({ "name": format!("S{subskill}"), "level": 1 }),
+                }).collect::<Vec<_>>(),
+                "target_level": 4,
+            });
+            if let Some(notes) = save.notes {
+                arguments["notes"] = json!(written(notes));
+            }
+
+            let result = try_call(&app, &token, "tutor_state", arguments).await;
+            let next = model.after(save);
+
+            if next.bytes() <= TUTOR_BYTES {
+                assert!(!refused(&result), "{saves:?} at {save:?}: {result}");
+                model = next;
+            } else {
+                assert!(refused(&result), "{saves:?} at {save:?}: {result}");
+                assert!(result.to_string().contains("120 bytes"), "{result}");
+            }
+
+            assert_eq!(tutor_bytes_kept(&user).await, model.bytes(), "{saves:?} at {save:?}");
+        }
+    }
+}
+
+/// Without the setting, a learner's topics hold what the other limits allow.
+#[laravel::test]
+async fn a_server_without_a_tutor_limit_keeps_longer_notes(app: Application) {
+    let (user, token) = learner().await;
+
+    call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "notes": "n".repeat(5_000), "target_level": 4 }),
+    )
+    .await;
+
+    assert_eq!(tutor_bytes_kept(&user).await, 5_000);
+}
+
+/// Two requests at once must not both count the day's reviews or feedback before either writes,
+/// or both find a request id, a topic or a copied deck missing and then write it twice.
+#[laravel::test(app = app_with_limits)]
+async fn counted_and_first_time_writes_hold_the_learners_count(_app: Application) {
+    use app::actions::{feedback, public_decks, reviews, tutor};
+    use app::models::{CardSource, Deck, PublicDeck, SkillMap, User};
+    use app::support::scheduling::Grade;
+
+    let learner_with_a_card = async || {
+        let user = User::factory().create().await.unwrap();
+        let deck = create!(Deck {
+            user_id: user.id,
+            name: "Deck"
+        })
+        .await
+        .unwrap();
+        let card = create!(Card {
+            deck_id: deck.id,
+            user_id: user.id,
+            front: "Q",
+            back: "A"
+        })
+        .await
+        .unwrap();
+
+        (user, card)
+    };
+
+    let (reviewer, card) = learner_with_a_card().await;
+    assert!(!holds_the_learners_count(&reviewer).await);
+    reviews::record(&reviewer, card.id, Grade::Good, CardSource::Mcp)
+        .await
+        .unwrap();
+    assert!(holds_the_learners_count(&reviewer).await);
+
+    let (writer, _) = learner_with_a_card().await;
+    feedback::send(&writer, "A note", None, Some(false)).await.unwrap();
+    assert!(holds_the_learners_count(&writer).await);
+
+    let (tutored, _) = learner_with_a_card().await;
+    create!(SkillMap {
+        user_id: tutored.id,
+        topic: "Rust"
+    })
+    .await
+    .unwrap();
+    let progress = tutor::checked("Rust", tutor::Progress::default()).unwrap();
+    tutor::save(&tutored, progress).await.unwrap();
+    assert!(holds_the_learners_count(&tutored).await);
+
+    let (copier, _) = learner_with_a_card().await;
+    let public_deck = create!(PublicDeck {
+        slug: "capitals",
+        title: "Capitals",
+        description: "Capital cities"
+    })
+    .await
+    .unwrap();
+    create!(Deck {
+        user_id: copier.id,
+        name: "Capitals",
+        public_deck_id: public_deck.id
+    })
+    .await
+    .unwrap();
+    public_decks::add_to_account(&copier, &public_deck).await.unwrap();
+    assert!(holds_the_learners_count(&copier).await);
+}
+
+/// A review sent with a request id holds the learner's count on any server, so the same id sent
+/// twice at once is looked up by one request at a time.
+#[laravel::test]
+async fn a_review_with_a_request_id_holds_the_learners_count(_app: Application) {
+    use app::actions::reviews::{self, RequestId};
+    use app::models::{CardSource, Deck, User};
+    use app::support::scheduling::Grade;
+
+    let user = User::factory().create().await.unwrap();
+    let deck = create!(Deck {
+        user_id: user.id,
+        name: "Deck"
+    })
+    .await
+    .unwrap();
+    let card = create!(Card {
+        deck_id: deck.id,
+        user_id: user.id,
+        front: "Q",
+        back: "A"
+    })
+    .await
+    .unwrap();
+    let request_id = RequestId::new("r1").unwrap();
+
+    reviews::record_once(&user, card.id, Grade::Good, CardSource::Mcp, Some(&request_id))
+        .await
+        .unwrap();
+
+    assert!(holds_the_learners_count(&user).await);
+}

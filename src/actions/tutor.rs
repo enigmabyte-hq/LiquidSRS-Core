@@ -13,9 +13,9 @@ use crate::models::{
     Card, CardSource, CardState, Concept, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillEntry, SubskillLevel,
     User, name_key,
 };
-use crate::support::counts;
 use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
+use crate::support::{counts, limits};
 
 const HIGHEST_LEVEL: u8 = 5;
 pub const MOST_SKILL_MAPS: u64 = 1_000;
@@ -313,17 +313,62 @@ async fn summaries(user: &User) -> laravel::Result<Vec<(u64, TopicSummary)>> {
         .collect())
 }
 
+/// Saves the progress, or nothing at all when it would take the learner past a limit.
 pub async fn save(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> {
+    db::transaction(async |_| {
+        // Saves take turns, so two at once can't both find a topic missing or both count the
+        // learner's topics and notes before either writes.
+        counts::hold(user.id).await?;
+
+        let saved = write(user, checked).await?;
+
+        check_room(user).await?;
+
+        Ok(saved)
+    })
+    .await
+}
+
+/// What the learner's topics hold is counted once the save is written, because notes that were
+/// sent replace the ones kept and notes that were left out stay.
+async fn check_room(user: &User) -> laravel::Result<()> {
+    let Some(most) = limits::of(user.id).await?.most_tutor_bytes_per_learner else {
+        return Ok(());
+    };
+    let kept = bytes_kept(user.id).await?;
+
+    if kept > most.get() {
+        return Err(over(
+            Limit::TutorBytes,
+            format!(
+                "This account's tutoring topics may hold up to {most} bytes of notes and subskill names, and with \
+these they would hold {kept}. Shorten the notes."
+            ),
+        ));
+    }
+
+    Ok(())
+}
+
+async fn bytes_kept(user_id: u64) -> laravel::Result<u64> {
+    let bytes = db::query!(
+        "SELECT (COALESCE((SELECT SUM(octet_length(notes)) FROM skill_maps WHERE user_id = {user_id}), 0)
+               + COALESCE((SELECT SUM(octet_length(name) + COALESCE(octet_length(notes), 0))
+                           FROM subskills WHERE user_id = {user_id}), 0))::int8"
+    )
+    .scalar::<i64>()
+    .await?;
+
+    Ok(bytes.unwrap_or(0).unsigned_abs())
+}
+
+async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> {
     let CheckedProgress {
         topic,
         progress,
         notes: card_notes,
     } = checked;
     let existing = find(user, topic.as_str()).await?;
-
-    if existing.is_none() {
-        counts::hold(user.id).await?;
-    }
 
     if existing.is_none() && SkillMap::query().filter(SkillMap::user_id.eq(user.id)).count().await? >= MOST_SKILL_MAPS {
         return Err(over(

@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::num::NonZeroU64;
+
 use app::actions::cards::{self, NewCard};
 use app::actions::{Limit, Refusal, decks, reviews, study};
 use app::config::limits::Limits;
@@ -18,16 +20,17 @@ use common::samples;
 /// The server's settings, with a learner's own number of cards in place of the server's.
 fn limits_with(most_cards: Option<u64>, new_cards_per_day: u64, most_reviews: Option<u64>) -> Limits {
     Limits {
-        most_cards_per_learner: most_cards,
+        most_cards_per_learner: most_cards.and_then(NonZeroU64::new),
         most_card_bytes_per_learner: None,
-        most_reviews_per_day: most_reviews,
+        most_tutor_bytes_per_learner: None,
+        most_reviews_per_day: most_reviews.and_then(NonZeroU64::new),
         most_feedback_per_day: None,
         longest_query_seconds: None,
         new_cards_per_day,
     }
 }
 
-/// An application whose learners with an even id may keep `id % 7` cards, start two new cards a
+/// An application whose learners with an even id may keep `id % 7 + 1` cards, start two new cards a
 /// day and record one review a day, while the rest have no limits.
 fn app_with_limits_by_learner() -> Application {
     app::testing::configure()
@@ -35,7 +38,7 @@ fn app_with_limits_by_learner() -> Application {
             app.singleton(async |_| {
                 Ok(LearnerLimits::new(async |user_id: u64| {
                     Ok(if user_id.is_multiple_of(2) {
-                        limits_with(Some(user_id % 7), 2, Some(1))
+                        limits_with(Some(user_id % 7 + 1), 2, Some(1))
                     } else {
                         limits_with(None, 20, None)
                     })
@@ -82,7 +85,7 @@ async fn each_learner_keeps_cards_up_to_their_own_limit(_app: Application) {
 
         for &(learner, count) in &batches {
             let user = &learners[learner];
-            let most = user.id.is_multiple_of(2).then_some(user.id % 7);
+            let most = user.id.is_multiple_of(2).then_some(user.id % 7 + 1);
             let deck = decks::find_or_create(user, &Name::new("Deck").unwrap()).await.unwrap();
             let added = cards::create(&deck, cards::checked(notes(count)).unwrap(), CardSource::Web).await;
             let fits = most.is_none_or(|most| kept[learner] + count as u64 <= most);
@@ -105,7 +108,7 @@ async fn each_learner_keeps_cards_up_to_their_own_limit(_app: Application) {
 #[laravel::test(app = app_with_limits_by_learner)]
 async fn a_round_and_a_day_of_reviews_follow_the_learners_own_limits(_app: Application) {
     let mut limited = User::factory().create().await.unwrap();
-    while !limited.id.is_multiple_of(2) || limited.id % 7 < 4 {
+    while !limited.id.is_multiple_of(2) || limited.id % 7 + 1 < 4 {
         limited = User::factory().create().await.unwrap();
     }
     let mut free = User::factory().create().await.unwrap();
