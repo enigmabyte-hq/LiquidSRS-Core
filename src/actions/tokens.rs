@@ -2,6 +2,7 @@
 
 use laravel::model::create;
 
+use crate::actions::refusals::{Limit, over};
 use crate::models::{ApiToken, User};
 use crate::support::counts;
 use crate::support::names::Name;
@@ -13,8 +14,8 @@ pub async fn issue(user: &User, name: &Name) -> laravel::Result<(ApiToken, Strin
     counts::hold(user.id).await?;
 
     if user.api_tokens().count().await? >= MOST_TOKENS {
-        return Err(laravel::abort_with(
-            422,
+        return Err(over(
+            Limit::Tokens,
             format!("A learner may have up to {MOST_TOKENS} tokens. Revoke one that is no longer used."),
         ));
     }

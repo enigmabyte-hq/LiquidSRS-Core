@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp, Unit};
 use serde::Serialize;
 
+use crate::actions::refusals::{Limit, over};
 use crate::config::limits::Limits;
 use crate::models::{Card, CardSource, CardState, Review, User};
 use crate::support::scheduling::{self, Grade};
@@ -80,8 +81,8 @@ pub async fn record_once(
                 .await?;
 
             if today >= most {
-                return Err(laravel::abort_with(
-                    422,
+                return Err(over(
+                    Limit::ReviewsPerDay,
                     format!("A learner may record up to {most} reviews a day. Record the rest tomorrow."),
                 ));
             }

@@ -7,6 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::cards::{self, CheckedNotes, NewCard};
+use crate::actions::refusals::{Limit, over, refuse};
 use crate::actions::{decks, reviews};
 use crate::models::{
     Card, CardSource, CardState, Concept, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillEntry, SubskillLevel,
@@ -314,8 +315,8 @@ pub async fn save(user: &User, checked: CheckedProgress) -> laravel::Result<Save
     }
 
     if existing.is_none() && user.skill_maps().count().await? >= MOST_SKILL_MAPS {
-        return Err(laravel::abort_with(
-            422,
+        return Err(over(
+            Limit::Topics,
             format!("A learner may have up to {MOST_SKILL_MAPS} tutoring topics. Continue an existing one."),
         ));
     }
@@ -361,8 +362,8 @@ pub async fn save(user: &User, checked: CheckedProgress) -> laravel::Result<Save
     }
 
     if entries.len() > MOST_SUBSKILLS {
-        return Err(laravel::abort_with(
-            422,
+        return Err(over(
+            Limit::Subskills,
             format!("A topic may have up to {MOST_SUBSKILLS} subskills. Group related ones together."),
         ));
     }
@@ -375,12 +376,9 @@ pub async fn save(user: &User, checked: CheckedProgress) -> laravel::Result<Save
         .filter_map(|card| card.subskill.as_deref())
         .find(|name| !on_map(name))
     {
-        return Err(laravel::abort_with(
-            422,
-            format!(
-                "A card names the subskill \"{name}\", which isn't on this topic's map. Send it in `subskills` too."
-            ),
-        ));
+        return Err(refuse(format!(
+            "A card names the subskill \"{name}\", which isn't on this topic's map. Send it in `subskills` too."
+        )));
     }
 
     let mut skill_map = match existing {
@@ -585,8 +583,8 @@ async fn concept(user: &User, name: &str) -> laravel::Result<Concept> {
     let kept = Concept::query().filter(Concept::user_id.eq(user.id)).count().await?;
 
     if kept >= MOST_CONCEPTS {
-        return Err(laravel::abort_with(
-            422,
+        return Err(over(
+            Limit::Concepts,
             format!("A learner may have up to {MOST_CONCEPTS} concepts. Reuse a name from `concepts`."),
         ));
     }

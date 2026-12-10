@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::actions::refusals::{Limit, over, refuse};
 use crate::config::feedback::{Feedback as Settings, Sharing};
 use crate::config::limits::Limits;
 use crate::models::{Feedback, User};
@@ -39,22 +40,18 @@ pub async fn send(user: &User, message: &str, context: Option<Value>, share: Opt
     let message = message.trim();
 
     if message.is_empty() {
-        return Err(laravel::abort_with(422, "Say what the feedback is."));
+        return Err(refuse("Say what the feedback is."));
     }
     if message.chars().count() > LONGEST_MESSAGE {
-        return Err(laravel::abort_with(
-            422,
-            format!("Feedback may be up to {LONGEST_MESSAGE} characters."),
-        ));
+        return Err(refuse(format!("Feedback may be up to {LONGEST_MESSAGE} characters.")));
     }
     if context
         .as_ref()
         .is_some_and(|context| context.to_string().len() > LARGEST_CONTEXT)
     {
-        return Err(laravel::abort_with(
-            422,
-            format!("The feedback context may be up to {LARGEST_CONTEXT} bytes of JSON."),
-        ));
+        return Err(refuse(format!(
+            "The feedback context may be up to {LARGEST_CONTEXT} bytes of JSON."
+        )));
     }
 
     let settings = laravel::config().section::<Settings>().clone();
@@ -77,8 +74,8 @@ pub async fn send(user: &User, message: &str, context: Option<Value>, share: Opt
             .await?;
 
         if today >= most {
-            return Err(laravel::abort_with(
-                422,
+            return Err(over(
+                Limit::FeedbackPerDay,
                 format!("A learner may send up to {most} feedback notes a day."),
             ));
         }

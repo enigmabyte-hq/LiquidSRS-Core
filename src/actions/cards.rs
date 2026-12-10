@@ -3,6 +3,7 @@ use laravel::model::create;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::actions::refusals::{Limit, over, refuse};
 use crate::config::limits::Limits;
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, User};
 use crate::support::{cloze, counts};
@@ -147,8 +148,8 @@ async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
         let kept = Card::query().filter(Card::user_id.eq(deck.user_id)).count().await?;
 
         if kept.saturating_add(making) > most {
-            return Err(laravel::abort_with(
-                422,
+            return Err(over(
+                Limit::Cards,
                 format!("This account may keep up to {most} cards and has {kept}, so these {making} won't fit."),
             ));
         }
@@ -159,8 +160,8 @@ async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
         let kept = bytes_kept(deck.user_id).await?;
 
         if kept.saturating_add(adding) > most {
-            return Err(laravel::abort_with(
-                422,
+            return Err(over(
+                Limit::CardBytes,
                 format!(
                     "This account's cards may hold up to {most} bytes and hold {kept}, so these {adding} bytes won't fit."
                 ),
@@ -271,13 +272,10 @@ pub async fn search(user: &User, text: &str, deck: Option<&Deck>, limit: u64) ->
     let text = text.trim();
 
     if text.is_empty() {
-        return Err(laravel::abort_with(422, "Say what to search for."));
+        return Err(refuse("Say what to search for."));
     }
     if text.chars().count() > LONGEST_SEARCH {
-        return Err(laravel::abort_with(
-            422,
-            format!("A search may be up to {LONGEST_SEARCH} characters."),
-        ));
+        return Err(refuse(format!("A search may be up to {LONGEST_SEARCH} characters.")));
     }
 
     let mut query = Card::query()

@@ -2,6 +2,7 @@ use laravel::model::update;
 
 use crate::actions::cards::{self, NewCard};
 use crate::actions::decks;
+use crate::actions::refusals::refuse;
 use crate::models::{CardSource, Deck, PublicDeck, PublicDeckCard, User};
 use crate::support::names::Name;
 
@@ -13,7 +14,7 @@ pub async fn add_to_account(user: &User, public_deck: &PublicDeck) -> laravel::R
         return Ok(deck);
     }
 
-    let refused = |message: String| laravel::abort_with(422, message);
+    let refused = |message: String| refuse(message);
     let name = Name::new(&public_deck.title).map_err(|error| refused(error.to_string()))?;
     let notes = public_deck
         .cards()

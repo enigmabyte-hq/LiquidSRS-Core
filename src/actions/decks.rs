@@ -1,5 +1,6 @@
 use laravel::model::create;
 
+use crate::actions::refusals::{Limit, over, refuse};
 use crate::models::{Deck, User};
 use crate::support::counts;
 use crate::support::names::Name;
@@ -12,19 +13,15 @@ pub async fn create(user: &User, name: &Name, description: Option<&str>) -> lara
     let description = description.map(str::trim).filter(|description| !description.is_empty());
 
     if description.is_some_and(|description| description.chars().count() > LONGEST_DESCRIPTION) {
-        return Err(laravel::abort_with(
-            422,
-            format!("A deck's description may be up to {LONGEST_DESCRIPTION} characters."),
-        ));
+        return Err(refuse(format!(
+            "A deck's description may be up to {LONGEST_DESCRIPTION} characters."
+        )));
     }
 
     counts::hold(user.id).await?;
 
     if find(user, name).await?.is_some() {
-        return Err(laravel::abort_with(
-            422,
-            format!("There is already a deck named \"{name}\"."),
-        ));
+        return Err(refuse(format!("There is already a deck named \"{name}\".")));
     }
 
     create_counted(user, name, description).await
@@ -60,8 +57,8 @@ pub async fn delete(user: &User, deck_id: u64) -> laravel::Result<bool> {
 /// The caller holds the learner's turn, so the count can't change before the deck is written.
 async fn create_counted(user: &User, name: &Name, description: Option<&str>) -> laravel::Result<Deck> {
     if user.decks().count().await? >= MOST_DECKS {
-        return Err(laravel::abort_with(
-            422,
+        return Err(over(
+            Limit::Decks,
             format!("A learner may have up to {MOST_DECKS} decks. Add these cards to an existing deck."),
         ));
     }

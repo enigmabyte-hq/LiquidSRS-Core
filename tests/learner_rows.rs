@@ -6,7 +6,7 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use app::actions::cards::{self, NewCard};
-use app::actions::{decks, tokens};
+use app::actions::{Limit, Refusal, decks, tokens};
 use app::models::{ApiToken, Card, CardSource, CardState, Deck, User};
 use app::support::names::Name;
 use laravel::http::StatusCode;
@@ -29,7 +29,11 @@ fn note(front: &str) -> NewCard {
 }
 
 fn refused(error: &laravel::Error) -> bool {
-    error.status() == StatusCode::UNPROCESSABLE_ENTITY
+    error.status() == StatusCode::UNPROCESSABLE_ENTITY && Refusal::of(error).is_some()
+}
+
+fn limit_reached(error: &laravel::Error) -> Option<Limit> {
+    Refusal::of(error).and_then(Refusal::limit)
 }
 
 #[laravel::test]
@@ -57,6 +61,9 @@ async fn a_second_deck_of_the_same_name_is_refused(_app: Application) {
 
     let again = decks::create(&user, &name("Spanish"), None).await.unwrap_err();
     assert!(refused(&again), "{again}");
+    assert_eq!(limit_reached(&again), None);
+    assert_eq!(again.to_string(), "There is already a deck named \"Spanish\".");
+    assert_eq!(Refusal::of(&again).unwrap().message(), again.to_string());
     assert_eq!(user.decks().count().await.unwrap(), 1);
 
     decks::create(&other, &name("Spanish"), None).await.unwrap();
@@ -90,6 +97,7 @@ async fn creating_a_deck_keeps_to_the_most_a_learner_may_have(_app: Application)
 
     let one_more = decks::create(&user, &name("One more"), None).await.unwrap_err();
     assert!(refused(&one_more), "{one_more}");
+    assert_eq!(limit_reached(&one_more), Some(Limit::Decks));
 
     let found = decks::find_or_create(&user, &name("Deck 7")).await.unwrap();
     assert_eq!(found.name, "Deck 7");
@@ -106,6 +114,7 @@ async fn a_learner_may_keep_up_to_a_hundred_tokens(_app: Application) {
 
     let one_more = tokens::issue(&user, &name("Claude")).await.unwrap_err();
     assert!(refused(&one_more), "{one_more}");
+    assert_eq!(limit_reached(&one_more), Some(Limit::Tokens));
 
     let newest = tokens::list(&user).await.unwrap();
     assert_eq!(newest.len() as u64, tokens::MOST_TOKENS);
@@ -346,4 +355,12 @@ async fn each_learner_keeps_what_they_made_and_did_not_delete(_app: Application)
             assert_eq!(tokens, kept.tokens, "{steps:?}");
         }
     }
+}
+
+/// An error that isn't a refusal, such as a row that doesn't exist, has none behind it.
+#[laravel::test]
+async fn an_error_that_is_not_a_refusal_has_none(_app: Application) {
+    let missing = Deck::find_or_fail(u64::from(u32::MAX)).await.unwrap_err();
+
+    assert!(Refusal::of(&missing).is_none());
 }
