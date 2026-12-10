@@ -5,6 +5,8 @@
 # The tests need PostgreSQL: set DATABASE_URL as for `cargo test`. Also set
 # CARGO_BUILD_BUILD_DIR='{workspace-root}/target', as CI does, or mutated builds land in the build
 # directory .cargo/config.toml shares with your normal builds, and a later `cargo test` can run one.
+# Turn autovacuum off in that PostgreSQL, as CI does (`ALTER SYSTEM SET autovacuum = off`), or a
+# test can now and then take minutes: see the workflows.
 timeout_multiplier = 3.0
 minimum_test_timeout = 120
 

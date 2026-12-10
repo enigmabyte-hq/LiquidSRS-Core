@@ -52,6 +52,11 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+            # The tests write in transactions that they roll back. When autovacuum clears those rows
+            # while a test runs, it records the tables as empty, and PostgreSQL then plans joins over
+            # the running test's rows as nested scans, which can take longer than a request may.
+            - name: Turn off autovacuum in the test database
+              run: docker exec "${{ job.services.postgres.id }}" psql -U postgres -c 'ALTER SYSTEM SET autovacuum = off' -c 'SELECT pg_reload_conf()'
             - name: Rust toolchain (exact version, via the runner's rustup)
               run: |
                   rustup toolchain install "$RUST_VERSION" --profile minimal
