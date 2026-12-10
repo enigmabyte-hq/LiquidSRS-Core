@@ -4,6 +4,7 @@
 mod common;
 
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use proptest::prelude::*;
 use serde_json::Value;
 
@@ -54,6 +55,15 @@ async fn grade(app: &Application, token: &str, card_ids: &[u64], grade: &str) {
             .collect();
         call(app, token, "record_reviews", json!({ "reviews": reviews })).await;
     }
+}
+
+/// Puts the clock at 06:00 on a day of its own for each case, so that "today" after a case's
+/// 12 hours and 30 minutes is the same day whatever time the tests run.
+fn start_case(app: &Application, index: usize) {
+    let start: Timestamp = "2030-01-01T06:00:00Z".parse().unwrap();
+
+    app.travel_to(start);
+    app.travel((1_000 * index as i64).days());
 }
 
 /// Plays `case` for a new learner and checks the round against the model.
@@ -128,8 +138,7 @@ async fn play(app: &Application, case: &Case, allowance: u64) {
 #[laravel::test]
 async fn a_round_is_every_due_review_then_the_days_new_cards(app: Application) {
     for (index, case) in samples(cases()).enumerate() {
-        app.travel_back();
-        app.travel((1_000 * index as i64).days());
+        start_case(&app, index);
 
         play(&app, &case, ALLOWANCE).await;
     }
@@ -162,8 +171,7 @@ async fn a_round_stops_at_its_most_cards(app: Application) {
     ];
 
     for (index, case) in cases.iter().enumerate() {
-        app.travel_back();
-        app.travel((1_000 * index as i64).days());
+        start_case(&app, index);
 
         play(&app, case, 250).await;
     }
