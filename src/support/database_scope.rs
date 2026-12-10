@@ -47,17 +47,22 @@ pub async fn deciding<T>(
 
     let outcome = transaction
         .scope(async |_| {
-            enter().await?;
+            let before = enter().await?;
 
-            if let Some(user) = user {
-                act_as(user).await?;
+            let outcome = match user {
+                Some(user) => match act_as(user).await {
+                    Ok(()) => work().await,
+                    Err(error) => Err(error),
+                },
+                None => work().await,
+            };
+
+            // After a failed query the transaction takes no more statements, and rolling it back
+            // undoes the scope's settings anyway, so the work's own error is the one returned.
+            match (leave(&before).await, outcome) {
+                (Err(error), Ok(_)) => Err(error),
+                (_, outcome) => outcome,
             }
-
-            let outcome = work().await;
-
-            leave().await?;
-
-            outcome
         })
         .await;
 
@@ -122,7 +127,29 @@ fn longest_query() -> Option<String> {
         .map(|seconds| format!("{seconds}s"))
 }
 
-async fn enter() -> laravel::Result<()> {
+/// What a scope found when it began: the role, the learner and the time limits. They stand again
+/// when it ends, so a scope opened inside another one doesn't end the outer one.
+#[derive(db::FromRow)]
+struct Before {
+    role: String,
+    learner: String,
+    statement_timeout: String,
+    lock_timeout: String,
+}
+
+async fn enter() -> laravel::Result<Before> {
+    let before = db::query!(
+        "SELECT current_setting('role') AS role,
+                COALESCE(current_setting('app.user_id', true), '') AS learner,
+                current_setting('statement_timeout') AS statement_timeout,
+                current_setting('lock_timeout') AS lock_timeout"
+    )
+    .select_as::<Before>()
+    .await?
+    .into_iter()
+    .next()
+    .ok_or_else(|| laravel::Error::msg("the database did not say which role the connection has"))?;
+
     db::query!("SET LOCAL ROLE app_liquidsrs").statement().await?;
 
     if let Some(longest) = longest_query() {
@@ -133,14 +160,14 @@ async fn enter() -> laravel::Result<()> {
         .await?;
     }
 
-    Ok(())
+    Ok(before)
 }
 
 /// Lets the rest of the transaction see `user`'s rows. It works inside [`within`] or
 /// [`deciding`], which the `web` and `api` route groups run every request in: outside one there
 /// is no transaction for the setting to last in, so that fails instead of being lost. A
 /// transaction acts as one learner: asking again for the same one changes nothing, and asking
-/// for another fails.
+/// for another fails. A scope inside another one acts as the outer one's learner.
 pub async fn act_as(user: &User) -> laravel::Result<()> {
     let id = user.id.to_string();
     let (role, acting) =
@@ -171,18 +198,23 @@ pub async fn act_as(user: &User) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Settings made with `SET LOCAL` end with the transaction. Tests wrap every request in one
-/// outer transaction, so the scope is also cleared by hand.
-async fn leave() -> laravel::Result<()> {
-    db::query!("SELECT set_config('app.user_id', '', true)")
-        .statement()
-        .await?;
-    db::query!("RESET ROLE").statement().await?;
+/// Settings made with `SET LOCAL` end with the transaction. A scope inside another one, and every
+/// scope in a test, ends before its transaction does, so they are put back by hand.
+async fn leave(before: &Before) -> laravel::Result<()> {
+    let Before {
+        role,
+        learner,
+        statement_timeout,
+        lock_timeout,
+    } = before;
 
-    if longest_query().is_some() {
-        db::query!("SET LOCAL statement_timeout TO DEFAULT").statement().await?;
-        db::query!("SET LOCAL lock_timeout TO DEFAULT").statement().await?;
-    }
+    db::query!(
+        "SELECT set_config('app.user_id', {learner}, true), set_config('role', {role}, true),
+                set_config('statement_timeout', {statement_timeout}, true),
+                set_config('lock_timeout', {lock_timeout}, true)"
+    )
+    .statement()
+    .await?;
 
     Ok(())
 }
