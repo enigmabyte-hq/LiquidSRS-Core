@@ -209,3 +209,27 @@ async fn feedback_must_say_something_and_not_too_much(app: Application) {
         0
     );
 }
+
+fn mistyped_sharing() -> Application {
+    app::testing::configure().with_env("FEEDBACK_SHARING", "nevr").create()
+}
+
+#[laravel::test(app = mistyped_sharing)]
+#[should_panic(expected = "FEEDBACK_SHARING is `nevr`")]
+async fn a_mistyped_sharing_setting_stops_the_application_at_boot(_app: Application) {}
+
+fn padded_sharing() -> Application {
+    app::testing::configure()
+        .with_env("FEEDBACK_SHARING", " never ")
+        .create()
+}
+
+#[laravel::test(app = padded_sharing)]
+async fn a_sharing_setting_is_read_without_the_space_around_it(app: Application) {
+    app.boot().await.unwrap();
+
+    assert_eq!(
+        app.config().section::<app::config::feedback::Feedback>().sharing(),
+        app::config::feedback::Sharing::Never
+    );
+}

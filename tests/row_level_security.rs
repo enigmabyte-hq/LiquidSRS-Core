@@ -260,3 +260,30 @@ async fn api_routes_run_as_the_restricted_role(app: Application) {
     response.assert_ok();
     assert_eq!(response.text(), "app_liquidsrs");
 }
+
+/// A transaction acts as one learner. Acting as the same one again is allowed, and acting as
+/// another fails and leaves the first in place.
+#[laravel::test]
+async fn a_transaction_acts_as_one_learner(_app: Application) -> laravel::Result<()> {
+    use app::support::database_scope;
+
+    let ada = User::factory().create().await?;
+    let grace = User::factory().create().await?;
+
+    let acting = database_scope::within(Some(&ada), async || {
+        database_scope::act_as(&ada).await?;
+
+        let switched = database_scope::act_as(&grace).await;
+        assert!(switched.is_err());
+
+        laravel::db::query!("SELECT COALESCE(current_setting('app.user_id', true), '')")
+            .scalar::<String>()
+            .await
+    })
+    .await?;
+
+    assert_eq!(acting, Some(ada.id.to_string()));
+
+    // The next transaction starts with no learner, so it may act as another.
+    database_scope::within(Some(&grace), async || Ok(())).await
+}

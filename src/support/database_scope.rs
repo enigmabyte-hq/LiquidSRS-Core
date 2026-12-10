@@ -99,8 +99,21 @@ async fn enter() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Lets the rest of the transaction see `user`'s rows. A transaction acts as one learner: asking
+/// again for the same one changes nothing, and asking for another fails.
 pub async fn act_as(user: &User) -> laravel::Result<()> {
     let id = user.id.to_string();
+    let acting = db::query!("SELECT COALESCE(current_setting('app.user_id', true), '')")
+        .scalar::<String>()
+        .await?
+        .unwrap_or_default();
+
+    if acting == id {
+        return Ok(());
+    }
+    if !acting.is_empty() {
+        return Err(laravel::Error::msg("this request already acts as another learner"));
+    }
 
     db::query!("SELECT set_config('app.user_id', {id}, true)")
         .statement()

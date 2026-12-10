@@ -2,6 +2,7 @@ use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 
 use crate::config::database::ACCOUNTS;
+use crate::config::feedback::Feedback;
 use crate::http::middleware::{add_security_headers, restrict_database_access};
 use crate::routes;
 use crate::support::{accounts, credentials};
@@ -26,6 +27,7 @@ pub fn configure() -> ApplicationBuilder {
                 config.app.debug = false;
             }
         })
+        .booted(async |_| laravel::config().section::<Feedback>().check())
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         .with_services(|app| {
