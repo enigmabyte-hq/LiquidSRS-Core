@@ -4,5 +4,6 @@ pub mod cloze;
 pub mod counts;
 pub mod credentials;
 pub mod database_scope;
+pub mod limits;
 pub mod names;
 pub mod scheduling;

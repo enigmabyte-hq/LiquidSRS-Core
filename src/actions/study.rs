@@ -5,8 +5,8 @@ use laravel::prelude::*;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::config::limits::Limits;
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, Review, User};
+use crate::support::limits;
 use crate::support::scheduling::{self, Intervals};
 
 #[derive(Clone, Debug, Serialize)]
@@ -147,7 +147,7 @@ pub async fn round(user: &User, scope: Scope<'_>, size: RoundSize) -> laravel::R
         .get()
         .await?;
 
-    let allowance = laravel::config().section::<Limits>().new_cards_per_day;
+    let allowance = limits::of(user.id).await?.new_cards_per_day;
     let left_today = allowance.saturating_sub(new_cards_started_today(user).await?);
     let new_limit = size
         .new_cards

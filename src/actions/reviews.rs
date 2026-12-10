@@ -4,8 +4,8 @@ use laravel::time::{SignedDuration, Timestamp, Unit};
 use serde::Serialize;
 
 use crate::actions::refusals::{Limit, over};
-use crate::config::limits::Limits;
 use crate::models::{Card, CardSource, CardState, Review, User};
+use crate::support::limits;
 use crate::support::scheduling::{self, Grade};
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
@@ -74,7 +74,7 @@ pub async fn record_once(
             return Ok(None);
         }
 
-        if let Some(most) = laravel::config().section::<Limits>().most_reviews_per_day {
+        if let Some(most) = limits::of(user.id).await?.most_reviews_per_day {
             let today = Review::query()
                 .filter(Review::user_id.eq(user.id) & Review::reviewed_at.ge(laravel::now().start_of_day()?))
                 .count()

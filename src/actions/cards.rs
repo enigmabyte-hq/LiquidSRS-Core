@@ -4,9 +4,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::actions::refusals::{Limit, over, refuse};
-use crate::config::limits::Limits;
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, User};
-use crate::support::{cloze, counts};
+use crate::support::{cloze, counts, limits};
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 pub struct NewCard {
@@ -141,7 +140,7 @@ Send fewer notes."
 }
 
 async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
-    let limits = laravel::config().section::<Limits>().clone();
+    let limits = limits::of(deck.user_id).await?;
 
     if let Some(most) = limits.most_cards_per_learner {
         let making = drafts.len() as u64;
