@@ -93,27 +93,57 @@ async fn levels_and_their_history_agree_with_the_model(app: Application) {
     }
 }
 
+/// Where a card stands when the level changes: never studied, studied long ago and due again,
+/// or studied today and not due yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Studied {
+    Never,
+    Due,
+    Today,
+}
+
 #[derive(Clone, Debug)]
 struct Credit {
-    cards: Vec<(Option<u8>, bool)>,
+    cards: Vec<(Option<u8>, Studied)>,
     before: u8,
     after: u8,
     source: Option<&'static str>,
 }
 
 fn credits() -> impl Strategy<Value = Credit> {
+    let studied = prop::sample::select(vec![Studied::Never, Studied::Due, Studied::Today]);
+
     (
-        prop::collection::vec((prop::option::of(1u8..=5), any::<bool>()), 1..7),
-        0u8..=5,
+        prop::collection::vec((prop::option::of(1u8..=5), studied), 1..7),
         0u8..=5,
         prop::sample::select(SOURCES.to_vec()),
     )
+        .prop_flat_map(|(cards, before, source)| {
+            // A level reported again unchanged, as often as a new one.
+            let after = prop_oneof![Just(before), 0u8..=5];
+
+            (Just(cards), Just(before), after, Just(source))
+        })
         .prop_map(|(cards, before, after, source)| Credit {
             cards,
             before,
             after,
             source,
         })
+}
+
+async fn review(app: &Application, token: &str, ids: &[u64], cards: &[(Option<u8>, Studied)], when: Studied) -> usize {
+    let reviewed: Vec<Value> = ids
+        .iter()
+        .zip(cards)
+        .filter(|(_, (_, studied))| *studied == when)
+        .map(|(id, _)| json!({ "card_id": id, "grade": "good" }))
+        .collect();
+    if !reviewed.is_empty() {
+        call(app, token, "record_reviews", json!({ "reviews": reviewed })).await;
+    }
+
+    reviewed.len()
 }
 
 #[laravel::test]
@@ -152,15 +182,9 @@ async fn raising_a_level_credits_the_new_and_due_cards_it_passes(app: Applicatio
             .collect();
         assert_eq!(ids.len(), case.cards.len(), "{case:?}");
 
-        let reviewed: Vec<Value> = ids
-            .iter()
-            .zip(&case.cards)
-            .filter(|(_, (_, reviewed))| *reviewed)
-            .map(|(id, _)| json!({ "card_id": id, "grade": "good" }))
-            .collect();
-        if !reviewed.is_empty() {
-            call(&app, &token, "record_reviews", json!({ "reviews": reviewed })).await;
-        }
+        review(&app, &token, &ids, &case.cards, Studied::Due).await;
+        app.travel(60.days());
+        let studied_today = review(&app, &token, &ids, &case.cards, Studied::Today).await;
 
         let saved = call(
             &app,
@@ -175,14 +199,16 @@ async fn raising_a_level_credits_the_new_and_due_cards_it_passes(app: Applicatio
         let credited: Vec<bool> = case
             .cards
             .iter()
-            .map(|(level, reviewed)| (case.after > case.before || placed) && !reviewed && passes(level))
+            .map(|(level, studied)| (case.after > case.before || placed) && *studied != Studied::Today && passes(level))
             .collect();
-        let still_new = case
-            .cards
-            .iter()
-            .zip(&credited)
-            .filter(|((_, reviewed), credited)| !reviewed && !**credited)
-            .count();
+        let still = |when: Studied| {
+            case.cards
+                .iter()
+                .zip(&credited)
+                .filter(|((_, studied), credited)| *studied == when && !**credited)
+                .count()
+        };
+        let (still_new, still_due) = (still(Studied::Never), still(Studied::Due));
 
         assert_eq!(
             saved["cards_credited"],
@@ -191,17 +217,21 @@ async fn raising_a_level_credits_the_new_and_due_cards_it_passes(app: Applicatio
         );
 
         let round = call(&app, &token, "get_due_cards", json!({ "subskill_id": subskill_id })).await;
-        assert_eq!(round["cards"].as_array().unwrap().len(), still_new, "{case:?}");
+        assert_eq!(
+            round["cards"].as_array().unwrap().len(),
+            still_new + still_due,
+            "{case:?}"
+        );
         assert_eq!(
             round["new_cards_left_today"],
-            20 - reviewed.len() - still_new,
+            20 - studied_today - still_new,
             "credited cards don't use up the day's new cards: {case:?}"
         );
 
         let stats = &subskill(&saved, "Closures")["cards"];
         assert_eq!(stats["total"], case.cards.len(), "{case:?}");
         assert_eq!(stats["new"], still_new, "{case:?}");
-        assert_eq!(stats["due"], 0, "{case:?}");
+        assert_eq!(stats["due"], still_due, "{case:?}");
         assert!(stats["retention"].is_null(), "first reviews aren't recalls: {case:?}");
     }
 }

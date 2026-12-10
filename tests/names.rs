@@ -49,6 +49,12 @@ proptest! {
     }
 }
 
+#[test]
+fn a_refused_name_says_what_a_name_must_be() {
+    assert_eq!(NameError::Empty.to_string(), "A name can't be empty.");
+    assert_eq!(NameError::TooLong.to_string(), "A name may be up to 120 characters.");
+}
+
 /// `create_cards` takes a deck name exactly when it is a name, and files the cards under the
 /// trimmed name, so two spellings that trim alike are one deck.
 #[laravel::test]

@@ -218,6 +218,19 @@ async fn skill_maps_agree_with_the_model(app: Application) {
                         json!({ "topic": topic, "subskills": sent, "notes": notes, "target_level": target_level, "cards": cards }),
                     )
                     .await;
+                    let listed: Vec<&str> = got["subskills"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|subskill| subskill["name"].as_str().unwrap())
+                        .collect();
+                    let mapped: Vec<&str> = got["skill_map"]["subskills"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|subskill| subskill["name"].as_str().unwrap())
+                        .collect();
+                    assert_eq!(listed, mapped, "the overview keeps the map's order: {steps:#?}");
                     let got = json!({
                         "skill_map": comparable(&got["skill_map"]),
                         "cards_created": got["cards_created"],
