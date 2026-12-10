@@ -444,11 +444,14 @@ impl Server {
 }
 
 async fn find_deck(user: &User, name: &str) -> Result<Deck, ToolError> {
-    Deck::first_where(Deck::user_id.eq(user.id) & Deck::name.eq(name.trim()))
-        .await?
-        .ok_or_else(|| {
-            invalid(format!(
-                "The user has no deck named `{name}`. Call list_decks to see their decks."
-            ))
-        })
+    let deck = match Name::new(name) {
+        Ok(name) => decks::find(user, &name).await?,
+        Err(_) => None,
+    };
+
+    deck.ok_or_else(|| {
+        invalid(format!(
+            "The user has no deck named `{name}`. Call list_decks to see their decks."
+        ))
+    })
 }

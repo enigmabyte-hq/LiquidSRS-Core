@@ -290,3 +290,99 @@ async fn names_and_notes_hold_only_what_the_actions_would_write(_app: Applicatio
         assert_eq!(was_kept, fits, "a deck named {name:?}");
     }
 }
+
+/// Text of the given length that differs from case to case, for columns that hold each value once.
+fn numbered(case: usize, (letter, length): (char, usize)) -> String {
+    let number = format!("{case:04}");
+
+    format!("{number}{}", letter.to_string().repeat(length - number.len()))
+}
+
+/// A card's level within its subskill, a feedback note's context and the keys names are matched
+/// by are kept exactly when they are what the actions would write.
+#[laravel::test]
+async fn levels_contexts_and_keys_hold_only_what_the_actions_would_write(_app: Application) {
+    use app::actions::feedback::LARGEST_CONTEXT;
+    use app::models::{Concept, Subskill};
+    use app::support::names::Name;
+
+    let user = User::factory().create().await.unwrap();
+    let deck = create!(Deck {
+        user: &user,
+        name: "Deck"
+    })
+    .await
+    .unwrap();
+    let topic = create!(SkillMap {
+        user_id: user.id,
+        topic: "Rust"
+    })
+    .await
+    .unwrap();
+    let values = (
+        -1i16..=7,
+        prop_oneof![
+            Just(10usize),
+            Just(LARGEST_CONTEXT),
+            Just(2 * LARGEST_CONTEXT + 1),
+            Just(10 * LARGEST_CONTEXT)
+        ],
+        text_near(Name::LONGEST),
+    );
+
+    for (case, (level, context_bytes, key)) in samples(values).enumerate() {
+        let card_kept = kept(async || {
+            create!(Card {
+                deck_id: deck.id,
+                user_id: user.id,
+                front: "front",
+                back: "back",
+                level,
+            })
+            .await
+        })
+        .await;
+        assert_eq!(card_kept, (1..=5).contains(&level), "level {level}");
+
+        // The database measures the context as it prints it, with spaces the action's count
+        // leaves out, so it takes up to twice the action's limit.
+        let context = serde_json::json!({ "where": "a".repeat(context_bytes) });
+        let feedback_kept = kept(async || {
+            create!(Feedback {
+                user_id: user.id,
+                message: "A note",
+                context,
+            })
+            .await
+        })
+        .await;
+        assert_eq!(
+            feedback_kept,
+            context_bytes <= LARGEST_CONTEXT,
+            "context of {context_bytes} bytes"
+        );
+
+        let key_fits = key.1 <= Name::LONGEST;
+        let subskill_kept = kept(async || {
+            create!(Subskill {
+                user_id: user.id,
+                skill_map_id: topic.id,
+                name: format!("Subskill {case}"),
+                key: numbered(case, key),
+            })
+            .await
+        })
+        .await;
+        let concept_kept = kept(async || {
+            create!(Concept {
+                user_id: user.id,
+                name: format!("Concept {case}"),
+                key: numbered(case, key),
+            })
+            .await
+        })
+        .await;
+        assert_eq!(subskill_kept, key_fits, "{key:?}");
+        assert_eq!(concept_kept, key_fits, "{key:?}");
+    }
+}
