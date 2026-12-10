@@ -47,3 +47,35 @@ jobs:
             - run: cargo fmt --check
             - run: cargo clippy --locked --all-targets -- -D warnings
             - run: cargo test --locked
+
+    # The server run as a deployment runs it: two logins, two connections. The tests above share
+    # one connection, so only this run sends each query where it would really go.
+    two-roles:
+        runs-on: ubuntu-26.04
+        services:
+            postgres:
+                image: postgres:19-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: >-
+                    --health-cmd "pg_isready -U postgres" --health-interval 5s
+                    --health-timeout 5s --health-retries 10
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Rust toolchain (exact version, via the runner's rustup)
+              run: |
+                  rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+                  rustup default "$RUST_VERSION"
+            - name: Run the server with its two database roles
+              env:
+                  OWNER_URL: postgres://postgres:password@127.0.0.1:5432
+              run: .github/scripts/two-roles.sh

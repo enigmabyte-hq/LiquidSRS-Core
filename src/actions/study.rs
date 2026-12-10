@@ -5,11 +5,12 @@ use laravel::prelude::*;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::config::limits::Limits;
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, Review, User};
+use crate::support::limits;
 use crate::support::scheduling::{self, Intervals};
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct StudyCard {
     pub id: u64,
     pub deck_id: u64,
@@ -90,6 +91,7 @@ pub struct RoundSize {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Round {
     pub cards: Vec<StudyCard>,
     /// Reviews due now, including any this round leaves for the next.
@@ -147,7 +149,7 @@ pub async fn round(user: &User, scope: Scope<'_>, size: RoundSize) -> laravel::R
         .get()
         .await?;
 
-    let allowance = laravel::config().section::<Limits>().new_cards_per_day;
+    let allowance = limits::of(user.id).await?.new_cards_per_day;
     let left_today = allowance.saturating_sub(new_cards_started_today(user).await?);
     let new_limit = size
         .new_cards
@@ -222,6 +224,7 @@ pub async fn due_counts(user: &User) -> laravel::Result<HashMap<u64, i64>> {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct DeckOverview {
     pub id: u64,
     pub name: String,
@@ -232,7 +235,12 @@ pub struct DeckOverview {
 
 pub async fn decks(user: &User) -> laravel::Result<Vec<DeckOverview>> {
     let due = due_counts(user).await?;
-    let decks = user.decks().with_count(Deck::cards).order_by(Deck::name).get().await?;
+    let decks = Deck::query()
+        .filter(Deck::user_id.eq(user.id))
+        .with_count(Deck::cards)
+        .order_by(Deck::name)
+        .get()
+        .await?;
 
     Ok(decks
         .into_iter()
@@ -247,6 +255,7 @@ pub async fn decks(user: &User) -> laravel::Result<Vec<DeckOverview>> {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Slipping {
     pub card_id: u64,
     pub question: String,
@@ -254,6 +263,7 @@ pub struct Slipping {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Summary {
     pub total_cards: u64,
     pub due_now: u64,

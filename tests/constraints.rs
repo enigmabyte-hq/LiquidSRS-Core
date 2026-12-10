@@ -83,6 +83,9 @@ async fn reviews_and_card_states_hold_only_grades_and_counts_that_exist(_app: Ap
     .unwrap();
 
     for (grade, reps, lapses) in samples((-1i16..=6, -2i32..=3, -2i32..=3)) {
+        // A learner's request ids are unique, and two cases may draw the same one.
+        db::query!("DELETE FROM card_history").delete().await.unwrap();
+
         let review_kept = kept(async || {
             create!(Review {
                 card_id: card.id,
@@ -141,5 +144,149 @@ async fn topics_and_feedback_hold_only_what_the_tools_would_send(_app: Applicati
         })
         .await;
         assert_eq!(feedback_kept, message.1 <= LONGEST_MESSAGE, "{message:?}");
+    }
+}
+
+/// Names, descriptions, notes and request ids written straight to the models are kept exactly
+/// when they are within the lengths the actions state.
+#[laravel::test]
+async fn names_and_notes_hold_only_what_the_actions_would_write(_app: Application) {
+    use app::actions::decks::LONGEST_DESCRIPTION;
+    use app::actions::reviews::RequestId;
+    use app::models::{ApiToken, Concept, Subskill};
+    use app::support::names::Name;
+
+    let user = User::factory().create().await.unwrap();
+    let deck = create!(Deck {
+        user: &user,
+        name: "Deck"
+    })
+    .await
+    .unwrap();
+    let card = create!(Card {
+        deck_id: deck.id,
+        user_id: user.id,
+        front: "front",
+        back: "back",
+    })
+    .await
+    .unwrap();
+    let topic = create!(SkillMap {
+        user_id: user.id,
+        topic: "Rust"
+    })
+    .await
+    .unwrap();
+    let lengths = (
+        text_near(Name::LONGEST),
+        text_near(LONGEST_DESCRIPTION),
+        text_near(LONGEST_TEXT),
+        text_near(RequestId::LONGEST),
+    );
+
+    for (case, (name, description, notes, request_id)) in samples(lengths).enumerate() {
+        let name_fits = name.1 <= Name::LONGEST;
+        let notes_fit = notes.1 <= LONGEST_TEXT;
+
+        // A deck's name may also carry the tutor's prefix.
+        let deck_name = format!("{case} {}", text(name));
+        let deck_kept = kept(async || {
+            create!(Deck {
+                user: &user,
+                name: deck_name.clone(),
+                description: text(description),
+            })
+            .await
+        })
+        .await;
+        assert_eq!(
+            deck_kept,
+            deck_name.chars().count() <= Name::LONGEST + 7 && description.1 <= LONGEST_DESCRIPTION,
+            "deck {name:?} {description:?}"
+        );
+
+        let token_kept = kept(async || {
+            create!(ApiToken {
+                user_id: user.id,
+                name: text(name),
+                token_hash: ApiToken::hash(&format!("token {case}")),
+            })
+            .await
+        })
+        .await;
+        assert_eq!(token_kept, name_fits, "token {name:?}");
+
+        let concept_kept = kept(async || {
+            create!(Concept {
+                user_id: user.id,
+                name: text(name),
+                key: format!("concept {case}"),
+            })
+            .await
+        })
+        .await;
+        assert_eq!(concept_kept, name_fits, "concept {name:?}");
+
+        let subskill_kept = kept(async || {
+            create!(Subskill {
+                user_id: user.id,
+                skill_map_id: topic.id,
+                name: text(name),
+                key: format!("subskill {case}"),
+                notes: text(notes),
+            })
+            .await
+        })
+        .await;
+        assert_eq!(subskill_kept, name_fits && notes_fit, "subskill {name:?} {notes:?}");
+
+        let first = topic.id;
+        db::query!("DELETE FROM skill_maps WHERE id <> {first}")
+            .delete()
+            .await
+            .unwrap();
+
+        let topic_kept = kept(async || {
+            create!(SkillMap {
+                user_id: user.id,
+                topic: text(name),
+                notes: text(notes),
+            })
+            .await
+        })
+        .await;
+        assert_eq!(topic_kept, name_fits && notes_fit, "topic {name:?} {notes:?}");
+
+        // A learner's request ids are unique, and two cases may draw the same one.
+        db::query!("DELETE FROM card_history").delete().await.unwrap();
+
+        let review_kept = kept(async || {
+            create!(Review {
+                card_id: card.id,
+                user_id: user.id,
+                grade: 3,
+                reviewed_at: laravel::now(),
+                elapsed_days: 0.0,
+                scheduled_days: 1.0,
+                stability: 1.0,
+                difficulty: 5.0,
+                request_id: text(request_id),
+            })
+            .await
+        })
+        .await;
+        assert_eq!(review_kept, request_id.1 <= RequestId::LONGEST, "review {request_id:?}");
+    }
+
+    for (name, fits) in [("", false), ("a", true)] {
+        let was_kept = kept(async || {
+            create!(Deck {
+                user: &user,
+                name: name
+            })
+            .await
+        })
+        .await;
+        assert_eq!(was_kept, fits, "a deck named {name:?}");
     }
 }

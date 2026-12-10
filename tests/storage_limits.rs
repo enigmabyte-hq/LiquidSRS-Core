@@ -256,8 +256,9 @@ async fn holds_the_learners_count(user: &app::models::User) -> bool {
 /// writes, so adding a deck or cards holds the learner's count until the request ends.
 #[laravel::test]
 async fn adding_a_deck_or_cards_holds_the_learners_count(_app: Application) {
-    let (user, _) = learner().await;
-    let (other, _) = learner().await;
+    // Issuing a token holds the count too, so these learners have none.
+    let user = app::models::User::factory().create().await.unwrap();
+    let other = app::models::User::factory().create().await.unwrap();
     assert!(!holds_the_learners_count(&user).await);
 
     let deck = app::actions::decks::find_or_create(&user, &app::support::names::Name::new("Deck").unwrap())

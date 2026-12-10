@@ -6,14 +6,15 @@ use laravel::time::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::actions::cards::{self, NewCard};
+use crate::actions::cards::{self, CheckedNotes, NewCard};
+use crate::actions::refusals::{Limit, over, refuse};
 use crate::actions::{decks, reviews};
 use crate::models::{
     Card, CardSource, CardState, Concept, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillEntry, SubskillLevel,
     User, name_key,
 };
 use crate::support::counts;
-use crate::support::names::Name;
+use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
 
 const HIGHEST_LEVEL: u8 = 5;
@@ -66,7 +67,76 @@ pub struct Progress {
     pub cards: Vec<TutorCard>,
 }
 
+/// A topic and its progress that passed [`checked`]. Only `checked` makes one, and [`save`]
+/// takes nothing else:
+///
+/// ```compile_fail
+/// use app::actions::tutor::{CheckedProgress, Progress};
+///
+/// let unchecked = CheckedProgress { progress: Progress::default() };
+/// ```
+#[derive(Clone, Debug)]
+pub struct CheckedProgress {
+    topic: Name,
+    progress: Progress,
+    notes: CheckedNotes,
+}
+
+impl CheckedProgress {
+    pub fn topic(&self) -> &Name {
+        &self.topic
+    }
+}
+
+/// The topic and progress, once nothing in them is too long, too many or unnamed, whichever
+/// surface they came from.
+pub fn checked(topic: &str, progress: Progress) -> Result<CheckedProgress, String> {
+    let too_long_name = |name: &str| name.trim().chars().count() > Name::LONGEST;
+    let too_long_notes = |notes: &Option<String>| {
+        notes
+            .as_ref()
+            .is_some_and(|notes| notes.chars().count() > cards::LONGEST_TEXT)
+    };
+    let areas = progress.areas.as_deref().unwrap_or_default();
+
+    let topic = match Name::new(topic) {
+        Ok(topic) => Some(topic),
+        Err(NameError::Empty) => return Err("Name the topic.".to_owned()),
+        Err(NameError::TooLong) => None,
+    };
+    let too_long = areas.iter().any(|area| too_long_name(area))
+        || too_long_notes(&progress.notes)
+        || progress.subskills.iter().any(|subskill| {
+            too_long_name(&subskill.name)
+                || subskill.concept.as_deref().is_some_and(too_long_name)
+                || too_long_notes(&subskill.notes)
+        });
+
+    let Some(topic) = topic.filter(|_| !too_long) else {
+        return Err(format!(
+            "Topics, areas, subskill and concept names may be up to {} characters, and notes up to {} characters.",
+            Name::LONGEST,
+            cards::LONGEST_TEXT
+        ));
+    };
+    if areas.len() > MOST_AREAS {
+        return Err(format!("A topic may be in up to {MOST_AREAS} areas."));
+    }
+    if progress
+        .subskills
+        .iter()
+        .any(|subskill| subskill.name.trim().is_empty())
+    {
+        return Err("Every subskill needs a name.".to_owned());
+    }
+
+    let notes = cards::checked(progress.cards.iter().map(|card| card.card.clone()).collect())?;
+
+    Ok(CheckedProgress { topic, progress, notes })
+}
+
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Saved {
     pub skill_map: SkillMap,
     pub cards_created: usize,
@@ -81,12 +151,14 @@ pub struct Saved {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+#[non_exhaustive]
 pub struct Overview {
     pub subskills: Vec<SubskillView>,
     pub related: Related,
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct SubskillView {
     pub id: u64,
     pub name: String,
@@ -104,6 +176,7 @@ pub struct SubskillView {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct LevelChange {
     pub level: i16,
     pub source: LevelSource,
@@ -111,6 +184,7 @@ pub struct LevelChange {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+#[non_exhaustive]
 pub struct CardStats {
     pub total: i64,
     pub new: i64,
@@ -121,6 +195,7 @@ pub struct CardStats {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct KnownElsewhere {
     pub topic: String,
     pub subskill: String,
@@ -128,6 +203,7 @@ pub struct KnownElsewhere {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+#[non_exhaustive]
 pub struct Related {
     /// The learner's other topics that share an area with this one.
     pub topics: Vec<TopicSummary>,
@@ -137,6 +213,7 @@ pub struct Related {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct TopicSummary {
     pub topic: String,
     pub areas: Vec<String>,
@@ -150,6 +227,7 @@ pub struct TopicSummary {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct Strongest {
     pub name: String,
     pub level: i16,
@@ -158,6 +236,7 @@ pub struct Strongest {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct ConceptSummary {
     pub name: String,
     pub level: i64,
@@ -176,7 +255,8 @@ pub async fn topics(user: &User) -> laravel::Result<Vec<TopicSummary>> {
 
 /// The learner's latest topics in full.
 pub async fn latest(user: &User) -> laravel::Result<Vec<SkillMap>> {
-    user.skill_maps()
+    SkillMap::query()
+        .filter(SkillMap::user_id.eq(user.id))
         .order_by(SkillMap::updated_at.desc())
         .order_by(SkillMap::id.desc())
         .limit(SKILL_MAPS_LISTED as u64)
@@ -233,16 +313,21 @@ async fn summaries(user: &User) -> laravel::Result<Vec<(u64, TopicSummary)>> {
         .collect())
 }
 
-pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Result<Saved> {
-    let existing = find(user, topic).await?;
+pub async fn save(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> {
+    let CheckedProgress {
+        topic,
+        progress,
+        notes: card_notes,
+    } = checked;
+    let existing = find(user, topic.as_str()).await?;
 
     if existing.is_none() {
         counts::hold(user.id).await?;
     }
 
-    if existing.is_none() && user.skill_maps().count().await? >= MOST_SKILL_MAPS {
-        return Err(laravel::abort_with(
-            422,
+    if existing.is_none() && SkillMap::query().filter(SkillMap::user_id.eq(user.id)).count().await? >= MOST_SKILL_MAPS {
+        return Err(over(
+            Limit::Topics,
             format!("A learner may have up to {MOST_SKILL_MAPS} tutoring topics. Continue an existing one."),
         ));
     }
@@ -288,8 +373,8 @@ pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Resu
     }
 
     if entries.len() > MOST_SUBSKILLS {
-        return Err(laravel::abort_with(
-            422,
+        return Err(over(
+            Limit::Subskills,
             format!("A topic may have up to {MOST_SUBSKILLS} subskills. Group related ones together."),
         ));
     }
@@ -302,19 +387,16 @@ pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Resu
         .filter_map(|card| card.subskill.as_deref())
         .find(|name| !on_map(name))
     {
-        return Err(laravel::abort_with(
-            422,
-            format!(
-                "A card names the subskill \"{name}\", which isn't on this topic's map. Send it in `subskills` too."
-            ),
-        ));
+        return Err(refuse(format!(
+            "A card names the subskill \"{name}\", which isn't on this topic's map. Send it in `subskills` too."
+        )));
     }
 
     let mut skill_map = match existing {
         Some(skill_map) => skill_map,
         None => {
             SkillMap::first_or_create(
-                SkillMap::user_id.eq(user.id) & SkillMap::topic.eq(topic.trim()),
+                SkillMap::user_id.eq(user.id) & SkillMap::topic.eq(topic.as_str()),
                 create!(SkillMap { .. }),
             )
             .await?
@@ -344,9 +426,6 @@ pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Resu
     let mut created = HashSet::new();
 
     if !progress.cards.is_empty() {
-        let refused = |message: String| laravel::abort_with(422, message);
-        let topic = Name::new(&skill_map.topic).map_err(|error| refused(error.to_string()))?;
-        let notes = cards::checked(progress.cards.iter().map(|card| card.card.clone()).collect()).map_err(refused)?;
         let deck = decks::find_or_create(user, &Name::after("Tutor: ", &topic)).await?;
         let links: Vec<_> = progress
             .cards
@@ -362,7 +441,7 @@ pub async fn save(user: &User, topic: &str, progress: Progress) -> laravel::Resu
                 (subskill_id, level, cards::cards_made(&card.card))
             })
             .collect();
-        let made = cards::create(&deck, notes, CardSource::Tutor).await?;
+        let made = cards::create(&deck, card_notes, CardSource::Tutor).await?;
         let mut made_ids = made.iter().map(|card| card.id);
 
         for (subskill_id, level, count) in links {
@@ -515,8 +594,8 @@ async fn concept(user: &User, name: &str) -> laravel::Result<Concept> {
     let kept = Concept::query().filter(Concept::user_id.eq(user.id)).count().await?;
 
     if kept >= MOST_CONCEPTS {
-        return Err(laravel::abort_with(
-            422,
+        return Err(over(
+            Limit::Concepts,
             format!("A learner may have up to {MOST_CONCEPTS} concepts. Reuse a name from `concepts`."),
         ));
     }

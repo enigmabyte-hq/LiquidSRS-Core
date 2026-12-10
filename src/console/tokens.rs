@@ -2,7 +2,9 @@ use laravel::auth::UserProvider;
 use laravel::console::{Console, command};
 use laravel::model::create;
 
-use crate::models::{ApiToken, User};
+use crate::actions::tokens;
+use crate::models::User;
+use crate::support::names::Name;
 use crate::support::{accounts, database_scope};
 
 /// Create a personal access token for an AI assistant, creating the account first when the email
@@ -24,13 +26,22 @@ pub async fn create_token(
         return Ok(1);
     }
 
+    let name = match Name::new(&name) {
+        Ok(name) => name,
+        Err(error) => {
+            console.error(format!("The token's name can't be used. {error}"));
+
+            return Ok(1);
+        }
+    };
+
     let user = accounts::within(async || match User::first_where(User::email.eq(&email)).await? {
         Some(user) => Ok(user),
         None => create!(User { email: &email }).await,
     })
     .await??;
 
-    let (_, plain_text) = database_scope::within(Some(&user), async || ApiToken::issue(&user, &name).await).await?;
+    let (_, plain_text) = database_scope::within(Some(&user), async || tokens::issue(&user, &name).await).await?;
 
     console.line(plain_text);
     console.success(format!("Created token `{name}` for {email}. It won't be shown again."));
@@ -49,10 +60,7 @@ pub async fn list_tokens(
         return Ok(1);
     };
 
-    let tokens = database_scope::within(Some(&user), async || {
-        user.api_tokens().order_by(ApiToken::id.desc()).get().await
-    })
-    .await?;
+    let tokens = database_scope::within(Some(&user), async || tokens::list(&user).await).await?;
 
     if tokens.is_empty() {
         console.info(format!("{} has no tokens.", user.email));
@@ -92,15 +100,9 @@ pub async fn revoke_token(
         return Ok(1);
     };
 
-    let revoked = database_scope::within(Some(&user), async || {
-        ApiToken::query()
-            .filter(ApiToken::id.eq(id) & ApiToken::user_id.eq(user.id))
-            .delete()
-            .await
-    })
-    .await?;
+    let revoked = database_scope::within(Some(&user), async || tokens::revoke(&user, id).await).await?;
 
-    if revoked == 0 {
+    if !revoked {
         console.error(format!("{} has no token {id}.", user.email));
 
         return Ok(1);

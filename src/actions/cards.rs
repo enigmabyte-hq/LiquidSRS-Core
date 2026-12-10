@@ -3,9 +3,9 @@ use laravel::model::create;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::config::limits::Limits;
-use crate::models::{Card, CardKind, CardSource, CardState, Deck};
-use crate::support::{cloze, counts};
+use crate::actions::refusals::{Limit, over, refuse};
+use crate::models::{Card, CardKind, CardSource, CardState, Deck, User};
+use crate::support::{cloze, counts, limits};
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 pub struct NewCard {
@@ -30,6 +30,8 @@ pub const LONGEST_HTML: usize = 100_000;
 /// A cloze note becomes one card per deletion, each holding the whole text.
 pub const MOST_DELETIONS_PER_NOTE: usize = 50;
 pub const MOST_CARDS_PER_BATCH: usize = 1_000;
+pub const LONGEST_SEARCH: usize = 500;
+pub const MOST_CARDS_PER_SEARCH: u64 = 50;
 
 /// Says what is wrong with the first note that can't be saved, whichever surface it came from.
 pub fn check(notes: &[NewCard]) -> Result<(), String> {
@@ -138,15 +140,15 @@ Send fewer notes."
 }
 
 async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
-    let limits = laravel::config().section::<Limits>().clone();
+    let limits = limits::of(deck.user_id).await?;
 
     if let Some(most) = limits.most_cards_per_learner {
         let making = drafts.len() as u64;
         let kept = Card::query().filter(Card::user_id.eq(deck.user_id)).count().await?;
 
         if kept.saturating_add(making) > most {
-            return Err(laravel::abort_with(
-                422,
+            return Err(over(
+                Limit::Cards,
                 format!("This account may keep up to {most} cards and has {kept}, so these {making} won't fit."),
             ));
         }
@@ -157,8 +159,8 @@ async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
         let kept = bytes_kept(deck.user_id).await?;
 
         if kept.saturating_add(adding) > most {
-            return Err(laravel::abort_with(
-                422,
+            return Err(over(
+                Limit::CardBytes,
                 format!(
                     "This account's cards may hold up to {most} bytes and hold {kept}, so these {adding} bytes won't fit."
                 ),
@@ -261,4 +263,39 @@ fn expand(note: NewCard) -> Vec<Draft> {
         }
         CardKind::Custom => vec![basic(front, back)],
     }
+}
+
+/// The learner's cards whose front or back contains `text`, newest first, in one deck when one is
+/// given. `limit` is kept between one and [`MOST_CARDS_PER_SEARCH`].
+pub async fn search(user: &User, text: &str, deck: Option<&Deck>, limit: u64) -> laravel::Result<Vec<Card>> {
+    let text = text.trim();
+
+    if text.is_empty() {
+        return Err(refuse("Say what to search for."));
+    }
+    if text.chars().count() > LONGEST_SEARCH {
+        return Err(refuse(format!("A search may be up to {LONGEST_SEARCH} characters.")));
+    }
+
+    let mut query = Card::query()
+        .filter(Card::user_id.eq(user.id))
+        .filter(Card::front.contains(text) | Card::back.contains(text))
+        .order_by(Card::id.desc())
+        .limit(limit.clamp(1, MOST_CARDS_PER_SEARCH));
+
+    if let Some(deck) = deck {
+        query = query.filter(Card::deck_id.eq(deck.id));
+    }
+
+    query.get().await
+}
+
+/// Delete one of the learner's cards with its reviews. Says whether there was such a card.
+pub async fn delete(user: &User, card_id: u64) -> laravel::Result<bool> {
+    let deleted = Card::query()
+        .filter(Card::id.eq(card_id) & Card::user_id.eq(user.id))
+        .delete()
+        .await?;
+
+    Ok(deleted > 0)
 }

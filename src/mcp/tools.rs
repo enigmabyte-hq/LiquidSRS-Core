@@ -15,19 +15,16 @@ use serde_json::json;
 
 use super::study_app;
 use crate::actions::cards::{self, NewCard};
+use crate::actions::reviews::{self, RequestId};
 use crate::actions::tutor::{self, Progress};
-use crate::actions::{decks, feedback, reviews, study};
-use crate::models::{Card, CardSource, Deck, User};
+use crate::actions::{decks, feedback, study};
+use crate::models::{CardSource, Deck, User};
 use crate::support::database_scope::{self, Outcome};
 use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
 
 const MOST_CARDS_PER_CALL: usize = 100;
-const LONGEST_NAME: usize = Name::LONGEST;
 const DEFAULT_BATCH: u64 = 10;
-const LARGEST_BATCH: u64 = 50;
-const LONGEST_QUERY: usize = 500;
-const LONGEST_REQUEST_ID: usize = 100;
 
 const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app. Use create_cards to save \
 what they are learning, get_due_cards to quiz them one card at a time (show the question, wait for their \
@@ -240,12 +237,6 @@ struct SearchCards {
     limit: Option<u64>,
 }
 
-// TODO: used by add_public_deck, see below.
-// #[derive(Deserialize, JsonSchema)]
-// struct AddPublicDeck {
-//     slug: String,
-// }
-
 #[derive(Deserialize, JsonSchema)]
 struct TutorState {
     #[serde(default)]
@@ -333,26 +324,27 @@ impl Server {
             )));
         }
 
-        if input
-            .reviews
-            .iter()
-            .filter_map(|review| review.request_id.as_deref())
-            .any(|id| id.trim().chars().count() > LONGEST_REQUEST_ID)
-        {
-            return Err(invalid(format!(
-                "A request_id may be up to {LONGEST_REQUEST_ID} characters."
-            )));
+        let mut graded = Vec::new();
+
+        for review in input.reviews {
+            let request_id =
+                match review.request_id.as_deref().map(str::trim) {
+                    None | Some("") => None,
+                    Some(id) => Some(RequestId::new(id).ok_or_else(|| {
+                        invalid(format!("A request_id may be up to {} characters.", RequestId::LONGEST))
+                    })?),
+                };
+
+            graded.push((review.card_id, review.grade, request_id));
         }
 
         let mut recorded = Vec::new();
         let mut unknown_card_ids = Vec::new();
 
-        for review in input.reviews {
-            let request_id = review.request_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
-
-            match reviews::record_once(&self.user, review.card_id, review.grade, CardSource::Mcp, request_id).await? {
+        for (card_id, grade, request_id) in graded {
+            match reviews::record_once(&self.user, card_id, grade, CardSource::Mcp, request_id.as_ref()).await? {
                 Some(result) => recorded.push(result),
-                None => unknown_card_ids.push(review.card_id),
+                None => unknown_card_ids.push(card_id),
             }
         }
 
@@ -364,56 +356,18 @@ impl Server {
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn search_cards(&self, Parameters(input): Parameters<SearchCards>) -> ToolResult {
-        let text = input.query.trim();
-
-        if text.is_empty() {
-            return Err(invalid("Say what to search for."));
-        }
-        if text.chars().count() > LONGEST_QUERY {
-            return Err(invalid(format!("A search may be up to {LONGEST_QUERY} characters.")));
-        }
-
-        let mut query = Card::query()
-            .filter(Card::user_id.eq(self.user.id))
-            .filter(Card::front.contains(text) | Card::back.contains(text))
-            .order_by(Card::id.desc())
-            .limit(input.limit.unwrap_or(DEFAULT_BATCH).clamp(1, LARGEST_BATCH));
-
-        if let Some(name) = &input.deck {
-            query = query.filter(Card::deck_id.eq(find_deck(&self.user, name).await?.id));
-        }
-
-        let cards = query.get().await?;
+        let deck = match &input.deck {
+            Some(name) => Some(find_deck(&self.user, name).await?),
+            None => None,
+        };
+        let limit = input.limit.unwrap_or(DEFAULT_BATCH);
+        let cards = cards::search(&self.user, &input.query, deck.as_ref(), limit).await?;
 
         output(json!({ "cards": cards }))
     }
 
-    // TODO: add_public_deck is off in core: one learner has no one to share decks with. Bring it back
-    // pulling decks from the liquidsrs.com library.
-    // #[tool(
-    //     description = "Copy a pre-built public deck into the user's account.",
-    //     annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
-    // )]
-    // async fn add_public_deck(&self, Parameters(input): Parameters<AddPublicDeck>) -> ToolResult {
-    //     let Some(public_deck) = PublicDeck::first_where(PublicDeck::slug.eq(input.slug.trim())).await? else {
-    //         let available = PublicDeck::query()
-    //             .order_by(PublicDeck::slug)
-    //             .limit(LARGEST_BATCH)
-    //             .pluck(PublicDeck::slug)
-    //             .await?;
-    //
-    //         return Err(invalid(format!(
-    //             "There is no public deck `{}`. Available: {}.",
-    //             input.slug,
-    //             available.join(", ")
-    //         )));
-    //     };
-    //
-    //     let deck = public_decks::add_to_account(&self.user, &public_deck).await?;
-    //     let cards = deck.cards().count().await?;
-    //
-    //     output(json!({ "deck": { "id": deck.id, "name": deck.name }, "cards": cards }))
-    // }
+    // TODO: bring back add_public_deck, pulling decks from the liquidsrs.com library. One learner
+    // has no one to share decks with.
 
     #[tool(
         description = "Send the learner's feedback about LiquidSRS, such as a bug or an idea, to whoever runs it. Only send what the learner asked to send. If the result's status is `choose`, nothing was saved yet: ask whether it may go to the LiquidSRS team, mention they can instead open an issue at https://github.com/enigmabyte-hq/LiquidSRS-Core/issues or email hey@liquidsrs.com, then call again with `share_with_liquidsrs`.",
@@ -483,44 +437,9 @@ impl Server {
                 "Send at most {MOST_CARDS_PER_CALL} cards and {MOST_CARDS_PER_CALL} subskills."
             )));
         }
-        let notes: Vec<_> = progress.cards.iter().map(|card| card.card.clone()).collect();
-        cards::check(&notes).map_err(invalid)?;
+        let progress = tutor::checked(topic, progress).map_err(invalid)?;
 
-        let areas = progress.areas.as_deref().unwrap_or_default();
-        let too_long_name = |name: &str| name.chars().count() > LONGEST_NAME;
-        let too_long = too_long_name(topic)
-            || areas.iter().any(|area| too_long_name(area))
-            || progress
-                .notes
-                .as_ref()
-                .is_some_and(|notes| notes.chars().count() > cards::LONGEST_TEXT)
-            || progress.subskills.iter().any(|subskill| {
-                too_long_name(&subskill.name)
-                    || subskill.concept.as_deref().is_some_and(too_long_name)
-                    || subskill
-                        .notes
-                        .as_ref()
-                        .is_some_and(|notes| notes.chars().count() > cards::LONGEST_TEXT)
-            });
-
-        if too_long {
-            return Err(invalid(format!(
-                "Topics, areas, subskill and concept names may be up to {LONGEST_NAME} characters, and notes up to {} characters.",
-                cards::LONGEST_TEXT
-            )));
-        }
-        if areas.len() > tutor::MOST_AREAS {
-            return Err(invalid(format!("A topic may be in up to {} areas.", tutor::MOST_AREAS)));
-        }
-        if progress
-            .subskills
-            .iter()
-            .any(|subskill| subskill.name.trim().is_empty())
-        {
-            return Err(invalid("Every subskill needs a name."));
-        }
-
-        output(tutor::save(&self.user, topic, progress).await?)
+        output(tutor::save(&self.user, progress).await?)
     }
 }
 

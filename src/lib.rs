@@ -24,14 +24,15 @@ pub mod actions;
 mod app;
 pub mod config;
 mod console;
-pub mod http;
-pub mod mcp;
+mod http;
+mod mcp;
 pub mod models;
-pub mod routes;
+mod routes;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod support;
 /// For tests. `configure` refreshes the database it points at.
+#[cfg(feature = "testing")]
 #[doc(hidden)]
 pub mod testing;
 

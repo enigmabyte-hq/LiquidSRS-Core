@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use app::models::{ApiToken, User};
+use app::models::User;
 use laravel::testing::prelude::*;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::{Config, TestRunner};
@@ -25,7 +25,9 @@ pub fn samples<S: Strategy>(strategy: S) -> impl Iterator<Item = S::Value> {
 
 pub async fn learner() -> (User, String) {
     let user = User::factory().create().await.unwrap();
-    let (_, token) = ApiToken::issue(&user, "Claude").await.unwrap();
+    let (_, token) = app::actions::tokens::issue(&user, &app::support::names::Name::new("Claude").unwrap())
+        .await
+        .unwrap();
 
     (user, token)
 }

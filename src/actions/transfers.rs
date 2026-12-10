@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use serde::Serialize;
 
 use crate::actions::cards::{self, NewCard};
+use crate::actions::refusals::refuse;
 use crate::models::{Card, CardKind, CardSource, Deck};
 
 /// Import `front,back[,kind]` rows. A header row naming those columns is skipped.
@@ -31,7 +32,7 @@ pub async fn import_csv(deck: &Deck, csv: &str) -> laravel::Result<usize> {
         });
     }
 
-    let notes = cards::checked(notes).map_err(|message| laravel::abort_with(422, message))?;
+    let notes = cards::checked(notes).map_err(refuse)?;
 
     Ok(cards::create(deck, notes, CardSource::Import).await?.len())
 }
@@ -94,6 +95,7 @@ fn from_spreadsheet(text: &str) -> &str {
 }
 
 #[derive(Serialize)]
+#[non_exhaustive]
 pub struct DeckExport {
     pub name: String,
     pub description: Option<String>,
@@ -101,6 +103,7 @@ pub struct DeckExport {
 }
 
 #[derive(Serialize)]
+#[non_exhaustive]
 pub struct CardExport {
     pub kind: CardKind,
     pub front: String,
