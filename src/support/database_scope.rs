@@ -6,9 +6,40 @@ use laravel::db;
 
 use crate::models::User;
 
+/// What a request made, and whether what it wrote is kept.
+pub enum Outcome<T> {
+    Keep(T),
+    Discard(T),
+}
+
 /// Runs `work` in one transaction as the restricted role, seeing `user`'s rows when one is given.
-/// A transaction that can no longer be used, because a statement in it failed, is rolled back.
+/// What `work` wrote is kept when it succeeds and rolled back when it fails.
 pub async fn within<T>(user: Option<&User>, work: impl AsyncFnOnce() -> laravel::Result<T>) -> laravel::Result<T> {
+    let mut failure = None;
+
+    let made = deciding(user, async || match work().await {
+        Ok(made) => Ok(Outcome::Keep(Some(made))),
+        Err(error) => {
+            failure = Some(error);
+
+            Ok(Outcome::Discard(None))
+        }
+    })
+    .await?;
+
+    match (made, failure) {
+        (Some(made), _) => Ok(made),
+        (None, Some(error)) => Err(error),
+        (None, None) => Err(laravel::Error::msg("the request made nothing")),
+    }
+}
+
+/// Like [`within`], but `work` says whether what it wrote is kept, so a request can answer with a
+/// refusal and leave nothing behind.
+pub async fn deciding<T>(
+    user: Option<&User>,
+    work: impl AsyncFnOnce() -> laravel::Result<Outcome<T>>,
+) -> laravel::Result<T> {
     let mut transaction = db::begin().await?;
 
     let outcome = transaction
@@ -23,15 +54,20 @@ pub async fn within<T>(user: Option<&User>, work: impl AsyncFnOnce() -> laravel:
 
             leave().await?;
 
-            Ok(outcome)
+            outcome
         })
         .await;
 
     match outcome {
-        Ok(outcome) => {
+        Ok(Outcome::Keep(made)) => {
             transaction.commit().await?;
 
-            outcome
+            Ok(made)
+        }
+        Ok(Outcome::Discard(made)) => {
+            transaction.rollback().await?;
+
+            Ok(made)
         }
         Err(error) => {
             transaction.rollback().await?;

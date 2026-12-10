@@ -1,12 +1,23 @@
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 
-use crate::support::database_scope;
+use crate::support::database_scope::{self, Outcome};
 
-/// Runs the request in one transaction as the restricted database role.
+/// Runs the request in one transaction as the restricted database role. What a request wrote is
+/// kept unless it answers with an error.
 #[middleware]
 pub async fn restrict_database_access(request: Request, next: Next) -> laravel::Result<Response> {
-    database_scope::within(None, async || Ok(next.run(request).await)).await
+    database_scope::deciding(None, async || {
+        let response = next.run(request).await;
+        let status = response.status();
+
+        Ok(if status.is_client_error() || status.is_server_error() {
+            Outcome::Discard(response)
+        } else {
+            Outcome::Keep(response)
+        })
+    })
+    .await
 }
 
 /// Headers the framework doesn't add itself. The core serves no pages, so its content security
