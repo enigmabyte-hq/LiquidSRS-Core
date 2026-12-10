@@ -287,3 +287,73 @@ async fn a_transaction_acts_as_one_learner(_app: Application) -> laravel::Result
     // The next transaction starts with no learner, so it may act as another.
     database_scope::within(Some(&grace), async || Ok(())).await
 }
+
+/// The check the server makes of its own login: the role the tests log in with owns the tables,
+/// and the restricted role the application changes to is still reported by its login.
+#[laravel::test]
+async fn a_login_that_owns_the_tables_is_reported(_app: Application) -> laravel::Result<()> {
+    use app::support::database_scope;
+
+    assert!(database_scope::login_sees_every_row().await?);
+    assert!(database_scope::within(None, async || database_scope::login_sees_every_row().await).await?);
+
+    Ok(())
+}
+
+/// Every table in the schema either holds learners' rows, and then has row-level security with
+/// a policy for the application's role, or is named here as one that doesn't. A new table has to
+/// be put in one of the two.
+#[laravel::test]
+async fn every_table_has_a_policy_or_is_listed_as_shared(_app: Application) -> laravel::Result<()> {
+    const SHARED: [&str; 12] = [
+        // The test framework's own marker table.
+        "refreshed_database",
+        "cache",
+        "cache_locks",
+        "failed_jobs",
+        "job_batch_jobs",
+        "job_batches",
+        "jobs",
+        "migrations",
+        "public_deck_cards",
+        "public_decks",
+        "sessions",
+        "users",
+    ];
+
+    let tables = db::query!(
+        "SELECT c.relname::text AS name,
+                c.relrowsecurity AND EXISTS (
+                    SELECT 1 FROM pg_policies p
+                    WHERE p.schemaname = 'public' AND p.tablename = c.relname
+                      AND 'app_liquidsrs' = ANY (p.roles)
+                      AND p.qual LIKE '%app_user_id()%'
+                ) AS has_policy,
+                EXISTS (
+                    SELECT 1 FROM information_schema.columns col
+                    WHERE col.table_schema = 'public' AND col.table_name = c.relname
+                      AND col.column_name = 'user_id'
+                ) AS has_owner
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' AND c.relkind = 'r'
+         ORDER BY c.relname"
+    )
+    .select_as::<(String, bool, bool)>()
+    .await?;
+
+    assert!(tables.len() > SHARED.len());
+
+    for (name, has_policy, has_owner) in tables {
+        if SHARED.contains(&name.as_str()) {
+            assert!(!has_policy, "{name} is listed as shared but has a learner policy");
+        } else {
+            assert!(has_owner, "{name} has no user_id column and isn't listed as shared");
+            assert!(
+                has_policy,
+                "{name} holds learners' rows without a policy for app_liquidsrs"
+            );
+        }
+    }
+
+    Ok(())
+}

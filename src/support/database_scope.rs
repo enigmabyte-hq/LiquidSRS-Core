@@ -2,6 +2,8 @@
 //! one transaction as the restricted `app_liquidsrs` role, whatever role the connection logged in
 //! with, and sees a learner's rows only once it acts as that learner.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use laravel::db;
 
 use crate::config::limits::Limits;
@@ -75,6 +77,41 @@ pub async fn deciding<T>(
 
             Err(error)
         }
+    }
+}
+
+static LOGIN_CHECKED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the role the connection logged in with could read every learner's rows outside a
+/// scope: a superuser, a role that bypasses row-level security, or the owner of the tables.
+pub async fn login_sees_every_row() -> laravel::Result<bool> {
+    let unrestricted = db::query!(
+        "SELECT rolsuper OR rolbypassrls OR EXISTS (
+             SELECT 1 FROM pg_tables
+             WHERE schemaname = 'public' AND tablename = 'decks' AND tableowner = session_user
+         )
+         FROM pg_roles WHERE rolname = session_user"
+    )
+    .scalar::<bool>()
+    .await?;
+
+    Ok(unrestricted.unwrap_or(false))
+}
+
+/// Logs once per process, in production, when the server's login could read every learner's
+/// rows. Commands and migrations log in as the owner on purpose, so only the server asks.
+pub async fn report_login_once() {
+    if !laravel::config().app.env.is_production() || LOGIN_CHECKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+
+    match login_sees_every_row().await {
+        Ok(true) => tracing::warn!(
+            "the server logs in to PostgreSQL as a role that can read every learner's rows; \
+             set DATABASE_URL to log in as app_liquidsrs"
+        ),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(error = ?error, "the server's database login could not be checked"),
     }
 }
 

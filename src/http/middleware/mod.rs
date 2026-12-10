@@ -8,6 +8,8 @@ use crate::support::database_scope::{self, Outcome};
 #[middleware]
 pub async fn restrict_database_access(request: Request, next: Next) -> laravel::Result<Response> {
     database_scope::deciding(None, async || {
+        database_scope::report_login_once().await;
+
         let response = next.run(request).await;
         let status = response.status();
 

@@ -33,6 +33,8 @@ async fn authenticate(request: &Request) -> laravel::Result<Option<User>> {
     let hash = ApiToken::hash(plain_text);
 
     let owner = database_scope::within(None, async || {
+        database_scope::report_login_once().await;
+
         Ok(db::query!("SELECT authenticate_api_token({hash})")
             .select_as::<Option<i64>>()
             .await?
