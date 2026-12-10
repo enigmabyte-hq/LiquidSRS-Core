@@ -17,7 +17,7 @@ use super::study_app;
 use crate::actions::cards::{self, NewCard};
 use crate::actions::tutor::{self, Progress};
 use crate::actions::{decks, feedback, reviews, study};
-use crate::models::{Card, CardSource, Deck, SkillMap, User};
+use crate::models::{Card, CardSource, Deck, User};
 use crate::support::database_scope::{self, Outcome};
 use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
@@ -447,12 +447,7 @@ impl Server {
     )]
     async fn tutor_state(&self, Parameters(input): Parameters<TutorState>) -> ToolResult {
         let Some(topic) = input.topic.as_deref().map(str::trim).filter(|topic| !topic.is_empty()) else {
-            let skill_maps = self
-                .user
-                .skill_maps()
-                .order_by(SkillMap::updated_at.desc())
-                .get()
-                .await?;
+            let skill_maps = tutor::latest(&self.user).await?;
 
             return output(json!({
                 "skill_maps": skill_maps,
