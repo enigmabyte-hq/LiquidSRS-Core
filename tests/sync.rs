@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use app::actions::archives::{self, Imported};
 use app::actions::cards::{self, CardEdit, NewCard};
 use app::actions::{decks, reviews, sync};
-use app::models::{Card, CardSource, Deck, DeletedRecord, SyncLink, User};
+use app::models::{Card, CardKind, CardSource, Deck, DeletedRecord, SyncLink, User};
 use app::support::names::Name;
 use app::support::scheduling::Grade;
 use laravel::http::client;
@@ -322,6 +322,47 @@ async fn the_archive_api_takes_a_learners_token(app: Application) {
     let (stranger, _) = common::learner().await;
     assert!(view(&stranger).await.is_empty());
     assert_eq!(view(&user).await.len(), 2);
+}
+
+/// An archive goes through the API exactly as another server exported it: an empty back on a
+/// cloze card stays a string, and HTML keeps its spacing.
+#[laravel::test]
+async fn an_exported_archive_arrives_as_it_was_sent(app: Application) {
+    let (here, here_token) = common::learner().await;
+    let (there, there_token) = common::learner().await;
+    let deck = decks::find_or_create(&here, &Name::new("Biology").unwrap())
+        .await
+        .unwrap();
+    let notes = vec![
+        NewCard {
+            kind: CardKind::Cloze,
+            front: "{{c1::DNA}} makes RNA.".to_owned(),
+            ..NewCard::default()
+        },
+        NewCard {
+            kind: CardKind::Custom,
+            front: "A cell".to_owned(),
+            html: Some("  <p>Cell</p>\n".to_owned()),
+            ..NewCard::default()
+        },
+    ];
+    cards::create(&deck, cards::checked(notes).unwrap(), CardSource::Web)
+        .await
+        .unwrap();
+
+    let exported = app.get("/api/v1/archive").token(&here_token).await;
+    exported.assert_ok();
+    let imported = app
+        .post("/api/v1/archive")
+        .token(&there_token)
+        .body(exported.text())
+        .header("content-type", "application/json")
+        .await;
+
+    imported.assert_ok();
+    assert_eq!(imported.json()["cards"], 2);
+    let html = |cards: Vec<Card>| cards.into_iter().map(|card| (card.back, card.html)).collect::<Vec<_>>();
+    assert_eq!(html(cards_of(&there).await), html(cards_of(&here).await));
 }
 
 #[laravel::test]
