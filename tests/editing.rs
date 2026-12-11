@@ -267,6 +267,20 @@ async fn an_edit_may_go_up_to_each_length_and_no_further(app: Application) {
         assert!(cards::check_edit(card, &more).is_err(), "{more:?}");
     }
 
+    for cloze in cards.iter().filter(|card| card.kind == CardKind::Cloze) {
+        let index = cloze.cloze_index.unwrap();
+        let keeps = CardEdit {
+            front: format!("{{{{c{index}::tres}}}} y más"),
+            ..CardEdit::default()
+        };
+        let drops = CardEdit {
+            front: format!("{{{{c{}::tres}}}}", index + 1),
+            ..CardEdit::default()
+        };
+        assert_eq!(cards::check_edit(cloze, &keeps), Ok(()), "{keeps:?}");
+        assert!(cards::check_edit(cloze, &drops).is_err(), "{drops:?}");
+    }
+
     let saved = cards::update(&user, custom.id, &edit(3, 3, Some(12)))
         .await
         .unwrap()
