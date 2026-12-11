@@ -179,6 +179,8 @@ async fn the_approval_page_shows_the_assistant_or_why_it_cant(app: Application) 
         .assert_see("Connect Claude?")
         .assert_see("assistant.example")
         .assert_see("login:code")
+        .assert_see(&format!(r#"name="client_id" value="{client_id}""#))
+        .assert_see(r#"name="state" value="xyz""#)
         .assert_header_contains(
             "content-security-policy",
             "form-action 'self' https://assistant.example",
@@ -620,4 +622,78 @@ async fn the_approval_page_escapes_the_assistants_name(app: Application) {
         "{html}"
     );
     assert!(!html.contains("<b>\"Tom\""));
+}
+
+/// An app built on the core that signs learners in on its own pages: a signed-in learner sees
+/// who they are and connects with one click, without a terminal code.
+#[laravel::test]
+async fn a_signed_in_learner_connects_without_a_code(app: Application) {
+    let client_id = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+
+    let page = app.get(authorize_query(&client_id, VERIFIER)).acting_as(&user).await;
+    page.assert_ok()
+        .assert_see("Connect Claude?")
+        .assert_see(&user.email)
+        .assert_see(r#"name="_token""#)
+        .assert_see(&format!(r#"name="client_id" value="{client_id}""#))
+        .assert_see(r#"name="state" value="xyz""#)
+        .assert_dont_see("Sign-in code");
+
+    let response = app
+        .post("/oauth/authorize")
+        .acting_as(&user)
+        .header("sec-fetch-site", "same-origin")
+        .form(approval(&client_id, VERIFIER, "", "", "approve"))
+        .await;
+    response.assert_redirect();
+    let code = parameter(response.header("location").unwrap(), "code").unwrap();
+
+    let (status, tokens) = token(&app, code_grant(&client_id, &code, VERIFIER)).await;
+    assert_eq!(status, 200, "{tokens}");
+    assert!(works(&app, tokens["access_token"].as_str().unwrap()).await);
+    let owner = database_scope::within(Some(&user), async || {
+        app::models::ApiToken::query()
+            .filter(app::models::ApiToken::user_id.eq(user.id))
+            .count()
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(owner, 1);
+}
+
+#[laravel::test]
+async fn a_signed_in_learner_can_say_no(app: Application) {
+    let client_id = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+
+    let denied = app
+        .post("/oauth/authorize")
+        .acting_as(&user)
+        .header("sec-fetch-site", "same-origin")
+        .form(approval(&client_id, VERIFIER, "", "", "deny"))
+        .await;
+
+    assert_eq!(
+        parameter(denied.header("location").unwrap(), "error").as_deref(),
+        Some("access_denied")
+    );
+}
+
+/// A form on another site can't connect an assistant for a learner who is signed in here.
+#[laravel::test]
+async fn another_site_cant_approve_for_a_signed_in_learner(app: Application) {
+    let client_id = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+
+    let response = app
+        .post("/oauth/authorize")
+        .acting_as(&user)
+        .header("sec-fetch-site", "cross-site")
+        .form(approval(&client_id, VERIFIER, "", "", "approve"))
+        .await;
+
+    assert!(response.header("location").is_none_or(|to| !to.starts_with(REDIRECT)));
+    assert!(response.status().is_client_error(), "{}", response.status());
 }
