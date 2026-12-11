@@ -136,6 +136,23 @@ async fn an_issued_token_is_stored_as_its_hash(_app: Application) {
 }
 
 #[laravel::test]
+async fn deleting_a_card_says_whether_the_learner_had_it(_app: Application) {
+    let user = User::factory().create().await.unwrap();
+    let other = User::factory().create().await.unwrap();
+    let deck = decks::create(&user, &name("Spanish"), None).await.unwrap();
+    let notes = cards::checked(vec![note("el gato")]).unwrap();
+    let card = cards::create(&deck, notes, CardSource::Web).await.unwrap().remove(0);
+
+    assert!(!cards::delete(&other, card.id).await.unwrap());
+    assert!(Card::find(card.id).await.unwrap().is_some());
+
+    assert!(cards::delete(&user, card.id).await.unwrap());
+    assert!(Card::find(card.id).await.unwrap().is_none());
+
+    assert!(!cards::delete(&user, card.id).await.unwrap());
+}
+
+#[laravel::test]
 async fn search_finds_a_learners_own_cards_by_text(_app: Application) {
     let user = User::factory().create().await.unwrap();
     let other = User::factory().create().await.unwrap();
@@ -229,7 +246,7 @@ fn pick(ids: impl Iterator<Item = u64>, pick: usize) -> Option<u64> {
 /// deck or card.
 #[laravel::test]
 async fn each_learner_keeps_what_they_made_and_did_not_delete(_app: Application) {
-    let steps = prop::collection::vec((0usize..2, any::<bool>(), step()), 1..24);
+    let steps = prop::collection::vec((0usize..2, any::<bool>(), step()), 8..32);
 
     for (case, steps) in samples(steps).enumerate() {
         let learners = [
