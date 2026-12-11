@@ -41,6 +41,7 @@ pub fn configure() -> ApplicationBuilder {
                 .api(routes::api::routes)
                 .api_prefix("/api/v1")
                 .routes(routes::mcp::routes)
+                .routes(routes::oauth::routes)
                 .health("/up");
         })
         .with_middleware(|middleware, _| {

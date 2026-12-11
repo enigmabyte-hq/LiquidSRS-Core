@@ -1,6 +1,8 @@
 pub mod cards;
 pub mod decks;
 pub mod feedback;
+pub mod login_codes;
+pub mod oauth;
 pub mod public_decks;
 pub mod refusals;
 pub mod reviews;

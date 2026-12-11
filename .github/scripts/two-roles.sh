@@ -68,6 +68,35 @@ reviewed=$(call "$ada" record_reviews "{\"reviews\":[{\"card_id\":$card,\"grade\
 saved=$(call "$ada" tutor_state '{"topic":"Rust","subskills":[{"name":"Ownership","level":2}]}')
 [ "$(echo "$saved" | jq '.result.isError')" = false ] || fail "tutor_state: $saved"
 
+# An assistant signs Ada in with OAuth: it registers, she approves with a terminal code, and the
+# code it gets back trades with its PKCE verifier for tokens.
+redirect=http://localhost:7777/callback
+verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+client=$(curl -fsS "$base/oauth/register" -H 'content-type: application/json' \
+    -d "{\"client_name\":\"Two roles\",\"redirect_uris\":[\"$redirect\"]}" | jq -r .client_id)
+approve() { # email, code
+    curl -s -o /dev/null -w '%{redirect_url}' "$base/oauth/authorize" -H 'sec-fetch-site: same-origin' \
+        --data-urlencode response_type=code --data-urlencode "client_id=$client" \
+        --data-urlencode "redirect_uri=$redirect" --data-urlencode "code_challenge=$challenge" \
+        --data-urlencode code_challenge_method=S256 --data-urlencode state=two-roles \
+        --data-urlencode "email=$1" --data-urlencode "code=$2" --data-urlencode decision=approve
+}
+grace_code=$(cargo run --locked --quiet -- login:code grace@example.com | head -n 1)
+[ -z "$(approve ada@example.com "$grace_code")" ] || fail "Grace's code signed Ada in"
+ada_code=$(cargo run --locked --quiet -- login:code ada@example.com | head -n 1)
+back=$(approve ada@example.com "$ada_code")
+[[ "$back" == "$redirect?code="* ]] || fail "Ada's approval went to $back"
+code=$(echo "$back" | sed -E 's/.*[?&]code=([^&]+).*/\1/')
+tokens=$(curl -fsS "$base/oauth/token" -d grant_type=authorization_code -d "client_id=$client" \
+    -d "code=$code" -d "redirect_uri=$redirect" -d "code_verifier=$verifier")
+access=$(echo "$tokens" | jq -r .access_token)
+[ "$(call "$access" list_decks '{}' | jq '.result.structuredContent.decks | length')" = 1 ] || fail "the OAuth token doesn't reach Ada's deck"
+refreshed=$(curl -fsS "$base/oauth/token" -d grant_type=refresh_token -d "client_id=$client" \
+    -d "refresh_token=$(echo "$tokens" | jq -r .refresh_token)")
+[ "$(call "$(echo "$refreshed" | jq -r .access_token)" list_decks '{}' | jq '.result.structuredContent.decks | length')" = 1 ] \
+    || fail "the refreshed token doesn't reach Ada's deck"
+
 status=$(curl -s -o /dev/null -w '%{http_code}' "$base/mcp/v1" -H 'content-type: application/json' -d '{}')
 [ "$status" = 401 ] || fail "a call without a token answered $status"
 [ "$(curl -fsS "$base/api/v1/version" | jq -r .api)" = v1 ] || fail "/api/v1/version"

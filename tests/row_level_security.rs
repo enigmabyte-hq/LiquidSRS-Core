@@ -382,7 +382,7 @@ async fn a_login_as_the_applications_role_is_not_reported(_app: Application) -> 
 /// be put in one of the two.
 #[laravel::test]
 async fn every_table_has_a_policy_or_is_listed_as_shared(_app: Application) -> laravel::Result<()> {
-    const SHARED: [&str; 12] = [
+    const SHARED: [&str; 13] = [
         // The test framework's own marker table.
         "refreshed_database",
         "cache",
@@ -392,6 +392,8 @@ async fn every_table_has_a_policy_or_is_listed_as_shared(_app: Application) -> l
         "job_batches",
         "jobs",
         "migrations",
+        // Assistants that registered for OAuth, which belong to no learner.
+        "oauth_clients",
         "public_deck_cards",
         "public_decks",
         "sessions",

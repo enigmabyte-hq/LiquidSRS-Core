@@ -1,4 +1,5 @@
 use laravel::model::{BelongsTo, model};
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
@@ -12,6 +13,8 @@ pub struct ApiToken {
     #[serde(skip)]
     pub token_hash: String,
     pub last_used_at: Option<Timestamp>,
+    /// The OAuth client the token was issued to, for a token an assistant got by signing in.
+    pub oauth_client_id: Option<Uuid>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

@@ -25,12 +25,12 @@ You need Rust 1.99 or later and PostgreSQL 19.
 cp .env.example .env               # set APP_ENV=local for development
 cargo run -- key:generate
 cargo run -- migrate
-cargo run -- tokens:create you@example.com
 cargo run -- serve                 # http://127.0.0.1:8000
 ```
 
-Add `http://127.0.0.1:8000/mcp/v1` to your assistant as a remote MCP server, with the token as the
-bearer token.
+Add `http://127.0.0.1:8000/mcp/v1` to your assistant as a remote MCP server. When it opens the
+sign-in page, run `cargo run -- login:code you@example.com` and enter the code it prints. For an
+assistant that takes a bearer token instead, `cargo run -- tokens:create you@example.com` makes one.
 
 `tokens:list you@example.com` shows a learner's tokens and `tokens:revoke you@example.com <id>`
 removes one. `.env.example` lists the optional limits on what one learner may keep and do in a day.
