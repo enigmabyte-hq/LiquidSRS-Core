@@ -84,20 +84,23 @@ pub async fn api_catalog() -> Response {
     text("application/linkset+json", catalog.to_string())
 }
 
-/// Assistants sign in with this server's own OAuth, or send a token made with `tokens:create`.
+/// Assistants send a token made with `tokens:create`, or with the `oauth` feature sign in with
+/// this server's own OAuth.
 pub async fn protected_resource() -> Response {
     let base = base_url();
+    let mut resource = serde_json::Map::new();
+    resource.insert("resource".into(), json!(format!("{base}{MCP_PATH}")));
+    resource.insert("resource_name".into(), json!("LiquidSRS"));
+    if cfg!(feature = "oauth") {
+        resource.insert("authorization_servers".into(), json!([base]));
+    }
+    resource.insert("bearer_methods_supported".into(), json!(["header"]));
+    resource.insert("resource_documentation".into(), json!(format!("{base}/llms.txt")));
 
-    Json(json!({
-        "resource": format!("{base}{MCP_PATH}"),
-        "resource_name": "LiquidSRS",
-        "authorization_servers": [base],
-        "bearer_methods_supported": ["header"],
-        "resource_documentation": format!("{base}/llms.txt"),
-    }))
-    .into_response()
+    Json(resource).into_response()
 }
 
+#[cfg(feature = "oauth")]
 /// OAuth authorization server metadata (RFC 8414), as MCP clients look for it.
 pub async fn authorization_server() -> Response {
     let base = base_url();

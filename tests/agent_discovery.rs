@@ -150,3 +150,28 @@ async fn agents_that_ask_for_markdown_get_it(app: Application) {
         assert_eq!(response.text().starts_with("# Page"), markdown, "Accept: {accept}");
     }
 }
+
+/// The OAuth server is there only with the `oauth` feature, and the resource names it only then.
+#[laravel::test]
+async fn the_oauth_server_is_advertised_only_with_its_feature(app: Application) {
+    let resource = app.get("/.well-known/oauth-protected-resource").await.json();
+    let metadata = app.get("/.well-known/oauth-authorization-server").await;
+    let register = app
+        .post("/oauth/register")
+        .json(json!({ "client_name": "Assistant", "redirect_uris": ["https://assistant.example/back"] }))
+        .await;
+
+    if cfg!(feature = "oauth") {
+        assert_eq!(
+            resource["authorization_servers"],
+            json!([app::support::agents::base_url()])
+        );
+        metadata.assert_ok();
+        register.assert_status(201);
+    } else {
+        assert!(resource.get("authorization_servers").is_none(), "{resource}");
+        metadata.assert_not_found();
+        register.assert_not_found();
+        app.get("/oauth/authorize").await.assert_not_found();
+    }
+}

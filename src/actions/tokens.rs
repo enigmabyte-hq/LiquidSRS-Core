@@ -15,6 +15,7 @@ pub async fn issue(user: &User, name: &Name) -> laravel::Result<(ApiToken, Strin
     issue_with(user, name, None).await
 }
 
+#[cfg(feature = "oauth")]
 /// Like [`issue`], for the OAuth client the learner approved.
 pub(crate) async fn issue_to_client(user: &User, name: &Name, client_id: Uuid) -> laravel::Result<(ApiToken, String)> {
     issue_with(user, name, Some(client_id)).await

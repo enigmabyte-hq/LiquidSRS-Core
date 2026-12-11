@@ -21,7 +21,7 @@ export APP_ENV=production APP_URL="$base" LOG_CHANNEL=stderr LOG_LEVEL=warning
 export APP_KEY="base64:$(head -c 32 /dev/urandom | base64)"
 export SESSION_DRIVER=database CACHE_STORE=database QUEUE_CONNECTION=database
 
-DATABASE_URL="$OWNER_URL/$database" cargo run --locked --quiet -- migrate --force
+DATABASE_URL="$OWNER_URL/$database" cargo run --locked --quiet --features oauth -- migrate --force
 
 psql "$OWNER_URL/$database" -q \
     -c "ALTER ROLE app_liquidsrs LOGIN PASSWORD 'two-roles'" \
@@ -31,11 +31,11 @@ learners="postgres://app_liquidsrs:two-roles@$host/$database"
 accounts="postgres://app_liquidsrs_accounts:two-roles@$host/$database"
 export DATABASE_URL="$learners" ACCOUNTS_DATABASE_URL="$accounts"
 
-ada=$(cargo run --locked --quiet -- tokens:create ada@example.com | head -n 1)
-grace=$(cargo run --locked --quiet -- tokens:create grace@example.com | head -n 1)
-cargo run --locked --quiet -- tokens:list ada@example.com | grep -q Assistant || fail "tokens:list shows no token"
+ada=$(cargo run --locked --quiet --features oauth -- tokens:create ada@example.com | head -n 1)
+grace=$(cargo run --locked --quiet --features oauth -- tokens:create grace@example.com | head -n 1)
+cargo run --locked --quiet --features oauth -- tokens:list ada@example.com | grep -q Assistant || fail "tokens:list shows no token"
 
-cargo run --locked --quiet -- serve --port "$port" &
+cargo run --locked --quiet --features oauth -- serve --port "$port" &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 
@@ -82,9 +82,9 @@ approve() { # email, code
         --data-urlencode code_challenge_method=S256 --data-urlencode state=two-roles \
         --data-urlencode "email=$1" --data-urlencode "code=$2" --data-urlencode decision=approve
 }
-grace_code=$(cargo run --locked --quiet -- login:code grace@example.com | head -n 1)
+grace_code=$(cargo run --locked --quiet --features oauth -- login:code grace@example.com | head -n 1)
 [ -z "$(approve ada@example.com "$grace_code")" ] || fail "Grace's code signed Ada in"
-ada_code=$(cargo run --locked --quiet -- login:code ada@example.com | head -n 1)
+ada_code=$(cargo run --locked --quiet --features oauth -- login:code ada@example.com | head -n 1)
 back=$(approve ada@example.com "$ada_code")
 [[ "$back" == "$redirect?code="* ]] || fail "Ada's approval went to $back"
 code=$(echo "$back" | sed -E 's/.*[?&]code=([^&]+).*/\1/')

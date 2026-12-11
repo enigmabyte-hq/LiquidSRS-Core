@@ -28,9 +28,12 @@ cargo run -- migrate
 cargo run -- serve                 # http://127.0.0.1:8000
 ```
 
-Add `http://127.0.0.1:8000/mcp/v1` to your assistant as a remote MCP server. When it opens the
-sign-in page, run `cargo run -- login:code you@example.com` and enter the code it prints. For an
-assistant that takes a bearer token instead, `cargo run -- tokens:create you@example.com` makes one.
+Add `http://127.0.0.1:8000/mcp/v1` to your assistant as a remote MCP server, with a bearer token
+from `cargo run -- tokens:create you@example.com`.
+
+An assistant that only signs in with OAuth needs the `oauth` feature: run the server with
+`cargo run --features oauth -- serve`. When the assistant opens the sign-in page, run
+`cargo run --features oauth -- login:code you@example.com` and enter the code it prints.
 
 `tokens:list you@example.com` shows a learner's tokens and `tokens:revoke you@example.com <id>`
 removes one. `.env.example` lists the optional limits on what one learner may keep and do in a day.
@@ -43,6 +46,7 @@ own routes, middleware, migrations and services:
 ```toml
 [dependencies]
 liquidsrs = { package = "liquidsrs", git = "https://github.com/enigmabyte-hq/LiquidSRS-Core" }
+# Add `features = ["oauth"]` for the OAuth server.
 ```
 
 ```rust

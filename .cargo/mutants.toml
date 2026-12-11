@@ -7,6 +7,8 @@
 # directory .cargo/config.toml shares with your normal builds, and a later `cargo test` can run one.
 # Turn autovacuum off in that PostgreSQL, as CI does (`ALTER SYSTEM SET autovacuum = off`), or a
 # test can now and then take minutes: see the workflows.
+# Mutate and test with every feature on, so the OAuth server's code is tested too.
+additional_cargo_args = ["--all-features"]
 timeout_multiplier = 3.0
 minimum_test_timeout = 120
 

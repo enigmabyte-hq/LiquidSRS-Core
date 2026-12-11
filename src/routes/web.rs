@@ -1,10 +1,10 @@
-use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
-use crate::http::handlers::{agent_discovery, oauth_authorizations};
+use crate::http::handlers::agent_discovery;
 
-/// What AI agents look for at well-known addresses, and the page a learner approves one on. An application built on this one adds its
-/// own pages to the `web` group beside these.
+/// What AI agents look for at well-known addresses, and with the `oauth` feature the page a
+/// learner approves one on. An application built on this one adds its own pages to the `web`
+/// group beside these.
 pub fn routes(route: &mut Router) {
     route.get("/llms.txt", agent_discovery::llms);
     route.get("/.well-known/api-catalog", agent_discovery::api_catalog);
@@ -23,14 +23,8 @@ pub fn routes(route: &mut Router) {
         agent_discovery::protected_resource,
     );
 
-    route.get(
-        "/.well-known/oauth-authorization-server",
-        agent_discovery::authorization_server,
-    );
-    route.get("/oauth/authorize", oauth_authorizations::create);
-    route
-        .post("/oauth/authorize", oauth_authorizations::store)
-        .middleware(Throttle::per_minute(10).bucket("oauth-approval"));
+    #[cfg(feature = "oauth")]
+    crate::routes::oauth::approval_routes(route);
 
     route.fallback(async || laravel::abort(404));
 }

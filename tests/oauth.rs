@@ -2,6 +2,8 @@
 //! the code with PKCE, and refresh tokens that rotate. A model-based test plays random refreshes,
 //! fresh and stale, against a model of which tokens should still work.
 
+#![cfg(feature = "oauth")]
+
 mod common;
 
 use app::actions::login_codes;
