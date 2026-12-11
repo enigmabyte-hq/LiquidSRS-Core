@@ -174,7 +174,7 @@ fn app_with_two_cards_and_few_bytes() -> Application {
 }
 
 /// Cards a learner already has don't count against their limits; a later card that grows past
-/// the byte limit is refused, and one that doesn't grow is taken even past it.
+/// the byte limit is refused, and one that doesn't grow is taken even past both limits.
 #[laravel::test(app = app_with_two_cards_and_few_bytes)]
 async fn later_cards_fit_the_learners_limits(app: Application) {
     let user = User::factory().create().await.unwrap();
@@ -194,11 +194,19 @@ async fn later_cards_fit_the_learners_limits(app: Application) {
     let error = archives::import(&user, &archive(grown)).await.unwrap_err();
     assert_eq!(Refusal::of(&error).and_then(Refusal::limit), Some(Limit::CardBytes));
 
+    // Past both limits, as after they were lowered: three cards, and more bytes than allowed.
     let id = first.id;
     db::query!("UPDATE cards SET back = repeat('y', 40) WHERE id = {id}")
         .statement()
         .await
         .unwrap();
+    db::query!(
+        "INSERT INTO cards (deck_id, user_id, kind, front, back, source, created_at, updated_at)
+         SELECT deck_id, user_id, kind, 'extra', back, source, created_at, updated_at FROM cards WHERE id = {id}"
+    )
+    .statement()
+    .await
+    .unwrap();
     app.travel(1.minute());
     let mut same_size = exported(&user).await;
     for card in same_size["decks"][0]["cards"].as_array_mut().unwrap() {
