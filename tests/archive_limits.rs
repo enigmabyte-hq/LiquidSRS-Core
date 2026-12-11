@@ -490,3 +490,144 @@ async fn imports_never_take_a_day_past_its_reviews(app: Application) {
         }
     }
 }
+
+fn app_with_import_limits() -> Application {
+    app::testing::configure()
+        .with_envs([("MOST_REVIEWS_PER_LEARNER", "7"), ("MOST_DELETED_PER_LEARNER", "4")])
+        .create()
+}
+
+/// An import may bring a learner up to the most reviews they may keep, over all their cards, and
+/// no further. An archive that brings none is taken whatever they keep.
+#[laravel::test(app = app_with_import_limits)]
+async fn imports_stop_at_the_most_reviews_a_learner_keeps(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let earlier: Timestamp = "2020-01-01T00:00:00Z".parse().unwrap();
+    let another_card = |count: usize| archive(vec![deck(vec![card(json!({ "reviews": reviews(count, earlier) }))])]);
+
+    let first = one_card(reviews(4, earlier));
+    assert_eq!(archives::import(&user, &first).await.unwrap().reviews, 4);
+
+    let error = archives::import(&user, &another_card(4)).await.unwrap_err();
+    assert_eq!(Refusal::of(&error).and_then(Refusal::limit), Some(Limit::Reviews));
+    assert_eq!(reviews_kept(&user).await, 4, "a refused archive leaves nothing");
+
+    assert_eq!(archives::import(&user, &another_card(3)).await.unwrap().reviews, 3);
+    assert_eq!(reviews_kept(&user).await, 7);
+
+    let error = archives::import(&user, &one_card(reviews(1, earlier)))
+        .await
+        .unwrap_err();
+    assert_eq!(Refusal::of(&error).and_then(Refusal::limit), Some(Limit::Reviews));
+    assert_eq!(archives::import(&user, &first).await.unwrap().reviews, 0);
+}
+
+/// An import may bring a learner up to the most deletes they may have remembered. One listed
+/// twice counts once, and those already remembered take no room.
+#[laravel::test(app = app_with_import_limits)]
+async fn imports_stop_at_the_most_deletes_a_learner_remembers(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let uids: Vec<_> = (0..6).map(|_| laravel::str::uuid()).collect();
+    let listing = |uids: &[laravel::str::Uuid]| {
+        serde_json::from_value::<Archive>(json!({ "liquidsrs_archive": 1, "decks": [], "deleted": uids })).unwrap()
+    };
+    let remembered = async || {
+        let id = user.id;
+
+        db::query!("SELECT count(*) FROM deleted_records WHERE user_id = {id}")
+            .select_as::<i64>()
+            .await
+            .unwrap()
+            .remove(0)
+    };
+
+    archives::import(&user, &listing(&[uids[0], uids[0], uids[1]]))
+        .await
+        .unwrap();
+    assert_eq!(remembered().await, 2);
+
+    let error = archives::import(&user, &listing(&uids[..5])).await.unwrap_err();
+    assert_eq!(Refusal::of(&error).and_then(Refusal::limit), Some(Limit::Deleted));
+    assert_eq!(remembered().await, 2);
+
+    archives::import(&user, &listing(&uids[..4])).await.unwrap();
+    assert_eq!(remembered().await, 4);
+
+    let error = archives::import(&user, &listing(&uids[4..5])).await.unwrap_err();
+    assert_eq!(Refusal::of(&error).and_then(Refusal::limit), Some(Limit::Deleted));
+    archives::import(&user, &listing(&uids[..4])).await.unwrap();
+    archives::import(&user, &listing(&[])).await.unwrap();
+    assert_eq!(remembered().await, 4);
+}
+
+/// Random archives, each bringing some new reviews of two cards and listing some deletes, new or
+/// listed before, against a model of what the learner keeps: an archive is taken whole when both
+/// totals stay within what the learner may have, and otherwise leaves everything as it was.
+#[laravel::test(app = app_with_import_limits)]
+async fn imports_never_take_a_learner_past_what_they_may_keep(app: Application) {
+    let _ = &app;
+    let earlier: Timestamp = "2020-01-01T00:00:00Z".parse().unwrap();
+    // New reviews for each of two cards, deletes never listed before, and deletes listed before.
+    let step = (prop::array::uniform2(0usize..4), 0usize..3, 0usize..3);
+
+    for steps in common::samples(prop::collection::vec(step, 1..8)) {
+        let user = User::factory().create().await.unwrap();
+        let id = user.id;
+        let cards = [laravel::str::uuid(), laravel::str::uuid()];
+        let deck_uid = laravel::str::uuid();
+        let mut reviews_model = 0usize;
+        let mut deleted_model: Vec<laravel::str::Uuid> = Vec::new();
+
+        for (new_reviews, new_deletes, old_deletes) in &steps {
+            let cards: Vec<Value> = cards
+                .iter()
+                .zip(new_reviews)
+                .map(|(uid, count)| {
+                    json!({ "uid": uid, "kind": "basic", "front": "Q", "back": "A", "reviews": reviews(*count, earlier) })
+                })
+                .collect();
+            let fresh: Vec<_> = (0..*new_deletes).map(|_| laravel::str::uuid()).collect();
+            let listed: Vec<_> = fresh
+                .iter()
+                .chain(deleted_model.iter().take(*old_deletes))
+                .copied()
+                .collect();
+            let archive: Archive = serde_json::from_value(json!({
+                "liquidsrs_archive": 1,
+                "deleted": listed,
+                "decks": [{ "uid": deck_uid, "name": "Deck", "cards": cards }],
+            }))
+            .unwrap();
+            let adding: usize = new_reviews.iter().sum();
+            let reviews_fit = adding == 0 || reviews_model + adding <= 7;
+            let deletes_fit = fresh.is_empty() || deleted_model.len() + fresh.len() <= 4;
+
+            match archives::import(&user, &archive).await {
+                Ok(imported) => {
+                    assert!(reviews_fit && deletes_fit, "{steps:?}");
+                    assert_eq!(imported.reviews, adding, "{steps:?}");
+                    reviews_model += adding;
+                    deleted_model.extend(fresh);
+                }
+                Err(error) => {
+                    let limit = Refusal::of(&error).and_then(Refusal::limit);
+                    assert!(
+                        (limit == Some(Limit::Deleted) && !deletes_fit)
+                            || (limit == Some(Limit::Reviews) && !reviews_fit),
+                        "{steps:?}: {error}"
+                    );
+                }
+            }
+
+            assert_eq!(reviews_kept(&user).await as usize, reviews_model, "{steps:?}");
+            let remembered = db::query!("SELECT count(*) FROM deleted_records WHERE user_id = {id}")
+                .select_as::<i64>()
+                .await
+                .unwrap()
+                .remove(0);
+            assert_eq!(remembered as usize, deleted_model.len(), "{steps:?}");
+        }
+    }
+}

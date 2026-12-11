@@ -47,6 +47,7 @@ doesn't: deletes reach both sides, and a deck or card changed on both keeps the 
 Servers read and send a learner's archive at `/api/v1/archive` with a token the learner made;
 a token an assistant got by signing in is for the MCP server only. A card keeps up to 1,000
 reviews, and an archive's reviews count toward `MOST_REVIEWS_PER_DAY` on the days they happened.
+`MOST_REVIEWS_PER_LEARNER` and `MOST_DELETED_PER_LEARNER` limit what an import may bring a learner to.
 `.env.example` lists the optional limits on what one learner may keep and do in a day.
 
 ## Building on it

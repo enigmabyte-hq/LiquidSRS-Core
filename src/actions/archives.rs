@@ -310,7 +310,7 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
             .map(|record| record.uid)
             .collect();
 
-        check_room_for_deleted(&gone, &archive.deleted)?;
+        check_room_for_deleted(user, &gone, &archive.deleted).await?;
         imported.deleted = delete_listed(user, &archive.deleted).await?;
         gone.extend(archive.deleted.iter().copied());
 
@@ -688,22 +688,30 @@ async fn check_room(
     cards::check_room_for(user.id, new_cards.len() as u64, bytes).await
 }
 
-/// Refuses deletes that would have the learner remember more than [`MOST_DELETED`] of them.
-/// Listing none they don't already remember is never refused.
-fn check_room_for_deleted(remembered: &HashSet<Uuid>, listed: &[Uuid]) -> laravel::Result<()> {
+/// Refuses deletes that would have the learner remember more of them than they may. Listing
+/// none they don't already remember is never refused.
+async fn check_room_for_deleted(user: &User, remembered: &HashSet<Uuid>, listed: &[Uuid]) -> laravel::Result<()> {
     let new: HashSet<&Uuid> = listed.iter().filter(|uid| !remembered.contains(uid)).collect();
 
-    if !new.is_empty() && remembered.len().saturating_add(new.len()) > MOST_DELETED {
-        return Err(refuse(format!(
-            "A learner may have up to {MOST_DELETED} deleted decks and cards remembered, and this archive lists more."
-        )));
+    if new.is_empty() {
+        return Ok(());
+    }
+
+    if let Some(most) = limits::of(user.id).await?.most_deleted_per_learner.map(NonZeroU64::get)
+        && (remembered.len().saturating_add(new.len()) as u64) > most
+    {
+        return Err(over(
+            Limit::Deleted,
+            format!("A learner may have up to {most} deleted decks and cards remembered, and this archive lists more."),
+        ));
     }
 
     Ok(())
 }
 
-/// Refuses reviews that, with the ones the learner already has, would give a card more than
-/// [`MOST_REVIEWS_PER_CARD`] or a day more than the learner may record in one.
+/// Refuses reviews that, with the ones the learner already has, would give the learner more than
+/// they may keep, a card more than [`MOST_REVIEWS_PER_CARD`], or a day more than the learner may
+/// record in one.
 async fn check_room_for_reviews(
     user: &User,
     cards: &[Card],
@@ -734,7 +742,21 @@ async fn check_room_for_reviews(
         }
     }
 
-    if let Some(most) = limits::of(user.id).await?.most_reviews_per_day.map(NonZeroU64::get) {
+    let limits = limits::of(user.id).await?;
+
+    if let Some(most) = limits.most_reviews_per_learner.map(NonZeroU64::get)
+        && (kept.len().saturating_add(new_reviews.len()) as u64) > most
+    {
+        return Err(over(
+            Limit::Reviews,
+            format!(
+                "A learner may keep up to {most} reviews, and this archive would make {} into more.",
+                kept.len()
+            ),
+        ));
+    }
+
+    if let Some(most) = limits.most_reviews_per_day.map(NonZeroU64::get) {
         let day_of = |at: Timestamp| at.to_zoned_datetime(laravel::time::tz::TimeZone::UTC).date();
         let mut per_day: HashMap<laravel::time::civil::Date, u64> = HashMap::new();
 
@@ -837,33 +859,4 @@ async fn reschedule(user: &User, card_id: u64) -> laravel::Result<()> {
     .await?;
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_learner_remembers_up_to_the_most_deletes() {
-        let uids = |count: usize| -> Vec<Uuid> { (0..count).map(|_| laravel::str::uuid()).collect() };
-        let nearly_full: HashSet<Uuid> = uids(MOST_DELETED - 2).into_iter().collect();
-        let known: Vec<Uuid> = nearly_full.iter().take(5).copied().collect();
-        let twice = |uid: Uuid| vec![uid, uid];
-
-        assert!(check_room_for_deleted(&nearly_full, &uids(2)).is_ok());
-        assert!(check_room_for_deleted(&nearly_full, &uids(3)).is_err());
-        // One listed twice is remembered once, and those already remembered take no room.
-        assert!(
-            check_room_for_deleted(
-                &nearly_full,
-                &[twice(laravel::str::uuid()), uids(1), known.clone()].concat()
-            )
-            .is_ok()
-        );
-
-        let full: HashSet<Uuid> = nearly_full.iter().copied().chain(uids(2)).collect();
-        assert!(check_room_for_deleted(&full, &uids(1)).is_err());
-        assert!(check_room_for_deleted(&full, &known).is_ok());
-        assert!(check_room_for_deleted(&full, &[]).is_ok());
-    }
 }

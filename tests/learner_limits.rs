@@ -24,6 +24,8 @@ fn limits_with(most_cards: Option<u64>, new_cards_per_day: u64, most_reviews: Op
         most_card_bytes_per_learner: None,
         most_tutor_bytes_per_learner: None,
         most_reviews_per_day: most_reviews.and_then(NonZeroU64::new),
+        most_reviews_per_learner: None,
+        most_deleted_per_learner: None,
         most_feedback_per_day: None,
         longest_query_seconds: None,
         new_cards_per_day,

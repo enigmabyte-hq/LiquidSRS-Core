@@ -20,6 +20,14 @@ pub struct Limits {
     /// The most reviews one learner may record in a day. Unset, there is no limit.
     #[env("MOST_REVIEWS_PER_DAY")]
     pub most_reviews_per_day: Option<NonZeroU64>,
+    /// The most reviews one learner may have after importing an archive. Recording a review is
+    /// held to `MOST_REVIEWS_PER_DAY` instead. Unset, there is no limit.
+    #[env("MOST_REVIEWS_PER_LEARNER")]
+    pub most_reviews_per_learner: Option<NonZeroU64>,
+    /// The most deleted decks and cards one learner may have remembered after importing an
+    /// archive, which lists the ones deleted elsewhere. Unset, there is no limit.
+    #[env("MOST_DELETED_PER_LEARNER")]
+    pub most_deleted_per_learner: Option<NonZeroU64>,
     /// The most feedback notes one learner may send in a day. Unset, there is no limit.
     #[env("MOST_FEEDBACK_PER_DAY")]
     pub most_feedback_per_day: Option<NonZeroU64>,
