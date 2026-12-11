@@ -1,5 +1,4 @@
 use laravel::prelude::*;
-use serde_json::value::RawValue;
 
 use crate::actions::archives::{self, Archive};
 use crate::actions::refusals::refuse;
@@ -21,9 +20,10 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     let Some(user) = bearer::learner(&request).await? else {
         return Ok(bearer::unauthorized());
     };
-    let body: Box<RawValue> = request.json()?;
+    // As sent, before input middleware trims strings or turns an empty one into null.
+    let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
     let archive: Archive =
-        serde_json::from_str(body.get()).map_err(|error| refuse(format!("That isn't a LiquidSRS archive: {error}")))?;
+        serde_json::from_slice(body).map_err(|error| refuse(format!("That isn't a LiquidSRS archive: {error}")))?;
     database_scope::act_as(&user).await?;
 
     Ok(Json(archives::import(&user, &archive).await?).into_response())
