@@ -6,6 +6,7 @@ pub mod public_decks;
 pub mod refusals;
 pub mod reviews;
 pub mod study;
+pub mod sync;
 pub mod tokens;
 pub mod transfers;
 pub mod tutor;

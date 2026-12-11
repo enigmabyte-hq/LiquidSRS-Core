@@ -93,6 +93,19 @@ async fn schedules(user: &User) -> Vec<(String, Schedule)> {
     schedules
 }
 
+/// An archive without when each deck and card last changed, which differs between accounts that
+/// imported an undated archive at different times.
+fn undated(archive: Archive) -> Value {
+    let mut value = serde_json::to_value(archive).unwrap();
+    for deck in value["decks"].as_array_mut().unwrap() {
+        deck.as_object_mut().unwrap().remove("updated_at");
+        for card in deck["cards"].as_array_mut().unwrap() {
+            card.as_object_mut().unwrap().remove("updated_at");
+        }
+    }
+    value
+}
+
 fn archive(value: Value) -> Archive {
     serde_json::from_value(value).unwrap()
 }
@@ -229,8 +242,8 @@ async fn reviews_in_any_order_give_one_schedule(app: Application) {
             let got = schedules(user).await;
             expected[0].1.assert_matches(&got[0].1, &format!("{history:?}"));
             assert_eq!(
-                serde_json::to_value(archives::export(user).await.unwrap()).unwrap(),
-                serde_json::to_value(archives::export(&together).await.unwrap()).unwrap(),
+                undated(archives::export(user).await.unwrap()),
+                undated(archives::export(&together).await.unwrap()),
             );
         }
     }
