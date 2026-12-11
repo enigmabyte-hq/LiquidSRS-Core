@@ -386,7 +386,8 @@ pub async fn update(user: &User, card_id: u64, edit: &CardEdit) -> laravel::Resu
             .html
             .as_deref()
             .map(str::trim)
-            .filter(|html| card.kind == CardKind::Custom && !html.is_empty())
+            // `check_edit` refused HTML on any other kind of card.
+            .filter(|html| !html.is_empty())
             .map(str::to_owned);
         let draft = Draft {
             kind: card.kind,
