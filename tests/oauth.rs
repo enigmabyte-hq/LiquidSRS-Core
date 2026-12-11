@@ -376,10 +376,9 @@ async fn refresh_tokens_rotate_and_a_replay_ends_the_grant(app: Application) {
 }
 
 /// A login code is eight letters from the code alphabet, may be typed in lower case with spaces
-/// and a dash, and works only for its own learner.
+/// and a dash, and works only for its own learner and only for ten minutes.
 #[laravel::test]
 async fn a_login_code_is_typed_loosely_but_only_by_its_learner(app: Application) {
-    let _ = &app;
     let ada = User::factory().create().await.unwrap();
     let grace = User::factory().create().await.unwrap();
 
@@ -404,8 +403,15 @@ async fn a_login_code_is_typed_loosely_but_only_by_its_learner(app: Application)
     };
     assert!(!redeem(&ada, code.clone()).await);
 
+    let stranger = User::factory().create().await.unwrap();
+    assert!(!redeem(&stranger, code.clone()).await);
+
     let loose = format!(" {}-{} ", code[..4].to_lowercase(), code[4..].to_lowercase());
     assert!(redeem(&grace, loose).await);
+
+    let late = login_code(&ada).await;
+    app.travel(11.minutes());
+    assert!(!redeem(&ada, late).await);
 }
 
 #[laravel::test]
