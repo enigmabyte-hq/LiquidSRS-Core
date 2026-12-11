@@ -20,7 +20,6 @@ env:
     RUST_VERSION: '1.100.1' # keep in step with ci.yml
     CARGO_MUTANTS_VERSION: '27.1.0'
     CARGO_TERM_COLOR: always
-    CARGO_INCREMENTAL: 0
     # The crate's .cargo/config.toml puts builds in a shared cache directory; keep them in this checkout.
     CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
     # Each parallel build keeps its own target directory. Without debug info they are much smaller
@@ -64,8 +63,11 @@ jobs:
             - name: cargo-mutants (exact version, built from its own lockfile)
               run: cargo install --locked --version "$CARGO_MUTANTS_VERSION" cargo-mutants
             # One build at a time per shard: the suite resets the shard's one database.
-            - run: cargo mutants --no-shuffle -j 1 --shard "$SHARD/8"
+            - run: cargo mutants --no-shuffle -j 1 --shard "$SHARD/8" --sharding round-robin
               env:
+                  # Each mutant changes one function, so an incremental build redoes only a little
+                  # of the work of the build before it.
+                  CARGO_INCREMENTAL: 1
                   SHARD: ${{ matrix.shard }}
             - name: Show what survived
               if: failure()
