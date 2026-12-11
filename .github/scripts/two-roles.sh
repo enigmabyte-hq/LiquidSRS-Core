@@ -109,6 +109,10 @@ archive=$(curl -fsS "$base/api/v1/archive" -H "authorization: Bearer $ada")
 sent=$(curl -fsS "$base/api/v1/archive" -H "authorization: Bearer $grace" -H 'content-type: application/json' \
     -d '{"liquidsrs_archive":1,"decks":[{"uid":"0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","name":"Synced","cards":[]}]}')
 [ "$(echo "$sent" | jq .decks)" = 1 ] || fail "Grace's archive import: $sent"
+# An assistant's token is for MCP: the archive takes only a token the learner made.
+assistants=$(echo "$refreshed" | jq -r .access_token)
+status=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/archive" -H "authorization: Bearer $assistants")
+[ "$status" = 403 ] || fail "the archive answered an assistant's token with $status"
 [ "$(call "$ada" list_decks '{}' | jq '.result.structuredContent.decks | length')" = 1 ] || fail "Grace's import reached Ada"
 
 # Each login reaches only its own tables, and the learners' login sees no rows until it acts as one.

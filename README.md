@@ -44,7 +44,9 @@ To keep an account here in step with one on another server, such as liquidsrs.co
 there and run `sync:link you@example.com` (add `--server https://your.server` for another one),
 which asks for it (or reads it from `SYNC_TOKEN`). Then `sync you@example.com` brings over what each side has that the other
 doesn't: deletes reach both sides, and a deck or card changed on both keeps the later change.
-Servers read and send a learner's archive at `/api/v1/archive` with the learner's token.
+Servers read and send a learner's archive at `/api/v1/archive` with a token the learner made;
+a token an assistant got by signing in is for the MCP server only. A card keeps up to 1,000
+reviews, and an archive's reviews count toward `MOST_REVIEWS_PER_DAY` on the days they happened.
 `.env.example` lists the optional limits on what one learner may keep and do in a day.
 
 ## Building on it

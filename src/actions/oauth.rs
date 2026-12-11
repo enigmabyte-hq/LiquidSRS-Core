@@ -21,6 +21,10 @@ pub const MOST_REDIRECT_URIS: usize = 10;
 pub const LONGEST_REDIRECT_URI: usize = 2_000;
 pub const LONGEST_STATE: usize = 1_000;
 const CODE_LIFETIME: SignedDuration = SignedDuration::from_mins(5);
+/// How long a client that no learner approved stays registered.
+const UNUSED_CLIENT_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
+/// How long a used refresh token is remembered, to notice it being used again.
+const USED_REFRESH_TOKEN_LIFETIME: SignedDuration = SignedDuration::from_hours(24 * 30);
 
 /// What an assistant sends to register, as in RFC 7591. Only these fields are read.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -47,12 +51,30 @@ pub async fn register(registration: &Registration) -> laravel::Result<OAuthClien
         )));
     }
 
+    forget_unused_clients().await?;
+
     create!(OAuthClient {
         id: laravel::str::uuid7(),
         name: name.as_str(),
         redirect_uris: laravel::db::Json(registration.redirect_uris.clone()),
     })
     .await
+}
+
+/// Removes clients that registered more than [`UNUSED_CLIENT_LIFETIME`] ago and that no learner
+/// has approved since. A database function does it, because the application's role sees only one
+/// learner's tokens.
+async fn forget_unused_clients() -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    let before = now
+        .checked_sub(UNUSED_CLIENT_LIFETIME)
+        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+
+    db::query!("SELECT forget_unused_oauth_clients({before}, {now})")
+        .statement()
+        .await?;
+
+    Ok(())
 }
 
 /// HTTPS anywhere, or HTTP to this machine for an assistant running on it, with no fragment and
@@ -224,6 +246,11 @@ fn is_verifier(text: &str) -> bool {
 /// The learner approved: a one-time code for the assistant, and where to send the learner with it.
 pub async fn approve(user: &User, request: &AuthorizationRequest) -> laravel::Result<String> {
     let code = laravel::str::random(43);
+
+    OAuthCode::query()
+        .filter(OAuthCode::user_id.eq(user.id) & OAuthCode::expires_at.lt(laravel::now()))
+        .delete()
+        .await?;
 
     create!(OAuthCode {
         user_id: user.id,
@@ -433,6 +460,19 @@ async fn refresh(params: &TokenParams, client_id: Uuid) -> laravel::Result<Resul
         if let Some(api_token_id) = replaced {
             tokens::revoke(&user, api_token_id).await?;
         }
+
+        let long_ago = laravel::now()
+            .timestamp()
+            .checked_sub(USED_REFRESH_TOKEN_LIFETIME)
+            .map_err(|error| laravel::Error::msg(error.to_string()))?;
+        OAuthRefreshToken::query()
+            .filter(
+                OAuthRefreshToken::user_id.eq(user.id)
+                    & OAuthRefreshToken::client_id.eq(client_id)
+                    & OAuthRefreshToken::used_at.lt(long_ago),
+            )
+            .delete()
+            .await?;
 
         issue(&user, client_id, &resource).await
     })
