@@ -36,11 +36,24 @@ pub const MOST_CARDS_PER_BATCH: usize = 1_000;
 pub const LONGEST_SEARCH: usize = 500;
 pub const MOST_CARDS_PER_SEARCH: u64 = 50;
 
+pub(crate) const UNSTORABLE: &str = "A card has a character that can't be stored.";
+
+/// Whether the database can store these sides of a card: its text columns take no NUL.
+pub(crate) fn storable(front: &str, back: &str, html: Option<&str>) -> bool {
+    ![Some(front), Some(back), html]
+        .into_iter()
+        .flatten()
+        .any(|text| text.contains('\0'))
+}
+
 /// Says what is wrong with the first note that can't be saved, whichever surface it came from.
 pub fn check(notes: &[NewCard]) -> Result<(), String> {
     for note in notes {
         if note.front.trim().is_empty() {
             return Err("Every card needs a front.".to_owned());
+        }
+        if !storable(&note.front, &note.back, note.html.as_deref()) {
+            return Err(UNSTORABLE.to_owned());
         }
         if note.kind == CardKind::Reverse && note.back.trim().is_empty() {
             return Err(
@@ -347,6 +360,9 @@ pub fn check_edit(card: &Card, edit: &CardEdit) -> Result<(), String> {
 
     if front.is_empty() {
         return Err("Every card needs a front.".to_owned());
+    }
+    if !storable(front, back, html) {
+        return Err(UNSTORABLE.to_owned());
     }
     if front.chars().count() > LONGEST_TEXT || back.chars().count() > LONGEST_TEXT {
         return Err(format!(

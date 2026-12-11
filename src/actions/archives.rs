@@ -30,6 +30,8 @@ pub const MOST_DELETED: usize = 500_000;
 /// How far ahead of this server's clock a time in an archive may be, for servers whose clocks
 /// differ a little.
 const CLOCK_SKEW: SignedDuration = SignedDuration::from_hours(1);
+/// The earliest time an archive may give a review or a change: the start of 1970.
+const EARLIEST: Timestamp = Timestamp::UNIX_EPOCH;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
 
@@ -185,6 +187,7 @@ pub fn check(archive: &Archive, now: Timestamp) -> Result<(), String> {
 
     let latest = now.checked_add(CLOCK_SKEW).unwrap_or(now);
     let in_future = |at: Option<Timestamp>| at.is_some_and(|at| at > latest);
+    let too_early = |at: Option<Timestamp>| at.is_some_and(|at| at < EARLIEST);
 
     let mut names = HashSet::new();
     let mut uids = HashSet::new();
@@ -195,6 +198,9 @@ pub fn check(archive: &Archive, now: Timestamp) -> Result<(), String> {
 
         if !names.insert(name.as_str().to_owned()) {
             return Err(format!("The archive has two decks named \"{name}\"."));
+        }
+        if deck.name.contains('\0') || deck.description.as_deref().is_some_and(|text| text.contains('\0')) {
+            return Err(format!("The deck \"{name}\" has a character that can't be stored."));
         }
         if deck
             .description
@@ -211,6 +217,9 @@ pub fn check(archive: &Archive, now: Timestamp) -> Result<(), String> {
         if in_future(deck.updated_at) {
             return Err("A deck in the archive was changed in the future.".to_owned());
         }
+        if too_early(deck.updated_at) {
+            return Err("A deck in the archive was changed before 1970.".to_owned());
+        }
 
         for card in &deck.cards {
             check_card(card)?;
@@ -221,10 +230,16 @@ pub fn check(archive: &Archive, now: Timestamp) -> Result<(), String> {
             if in_future(card.updated_at) {
                 return Err("A card in the archive was changed in the future.".to_owned());
             }
+            if too_early(card.updated_at) {
+                return Err("A card in the archive was changed before 1970.".to_owned());
+            }
 
             for review in &card.reviews {
                 if review.reviewed_at > latest {
                     return Err("A review in the archive is dated in the future.".to_owned());
+                }
+                if review.reviewed_at < EARLIEST {
+                    return Err("A review in the archive is dated before 1970.".to_owned());
                 }
                 if !uids.insert(review.uid) {
                     return Err(format!("The archive uses the uid {} twice.", review.uid));
@@ -239,6 +254,9 @@ pub fn check(archive: &Archive, now: Timestamp) -> Result<(), String> {
 fn check_card(card: &ArchivedCard) -> Result<(), String> {
     if card.front.trim().is_empty() {
         return Err("Every card needs a front.".to_owned());
+    }
+    if !cards::storable(&card.front, &card.back, card.html.as_deref()) {
+        return Err(cards::UNSTORABLE.to_owned());
     }
     if card.front.chars().count() > LONGEST_TEXT || card.back.chars().count() > LONGEST_TEXT {
         return Err(format!(
@@ -292,6 +310,7 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
             .map(|record| record.uid)
             .collect();
 
+        check_room_for_deleted(&gone, &archive.deleted)?;
         imported.deleted = delete_listed(user, &archive.deleted).await?;
         gone.extend(archive.deleted.iter().copied());
 
@@ -332,7 +351,8 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
             .filter(|(_, review)| !known_reviews.contains(&review.uid))
             .collect();
 
-        check_room(user, decks.len(), new_decks, &new_cards, &new_reviews).await?;
+        check_room(user, decks.len(), new_decks, &new_cards).await?;
+        check_room_for_reviews(user, &cards, &reviews, &new_reviews).await?;
 
         let mut card_ids: HashMap<Uuid, u64> = cards.iter().map(|card| (card.uid, card.id)).collect();
         let mut rescheduled = BTreeSet::new();
@@ -618,14 +638,19 @@ async fn delete_listed(user: &User, uids: &[Uuid]) -> laravel::Result<usize> {
 
 /// Remembers that the learner deleted these decks or cards.
 pub(crate) async fn remember_deleted(user_id: u64, uids: &[Uuid]) -> laravel::Result<()> {
-    for uid in uids {
-        db::query!(
-            "INSERT INTO deleted_records (user_id, uid, deleted_at) VALUES ({user_id}, {uid}, now())
-             ON CONFLICT (user_id, uid) DO NOTHING"
-        )
-        .statement()
-        .await?;
+    if uids.is_empty() {
+        return Ok(());
     }
+
+    let listed = serde_json::to_string(uids)?;
+
+    db::query!(
+        "INSERT INTO deleted_records (user_id, uid, deleted_at)
+         SELECT {user_id}, listed.uid::uuid, now() FROM json_array_elements_text({listed}::json) AS listed (uid)
+         ON CONFLICT (user_id, uid) DO NOTHING"
+    )
+    .statement()
+    .await?;
 
     Ok(())
 }
@@ -635,7 +660,6 @@ async fn check_room(
     kept_decks: usize,
     new_decks: usize,
     new_cards: &[&ArchivedCard],
-    new_reviews: &[(Uuid, &ArchivedReview)],
 ) -> laravel::Result<()> {
     if kept_decks.saturating_add(new_decks) as u64 > MOST_DECKS {
         return Err(over(
@@ -661,16 +685,65 @@ async fn check_room(
         })
         .fold(0u64, u64::saturating_add);
 
-    cards::check_room_for(user.id, new_cards.len() as u64, bytes).await?;
+    cards::check_room_for(user.id, new_cards.len() as u64, bytes).await
+}
+
+/// Refuses deletes that would have the learner remember more than [`MOST_DELETED`] of them.
+/// Listing none they don't already remember is never refused.
+fn check_room_for_deleted(remembered: &HashSet<Uuid>, listed: &[Uuid]) -> laravel::Result<()> {
+    let new: HashSet<&Uuid> = listed.iter().filter(|uid| !remembered.contains(uid)).collect();
+
+    if !new.is_empty() && remembered.len().saturating_add(new.len()) > MOST_DELETED {
+        return Err(refuse(format!(
+            "A learner may have up to {MOST_DELETED} deleted decks and cards remembered, and this archive lists more."
+        )));
+    }
+
+    Ok(())
+}
+
+/// Refuses reviews that, with the ones the learner already has, would give a card more than
+/// [`MOST_REVIEWS_PER_CARD`] or a day more than the learner may record in one.
+async fn check_room_for_reviews(
+    user: &User,
+    cards: &[Card],
+    kept: &[Review],
+    new_reviews: &[(Uuid, &ArchivedReview)],
+) -> laravel::Result<()> {
+    if new_reviews.is_empty() {
+        return Ok(());
+    }
+
+    let uid_of: HashMap<u64, Uuid> = cards.iter().map(|card| (card.id, card.uid)).collect();
+    let mut per_card: HashMap<Uuid, usize> = HashMap::new();
+
+    for review in kept {
+        if let Some(uid) = uid_of.get(&review.card_id) {
+            let count = per_card.entry(*uid).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+    for (card_uid, _) in new_reviews {
+        let count = per_card.entry(*card_uid).or_default();
+        *count = count.saturating_add(1);
+
+        if *count > MOST_REVIEWS_PER_CARD {
+            return Err(refuse(format!(
+                "A card may have up to {MOST_REVIEWS_PER_CARD} reviews, and this archive would give one more."
+            )));
+        }
+    }
 
     if let Some(most) = limits::of(user.id).await?.most_reviews_per_day.map(NonZeroU64::get) {
+        let day_of = |at: Timestamp| at.to_zoned_datetime(laravel::time::tz::TimeZone::UTC).date();
         let mut per_day: HashMap<laravel::time::civil::Date, u64> = HashMap::new();
 
+        for review in kept {
+            let count = per_day.entry(day_of(review.reviewed_at)).or_default();
+            *count = count.saturating_add(1);
+        }
         for (_, review) in new_reviews {
-            let day = review
-                .reviewed_at
-                .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
-                .date();
+            let day = day_of(review.reviewed_at);
             let count = per_day.entry(day).or_default();
             *count = count.saturating_add(1);
 
@@ -764,4 +837,33 @@ async fn reschedule(user: &User, card_id: u64) -> laravel::Result<()> {
     .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_learner_remembers_up_to_the_most_deletes() {
+        let uids = |count: usize| -> Vec<Uuid> { (0..count).map(|_| laravel::str::uuid()).collect() };
+        let nearly_full: HashSet<Uuid> = uids(MOST_DELETED - 2).into_iter().collect();
+        let known: Vec<Uuid> = nearly_full.iter().take(5).copied().collect();
+        let twice = |uid: Uuid| vec![uid, uid];
+
+        assert!(check_room_for_deleted(&nearly_full, &uids(2)).is_ok());
+        assert!(check_room_for_deleted(&nearly_full, &uids(3)).is_err());
+        // One listed twice is remembered once, and those already remembered take no room.
+        assert!(
+            check_room_for_deleted(
+                &nearly_full,
+                &[twice(laravel::str::uuid()), uids(1), known.clone()].concat()
+            )
+            .is_ok()
+        );
+
+        let full: HashSet<Uuid> = nearly_full.iter().copied().chain(uids(2)).collect();
+        assert!(check_room_for_deleted(&full, &uids(1)).is_err());
+        assert!(check_room_for_deleted(&full, &known).is_ok());
+        assert!(check_room_for_deleted(&full, &[]).is_ok());
+    }
 }
