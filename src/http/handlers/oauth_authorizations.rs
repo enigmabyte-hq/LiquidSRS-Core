@@ -1,10 +1,11 @@
-use laravel::auth::UserProvider;
+use laravel::auth::{Auth, UserProvider};
 use laravel::prelude::*;
 use laravel::view::Html;
 use sha2::{Digest, Sha256};
 
 use crate::actions::login_codes;
 use crate::actions::oauth::{self, AuthorizationParams, AuthorizationRequest, Rejection};
+use crate::models::User;
 use crate::support::{accounts, database_scope};
 
 #[laravel::query]
@@ -34,8 +35,9 @@ pub struct Approval {
     pub decision: Option<String>,
 }
 
-/// The approval page an assistant sends the learner to.
-pub async fn create(Query(query): Query<AuthorizeQuery>) -> laravel::Result<Response> {
+/// The approval page an assistant sends the learner to. A learner already signed in to an app
+/// built on the core approves as themselves; anyone else signs in with a terminal code.
+pub async fn create(Query(query): Query<AuthorizeQuery>, auth: Auth<User>) -> laravel::Result<Response> {
     let params = AuthorizationParams {
         response_type: query.response_type,
         client_id: query.client_id,
@@ -48,16 +50,21 @@ pub async fn create(Query(query): Query<AuthorizeQuery>) -> laravel::Result<Resp
     };
 
     Ok(match oauth::authorization_request(&params).await? {
-        Ok(request) => page(&request, &params, None, ""),
+        Ok(request) => match auth.user().await? {
+            Some(user) => approval_page(&request, &params, &user)?,
+            None => page(&request, &params, None, ""),
+        },
         // Nobody has pressed anything yet, so the way back to the assistant is a link to follow.
         Err(Rejection::Redirected(to)) => way_back(&to),
         Err(rejection) => rejected(rejection),
     })
 }
 
-/// The learner signs in with a code from the server's terminal and approves, or says no.
+/// The learner approves or says no, signing in with a code from the server's terminal unless
+/// they are signed in already.
 pub async fn store(request: Request) -> laravel::Result<Response> {
     let input: Approval = request.parse()?;
+    let signed_in: Option<User> = request.user().await?;
     let params = AuthorizationParams {
         response_type: input.response_type,
         client_id: input.client_id,
@@ -75,6 +82,12 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 
     if input.decision.as_deref() != Some("approve") {
         return Ok(Redirect::to(oauth::deny(&authorization)).into_response());
+    }
+
+    if let Some(user) = signed_in {
+        database_scope::act_as(&user).await?;
+
+        return Ok(Redirect::to(oauth::approve(&user, &authorization).await?).into_response());
     }
 
     let email = input.email.unwrap_or_default().trim().to_lowercase();
@@ -132,22 +145,33 @@ input{display:block;width:100%;box-sizing:border-box;padding:.5rem;margin-top:.2
 button[value=approve]{background:#1c1917;color:#fff}button[value=deny]{background:#fff}\
 .error{color:#b91c1c}.hint{color:#57534e;font-size:.875rem}code{background:#f5f5f4;padding:.1rem .3rem;border-radius:.25rem}";
 
+fn approval_page(
+    request: &AuthorizationRequest,
+    params: &AuthorizationParams,
+    user: &User,
+) -> laravel::Result<Response> {
+    let body = format!(
+        r#"<h1>Connect {name}?</h1>
+<p><strong>{name}</strong> wants to make and review cards in your LiquidSRS account, <strong>{email}</strong>. You'll go back to <strong>{host}</strong>.</p>
+<form method="post" action="/oauth/authorize"><input type="hidden" name="_token" value="{token}">{hidden}
+<div class="actions"><button type="submit" name="decision" value="approve">Connect</button><button type="submit" name="decision" value="deny">Cancel</button></div>
+</form>"#,
+        name = escape(&request.client.name),
+        email = escape(&user.email),
+        host = escape(request.redirect_host()),
+        token = escape(&laravel::session::csrf_token()?),
+        hidden = hidden_fields(params),
+    );
+
+    Ok(document(
+        "Connect an assistant",
+        &body,
+        Some(&request.redirect_origin()),
+    ))
+}
+
 fn page(request: &AuthorizationRequest, params: &AuthorizationParams, error: Option<&str>, email: &str) -> Response {
-    let hidden = [
-        ("response_type", params.response_type.as_deref()),
-        ("client_id", params.client_id.as_deref()),
-        ("redirect_uri", params.redirect_uri.as_deref()),
-        ("code_challenge", params.code_challenge.as_deref()),
-        ("code_challenge_method", params.code_challenge_method.as_deref()),
-        ("state", params.state.as_deref()),
-        ("resource", params.resource.as_deref()),
-        ("scope", params.scope.as_deref()),
-    ]
-    .into_iter()
-    .filter_map(|(name, value)| {
-        value.map(|value| format!(r#"<input type="hidden" name="{name}" value="{}">"#, escape(value)))
-    })
-    .collect::<String>();
+    let hidden = hidden_fields(params);
     let error = error.map_or_else(String::new, |error| {
         format!(r#"<p class="error" role="alert">{}</p>"#, escape(error))
     });
@@ -171,6 +195,24 @@ fn page(request: &AuthorizationRequest, params: &AuthorizationParams, error: Opt
     );
 
     document("Connect an assistant", &body, Some(&request.redirect_origin()))
+}
+
+fn hidden_fields(params: &AuthorizationParams) -> String {
+    [
+        ("response_type", params.response_type.as_deref()),
+        ("client_id", params.client_id.as_deref()),
+        ("redirect_uri", params.redirect_uri.as_deref()),
+        ("code_challenge", params.code_challenge.as_deref()),
+        ("code_challenge_method", params.code_challenge_method.as_deref()),
+        ("state", params.state.as_deref()),
+        ("resource", params.resource.as_deref()),
+        ("scope", params.scope.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| {
+        value.map(|value| format!(r#"<input type="hidden" name="{name}" value="{}">"#, escape(value)))
+    })
+    .collect()
 }
 
 /// A page under its own policy: its one style block, and forms that post here and go on to the
