@@ -318,3 +318,29 @@ async fn an_edit_that_doesnt_grow_a_card_is_taken_past_the_byte_limit(app: Appli
     };
     cards::update(&user, id, &same_size).await.unwrap().unwrap();
 }
+
+/// Both cards of a reverse note are studied from the back too, so an edit keeps a back. A basic
+/// card may lose its back.
+#[laravel::test]
+async fn a_reverse_card_keeps_a_back(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let cards = made_cards(&user).await;
+    let blank = |back: &str| CardEdit {
+        front: "front".to_owned(),
+        back: back.to_owned(),
+        html: None,
+    };
+
+    for card in cards.iter().filter(|card| card.kind == CardKind::Reverse) {
+        for back in ["", "  "] {
+            let error = cards::update(&user, card.id, &blank(back)).await.unwrap_err();
+            assert!(Refusal::of(&error).is_some_and(|refusal| refusal.message().contains("needs a back")));
+        }
+        assert!(cards::update(&user, card.id, &blank("b")).await.unwrap().is_some());
+    }
+    assert!(cards.iter().any(|card| card.kind == CardKind::Reverse));
+
+    let basic = cards.iter().find(|card| card.kind == CardKind::Basic).unwrap();
+    assert!(cards::update(&user, basic.id, &blank("")).await.unwrap().is_some());
+}
