@@ -1,0 +1,197 @@
+use laravel::auth::UserProvider;
+use laravel::prelude::*;
+use laravel::view::Html;
+use sha2::{Digest, Sha256};
+
+use crate::actions::login_codes;
+use crate::actions::oauth::{self, AuthorizationParams, AuthorizationRequest, Rejection};
+use crate::support::{accounts, database_scope};
+
+#[laravel::query]
+pub struct AuthorizeQuery {
+    pub response_type: Option<String>,
+    pub client_id: Option<String>,
+    pub redirect_uri: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+    pub state: Option<String>,
+    pub resource: Option<String>,
+    pub scope: Option<String>,
+}
+
+#[laravel::input]
+pub struct Approval {
+    pub response_type: Option<String>,
+    pub client_id: Option<String>,
+    pub redirect_uri: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+    pub state: Option<String>,
+    pub resource: Option<String>,
+    pub scope: Option<String>,
+    pub email: Option<String>,
+    pub code: Option<String>,
+    pub decision: Option<String>,
+}
+
+/// The approval page an assistant sends the learner to.
+pub async fn create(Query(query): Query<AuthorizeQuery>) -> laravel::Result<Response> {
+    let params = AuthorizationParams {
+        response_type: query.response_type,
+        client_id: query.client_id,
+        redirect_uri: query.redirect_uri,
+        code_challenge: query.code_challenge,
+        code_challenge_method: query.code_challenge_method,
+        state: query.state,
+        resource: query.resource,
+        scope: query.scope,
+    };
+
+    Ok(match oauth::authorization_request(&params).await? {
+        Ok(request) => page(&request, &params, None, ""),
+        Err(rejection) => rejected(rejection),
+    })
+}
+
+/// The learner signs in with a code from the server's terminal and approves, or says no.
+pub async fn store(request: Request) -> laravel::Result<Response> {
+    let input: Approval = request.parse()?;
+    let params = AuthorizationParams {
+        response_type: input.response_type,
+        client_id: input.client_id,
+        redirect_uri: input.redirect_uri,
+        code_challenge: input.code_challenge,
+        code_challenge_method: input.code_challenge_method,
+        state: input.state,
+        resource: input.resource,
+        scope: input.scope,
+    };
+    let authorization = match oauth::authorization_request(&params).await? {
+        Ok(authorization) => authorization,
+        Err(rejection) => return Ok(rejected(rejection)),
+    };
+
+    if input.decision.as_deref() != Some("approve") {
+        return Ok(Redirect::to(oauth::deny(&authorization)).into_response());
+    }
+
+    let email = input.email.unwrap_or_default().trim().to_lowercase();
+    let code = input.code.unwrap_or_default();
+    let user = accounts::Users.find_for_login(&email).await?;
+    let signed_in = match &user {
+        Some(user) => {
+            database_scope::act_as(user).await?;
+            login_codes::redeem(user, &code).await?
+        }
+        None => false,
+    };
+
+    match user.filter(|_| signed_in) {
+        Some(user) => Ok(Redirect::to(oauth::approve(&user, &authorization).await?).into_response()),
+        // Answered as a page rather than an error, so that the wrong try is counted.
+        None => Ok(page(
+            &authorization,
+            &params,
+            Some("That email address and code don't match. Run login:code again for a new code."),
+            &email,
+        )),
+    }
+}
+
+fn rejected(rejection: Rejection) -> Response {
+    match rejection {
+        Rejection::Redirected(to) => Redirect::to(to).into_response(),
+        Rejection::Shown(message) => {
+            let body = format!("<h1>Can't connect this assistant</h1><p>{}</p>", escape(&message));
+
+            document("Can't connect", &body, None).with_status(StatusCode::BAD_REQUEST)
+        }
+    }
+}
+
+const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:3rem auto;padding:0 1rem;color:#1c1917}\
+h1{font:400 2rem Georgia,serif;margin:0 0 1rem}label{display:block;margin-top:1rem;font-weight:500}\
+input{display:block;width:100%;box-sizing:border-box;padding:.5rem;margin-top:.25rem;border:1px solid #a8a29e;border-radius:.375rem;font:inherit}\
+.actions{display:flex;gap:.75rem;margin-top:1.5rem}button{padding:.5rem 1rem;border-radius:.375rem;border:1px solid #1c1917;font:inherit;cursor:pointer}\
+button[value=approve]{background:#1c1917;color:#fff}button[value=deny]{background:#fff}\
+.error{color:#b91c1c}.hint{color:#57534e;font-size:.875rem}code{background:#f5f5f4;padding:.1rem .3rem;border-radius:.25rem}";
+
+fn page(request: &AuthorizationRequest, params: &AuthorizationParams, error: Option<&str>, email: &str) -> Response {
+    let hidden = [
+        ("response_type", params.response_type.as_deref()),
+        ("client_id", params.client_id.as_deref()),
+        ("redirect_uri", params.redirect_uri.as_deref()),
+        ("code_challenge", params.code_challenge.as_deref()),
+        ("code_challenge_method", params.code_challenge_method.as_deref()),
+        ("state", params.state.as_deref()),
+        ("resource", params.resource.as_deref()),
+        ("scope", params.scope.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| {
+        value.map(|value| format!(r#"<input type="hidden" name="{name}" value="{}">"#, escape(value)))
+    })
+    .collect::<String>();
+    let error = error.map_or_else(String::new, |error| {
+        format!(r#"<p class="error" role="alert">{}</p>"#, escape(error))
+    });
+    let body = format!(
+        r#"<h1>Connect {name}?</h1>
+<p><strong>{name}</strong> wants to make and review cards in your LiquidSRS account. You'll go back to <strong>{host}</strong>.</p>
+{error}<form method="post" action="/oauth/authorize">{hidden}
+<label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required value="{email}">
+<label for="code">Sign-in code</label><input id="code" name="code" autocomplete="one-time-code" required>
+<p class="hint">Run <code>login:code {hint_email}</code> on the server for a code.</p>
+<div class="actions"><button type="submit" name="decision" value="approve">Connect</button><button type="submit" name="decision" value="deny" formnovalidate>Cancel</button></div>
+</form>"#,
+        name = escape(&request.client.name),
+        host = escape(request.redirect_host()),
+        email = escape(email),
+        hint_email = if email.is_empty() {
+            "you@example.com".to_owned()
+        } else {
+            escape(email)
+        },
+    );
+
+    document("Connect an assistant", &body, Some(&request.redirect_origin()))
+}
+
+/// A page under its own policy: its one style block, and forms that post here and go on to the
+/// assistant, which a browser checks along the redirect.
+fn document(title: &str, body: &str, redirect_origin: Option<&str>) -> Response {
+    let style_hash = oauth::base64_standard(&Sha256::digest(STYLE));
+    let form_action = match redirect_origin {
+        Some(origin) => format!("'self' {origin}"),
+        None => "'none'".to_owned(),
+    };
+    let policy = format!(
+        "default-src 'none'; style-src 'sha256-{style_hash}'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'"
+    );
+    let html = format!(
+        r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>{title} · LiquidSRS</title><style>{STYLE}</style></head><body>{body}</body></html>"#,
+        title = escape(title),
+    );
+
+    Html::raw(html)
+        .into_response()
+        .with_header("content-security-policy", policy)
+        .with_header("cache-control", "no-store")
+}
+
+fn escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+
+    for letter in text.chars() {
+        match letter {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            _ => escaped.push(letter),
+        }
+    }
+
+    escaped
+}

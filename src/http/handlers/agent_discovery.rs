@@ -84,16 +84,38 @@ pub async fn api_catalog() -> Response {
     text("application/linkset+json", catalog.to_string())
 }
 
-/// There is no OAuth authorization server yet, so this names none. Assistants authenticate with a
-/// personal bearer token.
+/// Assistants send a token made with `tokens:create`, or with the `oauth` feature sign in with
+/// this server's own OAuth.
 pub async fn protected_resource() -> Response {
+    let base = base_url();
+    let mut resource = serde_json::Map::new();
+    resource.insert("resource".into(), json!(format!("{base}{MCP_PATH}")));
+    resource.insert("resource_name".into(), json!("LiquidSRS"));
+    if cfg!(feature = "oauth") {
+        resource.insert("authorization_servers".into(), json!([base]));
+    }
+    resource.insert("bearer_methods_supported".into(), json!(["header"]));
+    resource.insert("resource_documentation".into(), json!(format!("{base}/llms.txt")));
+
+    Json(resource).into_response()
+}
+
+#[cfg(feature = "oauth")]
+/// OAuth authorization server metadata (RFC 8414), as MCP clients look for it.
+pub async fn authorization_server() -> Response {
     let base = base_url();
 
     Json(json!({
-        "resource": format!("{base}{MCP_PATH}"),
-        "resource_name": "LiquidSRS",
-        "bearer_methods_supported": ["header"],
-        "resource_documentation": format!("{base}/llms.txt"),
+        "issuer": base,
+        "authorization_endpoint": format!("{base}/oauth/authorize"),
+        "token_endpoint": format!("{base}/oauth/token"),
+        "registration_endpoint": format!("{base}/oauth/register"),
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "authorization_response_iss_parameter_supported": true,
     }))
     .into_response()
 }

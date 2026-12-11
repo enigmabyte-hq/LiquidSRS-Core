@@ -1,6 +1,10 @@
 pub mod cards;
 pub mod decks;
 pub mod feedback;
+#[cfg(feature = "oauth")]
+pub mod login_codes;
+#[cfg(feature = "oauth")]
+pub mod oauth;
 pub mod public_decks;
 pub mod refusals;
 pub mod reviews;

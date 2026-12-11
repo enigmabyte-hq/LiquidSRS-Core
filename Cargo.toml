@@ -37,6 +37,10 @@ proptest = "1"
 [features]
 # Adds `app::testing`, which builds the application for a test.
 testing = []
+# Adds an OAuth 2.1 server, so assistants that only sign in with OAuth can connect: they register,
+# and the learner approves them with a code from `login:code`. Without it, assistants send a token
+# made with `tokens:create`.
+oauth = []
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]
