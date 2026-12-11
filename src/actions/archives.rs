@@ -1,6 +1,10 @@
 //! A learner's archive: every deck, its cards and each card's reviews, in one file another
 //! LiquidSRS server can import. Decks, cards and reviews keep their uids, so importing an archive
 //! again adds only what is new, and a card's schedule is worked out again from all its reviews.
+//!
+//! An archive also lists the uids of what the learner deleted, and when each deck and card last
+//! changed, so that two servers that import each other's archives end up the same: a delete wins,
+//! and otherwise the later change does.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU64;
@@ -14,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::actions::cards::{self, LONGEST_HTML, LONGEST_TEXT};
 use crate::actions::decks::{LONGEST_DESCRIPTION, MOST_DECKS};
 use crate::actions::refusals::{Limit, over, refuse};
-use crate::models::{Card, CardKind, CardSource, CardState, Deck, Review, User};
+use crate::models::{Card, CardKind, CardSource, CardState, Deck, DeletedRecord, Review, User};
 use crate::support::names::Name;
 use crate::support::scheduling::{self, Grade, Memory};
 use crate::support::{cloze, counts, limits};
@@ -22,6 +26,10 @@ use crate::support::{cloze, counts, limits};
 /// The archive format this version writes and reads.
 pub const FORMAT: u32 = 1;
 pub const MOST_REVIEWS_PER_CARD: usize = 1_000;
+pub const MOST_DELETED: usize = 500_000;
+/// How far ahead of this server's clock a time in an archive may be, for servers whose clocks
+/// differ a little.
+const CLOCK_SKEW: SignedDuration = SignedDuration::from_hours(1);
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
 
@@ -30,6 +38,9 @@ const SECONDS_PER_DAY: f64 = 86_400.0;
 pub struct Archive {
     pub liquidsrs_archive: u32,
     pub decks: Vec<ArchivedDeck>,
+    /// The uids of decks and cards the learner deleted.
+    #[serde(default)]
+    pub deleted: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -41,6 +52,8 @@ pub struct ArchivedDeck {
     pub description: Option<String>,
     #[serde(default)]
     pub cards: Vec<ArchivedCard>,
+    #[serde(default)]
+    pub updated_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -57,6 +70,8 @@ pub struct ArchivedCard {
     pub cloze_index: Option<i32>,
     #[serde(default)]
     pub reviews: Vec<ArchivedReview>,
+    #[serde(default)]
+    pub updated_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -67,13 +82,18 @@ pub struct ArchivedReview {
     pub reviewed_at: Timestamp,
 }
 
-/// How many decks, cards and reviews an import added.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+/// How many decks, cards and reviews an import added, how many decks and cards it changed to a
+/// later version, and how many it deleted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Imported {
     pub decks: usize,
     pub cards: usize,
     pub reviews: usize,
+    #[serde(default)]
+    pub updated: usize,
+    #[serde(default)]
+    pub deleted: usize,
 }
 
 pub async fn export(user: &User) -> laravel::Result<Archive> {
@@ -113,6 +133,7 @@ pub async fn export(user: &User) -> laravel::Result<Archive> {
             uid: card.uid,
             kind: card.kind,
             reviews: reviews_of.remove(&card.id).unwrap_or_default(),
+            updated_at: Some(card.updated_at),
             front: card.front,
             back: card.back,
             html: card.html,
@@ -120,13 +141,24 @@ pub async fn export(user: &User) -> laravel::Result<Archive> {
         });
     }
 
+    let deleted = DeletedRecord::query()
+        .filter(DeletedRecord::user_id.eq(user.id))
+        .order_by(DeletedRecord::id)
+        .get()
+        .await?
+        .into_iter()
+        .map(|record| record.uid)
+        .collect();
+
     Ok(Archive {
         liquidsrs_archive: FORMAT,
+        deleted,
         decks: decks
             .into_iter()
             .map(|deck| ArchivedDeck {
                 uid: deck.uid,
                 cards: cards_of.remove(&deck.id).unwrap_or_default(),
+                updated_at: Some(deck.updated_at),
                 name: deck.name,
                 description: deck.description,
             })
@@ -145,6 +177,14 @@ pub fn check(archive: &Archive, now: Timestamp) -> Result<(), String> {
     if archive.decks.len() as u64 > MOST_DECKS {
         return Err(format!("An archive may hold up to {MOST_DECKS} decks."));
     }
+    if archive.deleted.len() > MOST_DELETED {
+        return Err(format!(
+            "An archive may list up to {MOST_DELETED} deleted decks and cards."
+        ));
+    }
+
+    let latest = now.checked_add(CLOCK_SKEW).unwrap_or(now);
+    let in_future = |at: Option<Timestamp>| at.is_some_and(|at| at > latest);
 
     let mut names = HashSet::new();
     let mut uids = HashSet::new();
@@ -168,6 +208,9 @@ pub fn check(archive: &Archive, now: Timestamp) -> Result<(), String> {
         if !uids.insert(deck.uid) {
             return Err(format!("The archive uses the uid {} twice.", deck.uid));
         }
+        if in_future(deck.updated_at) {
+            return Err("A deck in the archive was changed in the future.".to_owned());
+        }
 
         for card in &deck.cards {
             check_card(card)?;
@@ -175,9 +218,12 @@ pub fn check(archive: &Archive, now: Timestamp) -> Result<(), String> {
             if !uids.insert(card.uid) {
                 return Err(format!("The archive uses the uid {} twice.", card.uid));
             }
+            if in_future(card.updated_at) {
+                return Err("A card in the archive was changed in the future.".to_owned());
+            }
 
             for review in &card.reviews {
-                if review.reviewed_at > now {
+                if review.reviewed_at > latest {
                     return Err("A review in the archive is dated in the future.".to_owned());
                 }
                 if !uids.insert(review.uid) {
@@ -222,9 +268,13 @@ fn check_card(card: &ArchivedCard) -> Result<(), String> {
     }
 }
 
-/// Adds the decks, cards and reviews of `archive` that the learner doesn't have yet. A deck is
-/// matched by uid, then by name; a card or review by uid. Every card that gains a review has its
-/// schedule worked out again from all of its reviews, in the order they happened.
+/// Brings the learner's decks, cards and reviews up to date with `archive`.
+///
+/// What the archive lists as deleted is deleted here too, and nothing deleted here comes back. A
+/// deck is matched by uid, then by name; a card or review by uid. What the learner doesn't have
+/// yet is added, and a deck or card the archive changed later than this server did takes the
+/// archive's version. Every card that gains a review has its schedule worked out again from all
+/// of its reviews, in the order they happened.
 pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported> {
     let now = laravel::now().timestamp();
 
@@ -233,64 +283,122 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
     db::transaction(async |_| {
         counts::hold(user.id).await?;
 
+        let mut imported = Imported::default();
+        let mut gone: HashSet<Uuid> = DeletedRecord::query()
+            .filter(DeletedRecord::user_id.eq(user.id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|record| record.uid)
+            .collect();
+
+        imported.deleted = delete_listed(user, &archive.deleted).await?;
+        gone.extend(archive.deleted.iter().copied());
+
         let decks = Deck::query().filter(Deck::user_id.eq(user.id)).get().await?;
         let cards = Card::query().filter(Card::user_id.eq(user.id)).get().await?;
         let reviews = Review::query().filter(Review::user_id.eq(user.id)).get().await?;
 
-        let deck_by_uid: HashMap<Uuid, u64> = decks.iter().map(|deck| (deck.uid, deck.id)).collect();
-        let deck_by_name: HashMap<&str, u64> = decks.iter().map(|deck| (deck.name.as_str(), deck.id)).collect();
-        let mut card_by_uid: HashMap<Uuid, u64> = cards.iter().map(|card| (card.uid, card.id)).collect();
+        let deck_by_uid: HashMap<Uuid, &Deck> = decks.iter().map(|deck| (deck.uid, deck)).collect();
+        let deck_by_name: HashMap<&str, &Deck> = decks.iter().map(|deck| (deck.name.as_str(), deck)).collect();
+        let card_by_uid: HashMap<Uuid, &Card> = cards.iter().map(|card| (card.uid, card)).collect();
         let known_reviews: HashSet<Uuid> = reviews.iter().map(|review| review.uid).collect();
 
-        let new_decks = archive
-            .decks
+        let wanted_decks: Vec<&ArchivedDeck> = archive.decks.iter().filter(|deck| !gone.contains(&deck.uid)).collect();
+        let listed: HashSet<Uuid> = wanted_decks.iter().map(|deck| deck.uid).collect();
+        // A deck matches one here of the same name only when the archive doesn't list that one by
+        // its own uid: two servers that each made "Spanish" have one deck, but a deck renamed on one
+        // server and made again under its old name there stays two.
+        let same_name = |deck: &ArchivedDeck| {
+            deck_by_name
+                .get(deck.name.trim())
+                .filter(|here| !deck_by_uid.contains_key(&deck.uid) && !listed.contains(&here.uid))
+                .copied()
+        };
+        let new_decks = wanted_decks
             .iter()
-            .filter(|deck| !deck_by_uid.contains_key(&deck.uid) && !deck_by_name.contains_key(deck.name.trim()))
+            .filter(|deck| !deck_by_uid.contains_key(&deck.uid) && same_name(deck).is_none())
             .count();
-        let new_cards: Vec<&ArchivedCard> = archive
-            .decks
+        let new_cards: Vec<&ArchivedCard> = wanted_decks
             .iter()
             .flat_map(|deck| &deck.cards)
-            .filter(|card| !card_by_uid.contains_key(&card.uid))
+            .filter(|card| !gone.contains(&card.uid) && !card_by_uid.contains_key(&card.uid))
             .collect();
-        let new_reviews: Vec<(Uuid, &ArchivedReview)> = archive
-            .decks
+        let new_reviews: Vec<(Uuid, &ArchivedReview)> = wanted_decks
             .iter()
             .flat_map(|deck| &deck.cards)
+            .filter(|card| !gone.contains(&card.uid))
             .flat_map(|card| card.reviews.iter().map(move |review| (card.uid, review)))
             .filter(|(_, review)| !known_reviews.contains(&review.uid))
             .collect();
 
         check_room(user, decks.len(), new_decks, &new_cards, &new_reviews).await?;
 
-        let mut imported = Imported::default();
+        let mut card_ids: HashMap<Uuid, u64> = cards.iter().map(|card| (card.uid, card.id)).collect();
         let mut rescheduled = BTreeSet::new();
 
-        for archived in &archive.decks {
-            let name = archived.name.trim();
-            let deck_id = match deck_by_uid.get(&archived.uid).or_else(|| deck_by_name.get(name)) {
-                Some(&id) => id,
+        let mut names: HashMap<String, u64> = decks.iter().map(|deck| (deck.name.clone(), deck.id)).collect();
+        let mut deck_ids: HashMap<Uuid, u64> = HashMap::new();
+
+        for archived in &wanted_decks {
+            let Some(deck) = deck_by_uid.get(&archived.uid) else {
+                continue;
+            };
+            if is_later(archived.updated_at, deck.updated_at) && update_deck(deck, archived, &mut names).await? {
+                imported.updated = imported.updated.saturating_add(1);
+            }
+            deck_ids.insert(archived.uid, deck.id);
+        }
+
+        for archived in &wanted_decks {
+            if deck_ids.contains_key(&archived.uid) {
+                continue;
+            }
+            let deck_id = match same_name(archived).filter(|deck| !deck_ids.values().any(|id| *id == deck.id)) {
+                Some(deck) => {
+                    if archived.uid < deck.uid {
+                        adopt_uid(deck, archived.uid).await?;
+                    }
+                    if is_later(archived.updated_at, deck.updated_at) && update_deck(deck, archived, &mut names).await?
+                    {
+                        imported.updated = imported.updated.saturating_add(1);
+                    }
+
+                    deck.id
+                }
                 None => {
                     imported.decks = imported.decks.saturating_add(1);
+                    let name = free_name(archived.name.trim(), &names);
 
-                    create!(Deck {
+                    let made = create!(Deck {
                         user_id: user.id,
-                        name,
-                        description: archived
-                            .description
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|description| !description.is_empty())
-                            .map(str::to_owned),
+                        name: name.as_str(),
+                        description: description_of(archived),
                         uid: archived.uid,
                     })
-                    .await?
-                    .id
+                    .await?;
+                    keep_time(Table::Decks, made.id, archived.updated_at).await?;
+                    names.insert(name, made.id);
+
+                    made.id
                 }
+            };
+            deck_ids.insert(archived.uid, deck_id);
+        }
+
+        for archived in wanted_decks {
+            let Some(&deck_id) = deck_ids.get(&archived.uid) else {
+                continue;
             };
 
             for card in &archived.cards {
-                if card_by_uid.contains_key(&card.uid) {
+                if gone.contains(&card.uid) {
+                    continue;
+                }
+                if let Some(existing) = card_by_uid.get(&card.uid) {
+                    if is_later(card.updated_at, existing.updated_at) && update_card(user, existing, card).await? {
+                        imported.updated = imported.updated.saturating_add(1);
+                    }
                     continue;
                 }
                 imported.cards = imported.cards.saturating_add(1);
@@ -314,13 +422,14 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
                     due_at: now,
                 })
                 .await?;
+                keep_time(Table::Cards, made.id, card.updated_at).await?;
 
-                card_by_uid.insert(card.uid, made.id);
+                card_ids.insert(card.uid, made.id);
             }
         }
 
         for (card_uid, review) in new_reviews {
-            let Some(&card_id) = card_by_uid.get(&card_uid) else {
+            let Some(&card_id) = card_ids.get(&card_uid) else {
                 continue;
             };
             imported.reviews = imported.reviews.saturating_add(1);
@@ -349,6 +458,179 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
         Ok(imported)
     })
     .await
+}
+
+fn description_of(deck: &ArchivedDeck) -> Option<String> {
+    deck.description
+        .as_deref()
+        .map(str::trim)
+        .filter(|description| !description.is_empty())
+        .map(str::to_owned)
+}
+
+/// Whether the archive changed it after this server did. An archive from before changes were
+/// dated changes nothing.
+fn is_later(archived: Option<Timestamp>, here: Timestamp) -> bool {
+    archived.is_some_and(|archived| archived.round(Unit::Microsecond).is_ok_and(|archived| archived > here))
+}
+
+enum Table {
+    Decks,
+    Cards,
+}
+
+/// Keeps the time the archive says a row changed, so that a later change elsewhere still wins.
+async fn keep_time(table: Table, id: u64, updated_at: Option<Timestamp>) -> laravel::Result<()> {
+    let Some(updated_at) = updated_at else {
+        return Ok(());
+    };
+    let updated_at = updated_at.round(Unit::Microsecond)?;
+
+    match table {
+        Table::Decks => {
+            db::query!("UPDATE decks SET updated_at = {updated_at} WHERE id = {id}")
+                .statement()
+                .await?
+        }
+        Table::Cards => {
+            db::query!("UPDATE cards SET updated_at = {updated_at} WHERE id = {id}")
+                .statement()
+                .await?
+        }
+    };
+
+    Ok(())
+}
+
+/// Two servers that each made a deck of the same name keep the smaller of its two uids, so that
+/// both end up calling it the same.
+async fn adopt_uid(deck: &Deck, uid: Uuid) -> laravel::Result<()> {
+    let mut deck = deck.clone();
+    let updated_at = deck.updated_at;
+    update!(deck { uid: uid }).await?;
+
+    keep_time(Table::Decks, deck.id, Some(updated_at)).await
+}
+
+/// Takes the archive's name and description for a deck. A name another deck has here is left.
+async fn update_deck(deck: &Deck, archived: &ArchivedDeck, names: &mut HashMap<String, u64>) -> laravel::Result<bool> {
+    let name = archived.name.trim();
+    let description = description_of(archived);
+
+    if names.get(name).is_some_and(|id| *id != deck.id) {
+        return Ok(false);
+    }
+    if deck.name == name && deck.description == description {
+        return Ok(false);
+    }
+
+    let mut deck = deck.clone();
+    names.retain(|_, id| *id != deck.id);
+    names.insert(name.to_owned(), deck.id);
+    update!(deck {
+        name: name,
+        description: description,
+    })
+    .await?;
+    keep_time(Table::Decks, deck.id, archived.updated_at).await?;
+
+    Ok(true)
+}
+
+/// `name`, or when a deck here already has it, the first of "name (2)", "name (3)" and so on that
+/// none has, shortened to fit.
+fn free_name(name: &str, names: &HashMap<String, u64>) -> String {
+    if !names.contains_key(name) {
+        return name.to_owned();
+    }
+
+    (2u32..)
+        .map(|n| {
+            let suffix = format!(" ({n})");
+            let room = Name::LONGEST.saturating_sub(suffix.chars().count());
+            format!("{}{suffix}", name.chars().take(room).collect::<String>().trim_end())
+        })
+        .find(|candidate| !names.contains_key(candidate))
+        .unwrap_or_else(|| name.to_owned())
+}
+
+/// Takes the archive's sides for a card of the same kind, when they fit the learner's room.
+async fn update_card(user: &User, card: &Card, archived: &ArchivedCard) -> laravel::Result<bool> {
+    let front = archived.front.trim();
+    let back = archived.back.trim();
+    let html = archived.html.clone().filter(|_| card.kind == CardKind::Custom);
+
+    if archived.kind != card.kind || archived.cloze_index != card.cloze_index {
+        return Ok(false);
+    }
+    if card.front == front && card.back == back && card.html == html {
+        return Ok(false);
+    }
+
+    let size = |front: &str, back: &str, html: Option<&String>| {
+        front
+            .len()
+            .saturating_add(back.len())
+            .saturating_add(html.map_or(0, String::len)) as u64
+    };
+    let growth = size(front, back, html.as_ref()).saturating_sub(size(&card.front, &card.back, card.html.as_ref()));
+
+    if growth > 0 {
+        cards::check_room_for(user.id, 0, growth).await?;
+    }
+
+    let mut card = card.clone();
+    update!(card {
+        front: front,
+        back: back,
+        html: html,
+    })
+    .await?;
+    keep_time(Table::Cards, card.id, archived.updated_at).await?;
+
+    Ok(true)
+}
+
+/// Deletes the learner's decks and cards with these uids, and remembers each uid. Says how many
+/// decks and cards there were.
+async fn delete_listed(user: &User, uids: &[Uuid]) -> laravel::Result<usize> {
+    if uids.is_empty() {
+        return Ok(0);
+    }
+
+    let listed: HashSet<Uuid> = uids.iter().copied().collect();
+    let mut deleted = 0usize;
+
+    for deck in Deck::query().filter(Deck::user_id.eq(user.id)).get().await? {
+        if listed.contains(&deck.uid) {
+            deleted = deleted.saturating_add(1);
+            crate::actions::decks::delete(user, deck.id).await?;
+        }
+    }
+    for card in Card::query().filter(Card::user_id.eq(user.id)).get().await? {
+        if listed.contains(&card.uid) {
+            deleted = deleted.saturating_add(1);
+            cards::delete(user, card.id).await?;
+        }
+    }
+
+    remember_deleted(user.id, uids).await?;
+
+    Ok(deleted)
+}
+
+/// Remembers that the learner deleted these decks or cards.
+pub(crate) async fn remember_deleted(user_id: u64, uids: &[Uuid]) -> laravel::Result<()> {
+    for uid in uids {
+        db::query!(
+            "INSERT INTO deleted_records (user_id, uid, deleted_at) VALUES ({user_id}, {uid}, now())
+             ON CONFLICT (user_id, uid) DO NOTHING"
+        )
+        .statement()
+        .await?;
+    }
+
+    Ok(())
 }
 
 async fn check_room(

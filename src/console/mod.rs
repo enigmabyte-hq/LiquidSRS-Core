@@ -5,6 +5,7 @@ use crate::models::User;
 use crate::support::accounts;
 
 mod archives;
+mod sync;
 mod tokens;
 
 /// The learner with this email address, or `None` after saying there is none.
