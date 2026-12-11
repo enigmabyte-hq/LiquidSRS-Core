@@ -54,6 +54,8 @@ pub async fn create(Query(query): Query<AuthorizeQuery>, auth: Auth<User>) -> la
             Some(user) => approval_page(&request, &params, &user)?,
             None => page(&request, &params, None, ""),
         },
+        // Nobody has pressed anything yet, so the way back to the assistant is a link to follow.
+        Err(Rejection::Redirected(to)) => way_back(&to),
         Err(rejection) => rejected(rejection),
     })
 }
@@ -120,6 +122,20 @@ fn rejected(rejection: Rejection) -> Response {
             document("Can't connect", &body, None).with_status(StatusCode::BAD_REQUEST)
         }
     }
+}
+
+/// A page that says the assistant's request can't be used, with a link that takes the answer back
+/// to it.
+fn way_back(to: &str) -> Response {
+    let rest = to.split_once("://").map_or(to, |(_, rest)| rest);
+    let host = rest.split(['/', '?']).next().unwrap_or(rest);
+    let body = format!(
+        r#"<h1>Can't connect this assistant</h1><p>The assistant asked for something this server doesn't do.</p><p><a href="{to}">Go back to {host}</a></p>"#,
+        to = escape(to),
+        host = escape(host),
+    );
+
+    document("Can't connect", &body, None).with_status(StatusCode::BAD_REQUEST)
 }
 
 const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:3rem auto;padding:0 1rem;color:#1c1917}\

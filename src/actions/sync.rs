@@ -16,6 +16,8 @@ use crate::support::database_scope;
 pub const DEFAULT_SERVER: &str = "https://liquidsrs.com";
 
 const ARCHIVE_PATH: &str = "/api/v1/archive";
+/// How much of another server's message is shown.
+const LONGEST_MESSAGE: usize = 500;
 
 /// What one sync changed on each side.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -152,11 +154,7 @@ fn answer<T: serde::de::DeserializeOwned>(response: &Response, url: &str) -> lar
         let message = response
             .json::<serde_json::Value>()
             .ok()
-            .and_then(|body| {
-                body.get("message")
-                    .and_then(|message| message.as_str())
-                    .map(str::to_owned)
-            })
+            .and_then(|body| body.get("message").and_then(|message| message.as_str()).map(printable))
             .unwrap_or_else(|| format!("it answered {}", response.status()));
 
         return Err(refuse(format!("{url} refused the sync: {message}")));
@@ -165,4 +163,13 @@ fn answer<T: serde::de::DeserializeOwned>(response: &Response, url: &str) -> lar
     response
         .json()
         .map_err(|error| refuse(format!("{url} sent something that isn't a LiquidSRS archive: {error}")))
+}
+
+/// The start of another server's message without control characters, which is safe to print.
+fn printable(message: &str) -> String {
+    message
+        .chars()
+        .filter(|letter| !letter.is_control())
+        .take(LONGEST_MESSAGE)
+        .collect()
 }

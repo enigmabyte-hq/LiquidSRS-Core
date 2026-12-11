@@ -399,3 +399,47 @@ async fn history_shows_the_latest_thirty_changes(app: Application) {
 
     assert_eq!(levels, (5..35u64).map(|step| step % 6).collect::<Vec<_>>());
 }
+
+/// A card is credited when its subskill's level rises to it in a session, and when a diagnostic
+/// or a review places the subskill there without raising it. A session at the same level credits
+/// nothing.
+#[laravel::test]
+async fn a_raise_or_a_placement_credits_cards_by_itself(app: Application) {
+    for (case, (after, source, credited)) in [
+        (3, None, 1),
+        (3, Some("session"), 1),
+        (2, Some("diagnostic"), 1),
+        (2, Some("review"), 1),
+        (2, None, 0),
+        (2, Some("session"), 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.travel(1.minutes());
+
+        let (_, token) = learner().await;
+        // The card's level is one the subskill has from the start, so only the save decides.
+        call(
+            &app,
+            &token,
+            "tutor_state",
+            json!({
+                "topic": "Rust",
+                "subskills": [{ "name": "Closures", "level": 2 }],
+                "cards": [{ "front": "Q", "back": "A", "subskill": "closures", "level": 2 }],
+            }),
+        )
+        .await;
+
+        let saved = call(
+            &app,
+            &token,
+            "tutor_state",
+            json!({ "topic": "Rust", "subskills": [{ "name": "closures", "level": after, "source": source }] }),
+        )
+        .await;
+
+        assert_eq!(saved["cards_credited"], credited, "case {case}: {after} {source:?}");
+    }
+}

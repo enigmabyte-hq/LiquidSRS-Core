@@ -71,6 +71,20 @@ fn parameter(location: &str, name: &str) -> Option<String> {
     })
 }
 
+/// Where the link on the page for a request the server can't take leads. Nothing redirects
+/// before the learner has pressed something.
+async fn way_back(app: &Application, path: String) -> String {
+    let page = app.get(path).await;
+
+    page.assert_status(400).assert_see("Go back to assistant.example");
+    assert_eq!(page.header("location"), None);
+
+    let text = page.text();
+    let link = text.split("href=\"").nth(1).unwrap_or_default();
+
+    link.split('"').next().unwrap_or_default().replace("&amp;", "&")
+}
+
 async fn approve(app: &Application, client_id: &str, user: &User) -> String {
     let code = login_code(user).await;
     let response = app
@@ -193,27 +207,24 @@ async fn the_approval_page_shows_the_assistant_or_why_it_cant(app: Application) 
         .await
         .assert_status(400);
 
-    let no_pkce = app
-        .get(
-            authorize_query(&client_id, VERIFIER)
-                .replace("&code_challenge_method=S256", "&code_challenge_method=plain"),
-        )
-        .await;
-    no_pkce.assert_redirect();
-    let location = no_pkce.header("location").unwrap();
-    assert_eq!(parameter(location, "error").as_deref(), Some("invalid_request"));
-    assert_eq!(parameter(location, "state").as_deref(), Some("xyz"));
+    let no_pkce = way_back(
+        &app,
+        authorize_query(&client_id, VERIFIER).replace("&code_challenge_method=S256", "&code_challenge_method=plain"),
+    )
+    .await;
+    assert!(no_pkce.starts_with(REDIRECT), "{no_pkce}");
+    assert_eq!(parameter(&no_pkce, "error").as_deref(), Some("invalid_request"));
+    assert_eq!(parameter(&no_pkce, "state").as_deref(), Some("xyz"));
 
-    let elsewhere = app
-        .get(format!(
+    let elsewhere = way_back(
+        &app,
+        format!(
             "{}&resource=https://other.example/mcp",
             authorize_query(&client_id, VERIFIER)
-        ))
-        .await;
-    assert_eq!(
-        parameter(elsewhere.header("location").unwrap(), "error").as_deref(),
-        Some("invalid_target")
-    );
+        ),
+    )
+    .await;
+    assert_eq!(parameter(&elsewhere, "error").as_deref(), Some("invalid_target"));
 }
 
 #[laravel::test]
@@ -458,12 +469,7 @@ async fn requests_may_go_up_to_each_limit_and_no_further(app: Application) {
         authorize_query(&client_id, VERIFIER).replace("state=xyz", &format!("state={}", "s".repeat(length)))
     };
     app.get(with_state(LONGEST_STATE)).await.assert_ok();
-    let location = app
-        .get(with_state(LONGEST_STATE + 1))
-        .await
-        .header("location")
-        .unwrap_or_default()
-        .to_owned();
+    let location = way_back(&app, with_state(LONGEST_STATE + 1)).await;
     assert_eq!(parameter(&location, "error").as_deref(), Some("invalid_request"));
 }
 
@@ -483,12 +489,7 @@ async fn challenges_and_verifiers_have_their_shape(app: Application) {
     let underscored = format!("{}_", "a".repeat(42));
     app.get(query_with(&underscored)).await.assert_ok();
     for wrong in ["a".repeat(42), format!("{}+", "a".repeat(42))] {
-        let location = app
-            .get(query_with(&wrong))
-            .await
-            .header("location")
-            .unwrap_or_default()
-            .to_owned();
+        let location = way_back(&app, query_with(&wrong)).await;
         assert_eq!(
             parameter(&location, "error").as_deref(),
             Some("invalid_request"),
@@ -543,15 +544,14 @@ async fn a_token_is_only_for_this_mcp_server(app: Application) {
         app.travel(1.minute());
     }
 
-    let location = app
-        .get(format!(
+    let location = way_back(
+        &app,
+        format!(
             "{}&resource=https://elsewhere.example/mcp",
             authorize_query(&client_id, VERIFIER)
-        ))
-        .await
-        .header("location")
-        .unwrap_or_default()
-        .to_owned();
+        ),
+    )
+    .await;
     assert_eq!(parameter(&location, "error").as_deref(), Some("invalid_target"));
 
     let code = approve(&app, &client_id, &user).await;
@@ -622,6 +622,135 @@ async fn the_approval_page_escapes_the_assistants_name(app: Application) {
         "{html}"
     );
     assert!(!html.contains("<b>\"Tom\""));
+}
+
+/// A token an assistant got by signing in reaches the MCP server and not the learner's archive,
+/// which takes a token the learner made themselves.
+#[laravel::test]
+async fn an_assistants_token_doesnt_reach_the_archive(app: Application) {
+    let client_id = register(&app).await;
+    let (user, own) = common::learner().await;
+    let code = approve(&app, &client_id, &user).await;
+    let (_, body) = token(&app, code_grant(&client_id, &code, VERIFIER)).await;
+    let assistants = body["access_token"].as_str().unwrap();
+    let archive = json!({ "liquidsrs_archive": 1, "decks": [{ "uid": laravel::str::uuid(), "name": "Spanish" }] });
+
+    assert!(works(&app, assistants).await);
+    let read = app.get("/api/v1/archive").token(assistants).await;
+    read.assert_status(403);
+    assert_eq!(read.json()["error"], "forbidden");
+    app.post("/api/v1/archive")
+        .token(assistants)
+        .json(archive.clone())
+        .await
+        .assert_status(403);
+    assert_eq!(
+        app::models::Deck::query()
+            .filter(app::models::Deck::user_id.eq(user.id))
+            .count()
+            .await
+            .unwrap(),
+        0
+    );
+
+    app.get("/api/v1/archive").token(&own).await.assert_ok();
+    let sent = app.post("/api/v1/archive").token(&own).json(archive).await;
+    sent.assert_ok();
+    assert_eq!(sent.json()["decks"], 1);
+}
+
+async fn registered(client_id: &str) -> bool {
+    let id = laravel::str::Uuid::parse_str(client_id).unwrap();
+
+    app::models::OAuthClient::find(id).await.unwrap().is_some()
+}
+
+/// A client nobody approved is forgotten a day after it registered, when the next one registers.
+/// One a learner approved, or is approving, stays.
+#[laravel::test]
+async fn clients_nobody_approved_are_forgotten_after_a_day(app: Application) {
+    app.freeze_second();
+    let unused = register(&app).await;
+    let approved = register(&app).await;
+    let waiting = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+    let code = approve(&app, &approved, &user).await;
+    let (status, _) = token(&app, code_grant(&approved, &code, VERIFIER)).await;
+    assert_eq!(status, 200);
+
+    app.travel(24.hours());
+    register(&app).await;
+    assert!(registered(&unused).await, "a day hasn't passed yet");
+
+    app.travel(1.second());
+    // Its code is still good, so the assistant may yet come for its tokens.
+    approve(&app, &waiting, &user).await;
+    let latest = register(&app).await;
+
+    assert!(!registered(&unused).await);
+    assert!(registered(&approved).await);
+    assert!(registered(&waiting).await);
+    assert!(registered(&latest).await);
+
+    app.travel(6.minutes());
+    register(&app).await;
+    assert!(!registered(&waiting).await, "its code expired unused");
+    assert!(registered(&approved).await);
+}
+
+/// Approving again removes the learner's codes that expired unused, and a refresh removes the
+/// used refresh tokens of thirty days ago.
+#[laravel::test]
+async fn expired_codes_and_old_refresh_tokens_are_removed(app: Application) {
+    app.freeze_second();
+    use app::models::{OAuthCode, OAuthRefreshToken};
+
+    let client_id = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+    let codes = async || {
+        OAuthCode::query()
+            .filter(OAuthCode::user_id.eq(user.id))
+            .count()
+            .await
+            .unwrap()
+    };
+    let refresh_tokens = async || {
+        OAuthRefreshToken::query()
+            .filter(OAuthRefreshToken::user_id.eq(user.id))
+            .count()
+            .await
+            .unwrap()
+    };
+
+    approve(&app, &client_id, &user).await;
+    app.travel(5.minutes());
+    approve(&app, &client_id, &user).await;
+    assert_eq!(codes().await, 2, "a code is good for five minutes");
+    app.travel(1.second());
+    let code = approve(&app, &client_id, &user).await;
+    assert_eq!(codes().await, 2, "the first expired");
+
+    let (_, body) = token(&app, code_grant(&client_id, &code, VERIFIER)).await;
+    let first = body["refresh_token"].as_str().unwrap().to_owned();
+    let (_, body) = token(&app, refresh_grant(&client_id, &first)).await;
+    let second = body["refresh_token"].as_str().unwrap().to_owned();
+    assert_eq!(refresh_tokens().await, 2);
+
+    app.travel(30.days());
+    let (status, body) = token(&app, refresh_grant(&client_id, &second)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(refresh_tokens().await, 3, "thirty days to the second are remembered");
+
+    app.travel(1.second());
+    let third = body["refresh_token"].as_str().unwrap().to_owned();
+    let (status, body) = token(&app, refresh_grant(&client_id, &third)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        refresh_tokens().await,
+        3,
+        "the first is gone, the second isn't thirty days used"
+    );
+    assert!(works(&app, body["access_token"].as_str().unwrap()).await);
 }
 
 /// An app built on the core that signs learners in on its own pages: a signed-in learner sees

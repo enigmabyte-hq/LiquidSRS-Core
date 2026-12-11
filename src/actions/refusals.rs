@@ -11,6 +11,8 @@ pub enum Limit {
     CardBytes,
     TutorBytes,
     ReviewsPerDay,
+    Reviews,
+    Deleted,
     FeedbackPerDay,
     Decks,
     Tokens,

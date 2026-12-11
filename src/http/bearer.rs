@@ -32,6 +32,33 @@ pub async fn learner(request: &Request) -> laravel::Result<Option<User>> {
     }
 }
 
+/// Whether the request's token is one an assistant got by signing in for `owner`, which is for
+/// the MCP server only. The caller is acting as `owner`.
+pub async fn is_an_assistants(request: &Request, owner: &User) -> laravel::Result<bool> {
+    let Some(plain_text) = request.bearer_token() else {
+        return Ok(false);
+    };
+
+    ApiToken::query()
+        .filter(
+            ApiToken::user_id.eq(owner.id)
+                & ApiToken::token_hash.eq(ApiToken::hash(plain_text))
+                & ApiToken::oauth_client_id.is_not_null(),
+        )
+        .exists()
+        .await
+}
+
+/// The answer to an assistant's token where only a token the learner made themselves is taken.
+pub fn not_for_assistants() -> Response {
+    Json(json!({
+        "error": "forbidden",
+        "message": "An assistant's token is for the MCP server. Sync with a token made on the tokens page or with tokens:create.",
+    }))
+    .with_status(StatusCode::FORBIDDEN)
+    .into_response()
+}
+
 /// The answer to a request without a token this server knows.
 pub fn unauthorized() -> Response {
     Json(json!({ "error": "unauthorized", "message": "Send a LiquidSRS token as a bearer token." }))

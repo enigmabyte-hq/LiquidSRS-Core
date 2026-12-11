@@ -276,3 +276,36 @@ async fn the_sync_command_says_how_it_went(app: Application) {
         .assert_exit_code(1)
         .assert_error_output_contains("didn't accept the token");
 }
+
+/// What the other server says when it refuses is shown without control characters, and only
+/// its start.
+#[laravel::test]
+async fn a_refusal_from_the_other_server_is_shown_as_plain_text(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let _http = client::fake()
+        .with(
+            "sync.example/api/v1/version",
+            json!({ "api": "v1", "archive": "/api/v1/archive" }),
+        )
+        .with(
+            "sync.example/api/v1/archive",
+            client::response()
+                .status(422)
+                .json(json!({ "message": format!("No\u{1b}[2J room\u{7}\n{}", "x".repeat(600)) })),
+        );
+    sync::link(&user, "https://sync.example", "token").await.unwrap();
+
+    let error = sync::run(&user).await.unwrap_err();
+    let message = Refusal::of(&error).unwrap().message().to_owned();
+
+    assert!(
+        message.starts_with("https://sync.example refused the sync: No[2J room"),
+        "{message}"
+    );
+    assert!(!message.chars().any(char::is_control));
+    assert_eq!(
+        message.rsplit("room").next().map(str::len),
+        Some(500 - "No[2J room".len())
+    );
+}
