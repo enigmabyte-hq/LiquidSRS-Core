@@ -79,8 +79,8 @@ pub async fn import_archive(
     };
 
     console.success(format!(
-        "Imported {} decks, {} cards and {} reviews for {}.",
-        imported.decks, imported.cards, imported.reviews, user.email
+        "Imported {} decks, {} cards and {} reviews for {}; changed {} and deleted {}.",
+        imported.decks, imported.cards, imported.reviews, user.email, imported.updated, imported.deleted
     ));
 
     Ok(0)

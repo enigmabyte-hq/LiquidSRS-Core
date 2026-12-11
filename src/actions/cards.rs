@@ -5,6 +5,7 @@ use laravel::model::{create, update as save};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::actions::archives;
 use crate::actions::refusals::{Limit, over, refuse};
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, User};
 use crate::support::{cloze, counts, limits};
@@ -297,14 +298,24 @@ pub async fn search(user: &User, text: &str, deck: Option<&Deck>, limit: u64) ->
     query.get().await
 }
 
-/// Delete one of the learner's cards with its reviews. Says whether there was such a card.
+/// Delete one of the learner's cards with its reviews. Says whether there was such a card. The
+/// card's uid is kept, so that the delete reaches the servers the learner syncs with.
 pub async fn delete(user: &User, card_id: u64) -> laravel::Result<bool> {
-    let deleted = Card::query()
-        .filter(Card::id.eq(card_id) & Card::user_id.eq(user.id))
-        .delete()
-        .await?;
+    db::transaction(async |_| {
+        let Some(card) = Card::query()
+            .filter(Card::id.eq(card_id) & Card::user_id.eq(user.id))
+            .first()
+            .await?
+        else {
+            return Ok(false);
+        };
 
-    Ok(deleted > 0)
+        Card::query().filter(Card::id.eq(card.id)).delete().await?;
+        archives::remember_deleted(user.id, &[card.uid]).await?;
+
+        Ok(true)
+    })
+    .await
 }
 
 /// New sides for a card. The card keeps its kind and its schedule.

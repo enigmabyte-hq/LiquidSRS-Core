@@ -1,7 +1,10 @@
+use laravel::db;
 use laravel::model::{create, update as save};
+use laravel::str::Uuid;
 
+use crate::actions::archives;
 use crate::actions::refusals::{Limit, over, refuse};
-use crate::models::{Deck, User};
+use crate::models::{Card, Deck, User};
 use crate::support::counts;
 use crate::support::names::Name;
 
@@ -67,14 +70,28 @@ pub async fn update(
     Ok(Some(deck))
 }
 
-/// Delete one of the learner's decks with its cards. Says whether there was such a deck.
+/// Delete one of the learner's decks with its cards. Says whether there was such a deck. The uids
+/// of the deck and its cards are kept, so that the delete reaches the servers the learner syncs with.
 pub async fn delete(user: &User, deck_id: u64) -> laravel::Result<bool> {
-    let deleted = Deck::query()
-        .filter(Deck::id.eq(deck_id) & Deck::user_id.eq(user.id))
-        .delete()
-        .await?;
+    db::transaction(async |_| {
+        let Some(deck) = Deck::first_where(Deck::id.eq(deck_id) & Deck::user_id.eq(user.id)).await? else {
+            return Ok(false);
+        };
+        let mut uids: Vec<Uuid> = Card::query()
+            .filter(Card::deck_id.eq(deck.id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|card| card.uid)
+            .collect();
+        uids.push(deck.uid);
 
-    Ok(deleted > 0)
+        Deck::query().filter(Deck::id.eq(deck.id)).delete().await?;
+        archives::remember_deleted(user.id, &uids).await?;
+
+        Ok(true)
+    })
+    .await
 }
 
 /// The caller holds the learner's turn, so the count can't change before the deck is written.

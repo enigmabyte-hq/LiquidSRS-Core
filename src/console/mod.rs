@@ -7,6 +7,7 @@ use crate::support::accounts;
 mod archives;
 #[cfg(feature = "oauth")]
 mod login_codes;
+mod sync;
 mod tokens;
 
 /// The learner with this email address, or `None` after saying there is none.

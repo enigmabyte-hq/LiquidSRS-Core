@@ -101,6 +101,16 @@ status=$(curl -s -o /dev/null -w '%{http_code}' "$base/mcp/v1" -H 'content-type:
 [ "$status" = 401 ] || fail "a call without a token answered $status"
 [ "$(curl -fsS "$base/api/v1/version" | jq -r .api)" = v1 ] || fail "/api/v1/version"
 
+# Another server reads and sends a learner's archive with their token, and sees only their decks.
+archive=$(curl -fsS "$base/api/v1/archive" -H "authorization: Bearer $ada")
+[ "$(echo "$archive" | jq '.decks | length')" = 1 ] || fail "Ada's archive: $archive"
+[ "$(curl -fsS "$base/api/v1/archive" -H "authorization: Bearer $grace" | jq '.decks | length')" = 0 ] \
+    || fail "Grace's archive has Ada's deck"
+sent=$(curl -fsS "$base/api/v1/archive" -H "authorization: Bearer $grace" -H 'content-type: application/json' \
+    -d '{"liquidsrs_archive":1,"decks":[{"uid":"0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","name":"Synced","cards":[]}]}')
+[ "$(echo "$sent" | jq .decks)" = 1 ] || fail "Grace's archive import: $sent"
+[ "$(call "$ada" list_decks '{}' | jq '.result.structuredContent.decks | length')" = 1 ] || fail "Grace's import reached Ada"
+
 # Each login reaches only its own tables, and the learners' login sees no rows until it acts as one.
 [ "$(psql "$learners" -Atc 'SELECT count(*) FROM decks')" = 0 ] || fail "app_liquidsrs sees decks with no learner set"
 psql "$learners" -Atc 'SELECT count(*) FROM users' 2>/dev/null && fail "app_liquidsrs read users"

@@ -67,8 +67,9 @@ async fn an_archive_may_go_up_to_each_limit_and_no_further(app: Application) {
         ),
         (
             "review time",
-            one(json!({ "reviews": reviews(1, now) })),
-            one(json!({ "reviews": reviews(1, now.checked_add(SignedDuration::from_secs(1)).unwrap()) })),
+            // Another server's clock may be up to an hour ahead.
+            one(json!({ "reviews": reviews(1, now.checked_add(SignedDuration::from_hours(1)).unwrap()) })),
+            one(json!({ "reviews": reviews(1, now.checked_add(SignedDuration::from_secs(3_601)).unwrap()) })),
         ),
         (
             "html",

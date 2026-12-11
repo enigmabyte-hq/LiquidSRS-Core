@@ -39,6 +39,12 @@ An assistant that only signs in with OAuth needs the `oauth` feature: run the se
 removes one. `archive:export you@example.com archive.json` writes every deck, card and review to a
 file, and `archive:import you@example.com archive.json` adds them to an account on this or another
 LiquidSRS server, schedules included. Importing the same archive again adds only what is new.
+
+To keep an account here in step with one on another server, such as liquidsrs.com, make a token
+there and run `sync:link you@example.com` (add `--server https://your.server` for another one),
+which asks for it (or reads it from `SYNC_TOKEN`). Then `sync you@example.com` brings over what each side has that the other
+doesn't: deletes reach both sides, and a deck or card changed on both keeps the later change.
+Servers read and send a learner's archive at `/api/v1/archive` with the learner's token.
 `.env.example` lists the optional limits on what one learner may keep and do in a day.
 
 ## Building on it
