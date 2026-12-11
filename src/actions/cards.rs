@@ -1,7 +1,7 @@
 use std::num::NonZeroU64;
 
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update as save};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -305,4 +305,107 @@ pub async fn delete(user: &User, card_id: u64) -> laravel::Result<bool> {
         .await?;
 
     Ok(deleted > 0)
+}
+
+/// New sides for a card. The card keeps its kind and its schedule.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
+pub struct CardEdit {
+    pub front: String,
+    #[serde(default)]
+    pub back: String,
+    /// For custom cards only.
+    #[serde(default)]
+    pub html: Option<String>,
+}
+
+/// Says what is wrong with `edit` for `card`.
+pub fn check_edit(card: &Card, edit: &CardEdit) -> Result<(), String> {
+    let front = edit.front.trim();
+    let back = edit.back.trim();
+    let html = edit.html.as_deref().filter(|html| !html.trim().is_empty());
+
+    if front.is_empty() {
+        return Err("Every card needs a front.".to_owned());
+    }
+    if front.chars().count() > LONGEST_TEXT || back.chars().count() > LONGEST_TEXT {
+        return Err(format!(
+            "A card's front and back may each be up to {LONGEST_TEXT} characters."
+        ));
+    }
+
+    match card.kind {
+        CardKind::Reverse if back.is_empty() => Err("A reverse card needs a back.".to_owned()),
+        CardKind::Cloze
+            if !card
+                .cloze_index
+                .is_some_and(|index| cloze::indexes(front).contains(&index)) =>
+        {
+            Err(format!(
+                "This card practises deletion c{}, so the front must still have it.",
+                card.cloze_index.unwrap_or(1)
+            ))
+        }
+        CardKind::Custom if html.is_none() => Err("A custom card needs its HTML.".to_owned()),
+        CardKind::Custom if html.is_some_and(|html| html.len() > LONGEST_HTML) => {
+            Err(format!("A custom card's HTML may be up to {LONGEST_HTML} bytes."))
+        }
+        CardKind::Custom => Ok(()),
+        _ if html.is_some() => Err("Only a custom card has HTML.".to_owned()),
+        _ => Ok(()),
+    }
+}
+
+/// Change the sides of one of the learner's cards. Returns `None` for a card that isn't theirs.
+pub async fn update(user: &User, card_id: u64, edit: &CardEdit) -> laravel::Result<Option<Card>> {
+    db::transaction(async |_| {
+        counts::hold(user.id).await?;
+
+        let Some(mut card) = Card::query()
+            .filter(Card::id.eq(card_id) & Card::user_id.eq(user.id))
+            .lock_for_update()
+            .first()
+            .await?
+        else {
+            return Ok(None);
+        };
+
+        check_edit(&card, edit).map_err(refuse)?;
+
+        let html = edit
+            .html
+            .as_deref()
+            .map(str::trim)
+            .filter(|html| card.kind == CardKind::Custom && !html.is_empty())
+            .map(str::to_owned);
+        let draft = Draft {
+            kind: card.kind,
+            front: edit.front.trim().to_owned(),
+            back: edit.back.trim().to_owned(),
+            html,
+            cloze_index: card.cloze_index,
+        };
+        let before = Draft {
+            kind: card.kind,
+            front: card.front.clone(),
+            back: card.back.clone(),
+            html: card.html.clone(),
+            cloze_index: card.cloze_index,
+        }
+        .bytes();
+        let growth = draft.bytes().saturating_sub(before);
+
+        if growth > 0 {
+            check_room_for(user.id, 0, growth).await?;
+        }
+
+        save!(card {
+            front: draft.front,
+            back: draft.back,
+            html: draft.html,
+        })
+        .await?;
+
+        Ok(Some(card))
+    })
+    .await
 }
