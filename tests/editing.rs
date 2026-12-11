@@ -3,10 +3,11 @@
 
 mod common;
 
-use app::actions::cards::{self, CardEdit, LONGEST_TEXT, NewCard};
+use app::actions::cards::{self, CardEdit, LONGEST_HTML, LONGEST_TEXT, NewCard};
 use app::actions::{Limit, Refusal, decks};
 use app::models::{Card, CardKind, CardSource, CardState, User};
 use app::support::names::Name;
+use laravel::db;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
@@ -237,4 +238,69 @@ async fn a_deck_can_be_renamed_to_a_name_no_other_deck_has(app: Application) {
         decks::find(&user, &name("Español")).await.unwrap().unwrap().id,
         spanish.id
     );
+}
+
+/// Sides up to the longest text and HTML up to the most bytes are taken, and one more is not.
+#[laravel::test]
+async fn an_edit_may_go_up_to_each_length_and_no_further(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let cards = made_cards(&user).await;
+    let basic = &cards[0];
+    let custom = cards.iter().find(|card| card.kind == CardKind::Custom).unwrap();
+    let edit = |front: usize, back: usize, html: Option<usize>| CardEdit {
+        front: "f".repeat(front),
+        back: "b".repeat(back),
+        html: html.map(|bytes| "h".repeat(bytes)),
+    };
+
+    for (card, most, more) in [
+        (basic, edit(LONGEST_TEXT, 1, None), edit(LONGEST_TEXT + 1, 1, None)),
+        (basic, edit(1, LONGEST_TEXT, None), edit(1, LONGEST_TEXT + 1, None)),
+        (
+            custom,
+            edit(1, 1, Some(LONGEST_HTML)),
+            edit(1, 1, Some(LONGEST_HTML + 1)),
+        ),
+    ] {
+        assert_eq!(cards::check_edit(card, &most), Ok(()), "{most:?}");
+        assert!(cards::check_edit(card, &more).is_err(), "{more:?}");
+    }
+
+    let saved = cards::update(&user, custom.id, &edit(3, 3, Some(12)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.html.as_deref(), Some("hhhhhhhhhhhh"));
+    assert_eq!(Card::find(custom.id).await.unwrap().unwrap().html, saved.html);
+}
+
+/// A learner already past the byte limit, as after the limit was lowered, may still make an edit
+/// that doesn't grow a card.
+#[laravel::test(app = app_with_few_bytes)]
+async fn an_edit_that_doesnt_grow_a_card_is_taken_past_the_byte_limit(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let deck = decks::find_or_create(&user, &name("Deck")).await.unwrap();
+    let notes = vec![NewCard {
+        front: "abc".to_owned(),
+        back: "def".to_owned(),
+        ..NewCard::default()
+    }];
+    let card = cards::create(&deck, cards::checked(notes).unwrap(), CardSource::Web)
+        .await
+        .unwrap()
+        .remove(0);
+    let id = card.id;
+    db::query!("UPDATE cards SET back = repeat('x', 40) WHERE id = {id}")
+        .statement()
+        .await
+        .unwrap();
+
+    let same_size = CardEdit {
+        front: "xyz".to_owned(),
+        back: "y".repeat(40),
+        html: None,
+    };
+    cards::update(&user, id, &same_size).await.unwrap().unwrap();
 }
