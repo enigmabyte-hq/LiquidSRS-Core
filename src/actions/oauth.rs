@@ -514,16 +514,12 @@ fn base64(bytes: &[u8], alphabet: &[u8; 64], padded: bool) -> String {
 
     for chunk in bytes.chunks(3) {
         let [a, b, c] = [chunk.first(), chunk.get(1), chunk.get(2)].map(|byte| byte.copied().unwrap_or(0));
-        let sextets = [
-            a >> 2,
-            ((a & 0x03) << 4) | (b >> 4),
-            ((b & 0x0f) << 2) | (c >> 6),
-            c & 0x3f,
-        ];
+        let bits = u32::from_be_bytes([0, a, b, c]);
+        let sextets = [18, 12, 6, 0].map(|shift| (bits >> shift) & 0x3f);
         let letters = chunk.len().saturating_add(1);
 
         for sextet in sextets.iter().take(letters) {
-            text.extend(alphabet.get(usize::from(*sextet)).map(|&letter| char::from(letter)));
+            text.extend(alphabet.get(*sextet as usize).map(|&letter| char::from(letter)));
         }
         if padded {
             text.extend(std::iter::repeat_n('=', 4usize.saturating_sub(letters)));

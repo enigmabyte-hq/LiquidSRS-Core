@@ -322,6 +322,9 @@ async fn refresh_tokens_rotate_and_a_replay_ends_the_grant(app: Application) {
         let mut access: Vec<(String, bool)> = vec![(body["access_token"].as_str().unwrap().to_owned(), true)];
         let mut refresh: Vec<String> = vec![body["refresh_token"].as_str().unwrap().to_owned()];
         let mut used: Vec<String> = Vec::new();
+        // Refresh tokens used before the grant was ended are gone with it: replaying one is refused,
+        // and ends nothing a later sign-in started.
+        let mut forgotten = 0;
         let mut revoked = false;
 
         for step in &steps {
@@ -341,15 +344,18 @@ async fn refresh_tokens_rotate_and_a_replay_ends_the_grant(app: Application) {
                     refresh.push(body["refresh_token"].as_str().unwrap().to_owned());
                 }
                 Step::Replay(back) => {
-                    let Some(stale) = used.len().checked_sub(*back).map(|index| used[index].clone()) else {
+                    let Some(index) = used.len().checked_sub(*back) else {
                         continue;
                     };
-                    let (status, _) = token(&app, refresh_grant(&client_id, &stale)).await;
+                    let (status, _) = token(&app, refresh_grant(&client_id, &used[index])).await;
                     assert_eq!(status, 400, "{steps:?}");
-                    for token in &mut access {
-                        token.1 = false;
+                    if index >= forgotten {
+                        for token in &mut access {
+                            token.1 = false;
+                        }
+                        forgotten = used.len();
+                        revoked = true;
                     }
-                    revoked = true;
                 }
                 Step::SignInAgain => {
                     let code = approve(&app, &client_id, &user).await;
@@ -367,4 +373,245 @@ async fn refresh_tokens_rotate_and_a_replay_ends_the_grant(app: Application) {
             app.travel(1.minute());
         }
     }
+}
+
+/// A login code is eight letters from the code alphabet, may be typed in lower case with spaces
+/// and a dash, and works only for its own learner.
+#[laravel::test]
+async fn a_login_code_is_typed_loosely_but_only_by_its_learner(app: Application) {
+    let _ = &app;
+    let ada = User::factory().create().await.unwrap();
+    let grace = User::factory().create().await.unwrap();
+
+    for _ in 0..20 {
+        let code = login_code(&ada).await;
+        assert_eq!(code.chars().count(), 8, "{code}");
+        assert!(
+            code.chars()
+                .all(|letter| "ABCDEFGHJKMNPQRSTVWXYZ23456789".contains(letter)),
+            "{code}"
+        );
+    }
+
+    let code = login_code(&grace).await;
+    let redeem = |user: &User, typed: String| {
+        let user = user.clone();
+        async move {
+            database_scope::within(Some(&user), async || login_codes::redeem(&user, &typed).await)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(!redeem(&ada, code.clone()).await);
+
+    let loose = format!(" {}-{} ", code[..4].to_lowercase(), code[4..].to_lowercase());
+    assert!(redeem(&grace, loose).await);
+}
+
+#[laravel::test]
+async fn the_login_code_command_takes_only_email_addresses(app: Application) {
+    app.command("login:code not-an-address").await.assert_exit_code(1);
+
+    let result = app.command("login:code Ada@Example.com").await;
+    result.assert_successful();
+    assert_eq!(result.output().lines().next().unwrap().trim().chars().count(), 8);
+}
+
+/// Each limit on a registration or an authorization request, at its edge.
+#[laravel::test]
+async fn requests_may_go_up_to_each_limit_and_no_further(app: Application) {
+    use app::actions::oauth::{LONGEST_REDIRECT_URI, LONGEST_STATE, MOST_REDIRECT_URIS, is_allowed_redirect};
+
+    let uri = |length: usize| format!("{REDIRECT}?{}", "q".repeat(length - REDIRECT.len() - 1));
+    assert!(is_allowed_redirect(&uri(LONGEST_REDIRECT_URI)));
+    assert!(!is_allowed_redirect(&uri(LONGEST_REDIRECT_URI + 1)));
+
+    let uris = |count: usize| (0..count).map(|n| format!("{REDIRECT}/{n}")).collect::<Vec<_>>();
+    app.post("/oauth/register")
+        .json(json!({ "client_name": "Claude", "redirect_uris": uris(MOST_REDIRECT_URIS) }))
+        .await
+        .assert_status(201);
+    let refused = app
+        .post("/oauth/register")
+        .json(json!({ "client_name": "Claude", "redirect_uris": uris(MOST_REDIRECT_URIS + 1) }))
+        .await;
+    refused.assert_status(400);
+    assert_eq!(refused.json()["error"], "invalid_redirect_uri");
+
+    let named = app
+        .post("/oauth/register")
+        .json(json!({ "client_name": "n".repeat(200), "redirect_uris": [REDIRECT] }))
+        .await;
+    named.assert_status(400);
+    assert_eq!(named.json()["error"], "invalid_client_metadata");
+
+    let client_id = register(&app).await;
+    let with_state = |length: usize| {
+        authorize_query(&client_id, VERIFIER).replace("state=xyz", &format!("state={}", "s".repeat(length)))
+    };
+    app.get(with_state(LONGEST_STATE)).await.assert_ok();
+    let location = app
+        .get(with_state(LONGEST_STATE + 1))
+        .await
+        .header("location")
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(parameter(&location, "error").as_deref(), Some("invalid_request"));
+}
+
+/// The code challenge is exactly 43 base64url letters, and the verifier is 43 to 128 of its own
+/// letters, even when a wrong one hashes to the challenge.
+#[laravel::test]
+async fn challenges_and_verifiers_have_their_shape(app: Application) {
+    let client_id = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+    let query_with = |challenge: &str| {
+        authorize_query(&client_id, VERIFIER).replace(
+            &format!("code_challenge={}", self::challenge(VERIFIER)),
+            &format!("code_challenge={challenge}"),
+        )
+    };
+
+    let underscored = format!("{}_", "a".repeat(42));
+    app.get(query_with(&underscored)).await.assert_ok();
+    for wrong in ["a".repeat(42), format!("{}+", "a".repeat(42))] {
+        let location = app
+            .get(query_with(&wrong))
+            .await
+            .header("location")
+            .unwrap_or_default()
+            .to_owned();
+        assert_eq!(
+            parameter(&location, "error").as_deref(),
+            Some("invalid_request"),
+            "{wrong}"
+        );
+    }
+
+    for verifier in ["v".repeat(42), format!("{}+", "v".repeat(42))] {
+        let code = login_code(&user).await;
+        let mut form = approval(&client_id, &verifier, &user.email, &code, "approve");
+        form.retain(|(key, _)| *key != "code_challenge");
+        form.push(("code_challenge", challenge(&verifier)));
+        let response = app
+            .post("/oauth/authorize")
+            .header("sec-fetch-site", "same-origin")
+            .form(form)
+            .await;
+        let location = response.header("location").unwrap_or_default().to_owned();
+        let Some(granted) = parameter(&location, "code") else {
+            continue;
+        };
+        let (status, body) = token(&app, code_grant(&client_id, &granted, &verifier)).await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (400, Some("invalid_grant")),
+            "{verifier}"
+        );
+    }
+}
+
+/// A token may name this MCP server by any address it answers at, and nothing else.
+#[laravel::test]
+async fn a_token_is_only_for_this_mcp_server(app: Application) {
+    let client_id = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+    let base = app::support::agents::base_url();
+
+    for resource in [
+        format!("{base}/mcp/v1"),
+        format!("{base}/mcp/v1/"),
+        format!("{base}/mcp"),
+        base.clone(),
+    ] {
+        let query = format!("{}&resource={resource}", authorize_query(&client_id, VERIFIER));
+        app.get(&query).await.assert_ok();
+
+        let code = approve(&app, &client_id, &user).await;
+        let mut form = code_grant(&client_id, &code, VERIFIER);
+        form.push(("resource", resource.clone()));
+        let (status, body) = token(&app, form).await;
+        assert_eq!(status, 200, "{resource}: {body}");
+        app.travel(1.minute());
+    }
+
+    let location = app
+        .get(format!(
+            "{}&resource=https://elsewhere.example/mcp",
+            authorize_query(&client_id, VERIFIER)
+        ))
+        .await
+        .header("location")
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(parameter(&location, "error").as_deref(), Some("invalid_target"));
+
+    let code = approve(&app, &client_id, &user).await;
+    let mut form = code_grant(&client_id, &code, VERIFIER);
+    form.push(("resource", "https://elsewhere.example/mcp".to_owned()));
+    let (status, body) = token(&app, form).await;
+    assert_eq!((status, body["error"].as_str()), (400, Some("invalid_target")));
+}
+
+/// A code works until the moment it expires.
+#[laravel::test]
+async fn a_code_works_until_it_expires(app: Application) {
+    let client_id = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+
+    app.freeze_second();
+    let code = approve(&app, &client_id, &user).await;
+    app.travel(5.minutes());
+    let (status, body) = token(&app, code_grant(&client_id, &code, VERIFIER)).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+/// A replayed refresh token ends only that learner's grant to that client.
+#[laravel::test]
+async fn a_replay_ends_only_that_learners_grant_to_that_client(app: Application) {
+    let first = register(&app).await;
+    let second = register(&app).await;
+    let ada = User::factory().create().await.unwrap();
+    let grace = User::factory().create().await.unwrap();
+    let grant = async |client_id: &str, user: &User| {
+        let code = approve(&app, client_id, user).await;
+        token(&app, code_grant(client_id, &code, VERIFIER)).await.1
+    };
+
+    let ada_first = grant(&first, &ada).await;
+    let ada_second = grant(&second, &ada).await;
+    let grace_first = grant(&first, &grace).await;
+    let (_, ada_token) = common::learner().await;
+
+    let refresh = ada_first["refresh_token"].as_str().unwrap();
+    token(&app, refresh_grant(&first, refresh)).await;
+    let (status, _) = token(&app, refresh_grant(&first, refresh)).await;
+    assert_eq!(status, 400);
+
+    assert!(works(&app, ada_second["access_token"].as_str().unwrap()).await);
+    assert!(works(&app, grace_first["access_token"].as_str().unwrap()).await);
+    assert!(works(&app, &ada_token).await);
+    for (client_id, body) in [(&second, &ada_second), (&first, &grace_first)] {
+        let (status, _) = token(&app, refresh_grant(client_id, body["refresh_token"].as_str().unwrap())).await;
+        assert_eq!(status, 200);
+    }
+}
+
+/// The approval page shows the assistant's name as text.
+#[laravel::test]
+async fn the_approval_page_escapes_the_assistants_name(app: Application) {
+    let response = app
+        .post("/oauth/register")
+        .json(json!({ "client_name": r#"<b>"Tom" & 'Jerry'</b>"#, "redirect_uris": [REDIRECT] }))
+        .await;
+    let client_id = response.json()["client_id"].as_str().unwrap().to_owned();
+
+    let page = app.get(authorize_query(&client_id, VERIFIER)).await;
+    page.assert_ok();
+    let html = page.text();
+    assert!(
+        html.contains("&lt;b&gt;&quot;Tom&quot; &amp; &#39;Jerry&#39;&lt;/b&gt;"),
+        "{html}"
+    );
+    assert!(!html.contains("<b>\"Tom\""));
 }

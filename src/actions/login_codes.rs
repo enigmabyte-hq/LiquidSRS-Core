@@ -15,16 +15,11 @@ const LENGTH: usize = 8;
 
 /// A new code for the learner, which replaces any earlier one.
 pub async fn create(user: &User) -> laravel::Result<String> {
-    let mut code = String::with_capacity(LENGTH);
-
-    while code.len() < LENGTH {
-        code.extend(
-            laravel::str::random(64)
-                .chars()
-                .filter(|letter| ALPHABET.contains(*letter))
-                .take(LENGTH.saturating_sub(code.len())),
-        );
-    }
+    let code: String = std::iter::repeat_with(|| laravel::str::random(64))
+        .flat_map(|letters| letters.chars().collect::<Vec<_>>())
+        .filter(|letter| ALPHABET.contains(*letter))
+        .take(LENGTH)
+        .collect();
 
     LoginCode::query()
         .filter(LoginCode::user_id.eq(user.id))
