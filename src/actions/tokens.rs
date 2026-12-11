@@ -1,6 +1,7 @@
 //! Personal access tokens, which assistants send as bearer tokens.
 
 use laravel::model::create;
+use laravel::str::Uuid;
 
 use crate::actions::refusals::{Limit, over};
 use crate::models::{ApiToken, User};
@@ -11,6 +12,16 @@ pub const MOST_TOKENS: u64 = 100;
 
 /// Create a token for the learner. Only its hash is stored, so the plain text is returned once.
 pub async fn issue(user: &User, name: &Name) -> laravel::Result<(ApiToken, String)> {
+    issue_with(user, name, None).await
+}
+
+#[cfg(feature = "oauth")]
+/// Like [`issue`], for the OAuth client the learner approved.
+pub(crate) async fn issue_to_client(user: &User, name: &Name, client_id: Uuid) -> laravel::Result<(ApiToken, String)> {
+    issue_with(user, name, Some(client_id)).await
+}
+
+async fn issue_with(user: &User, name: &Name, oauth_client_id: Option<Uuid>) -> laravel::Result<(ApiToken, String)> {
     counts::hold(user.id).await?;
 
     if ApiToken::query().filter(ApiToken::user_id.eq(user.id)).count().await? >= MOST_TOKENS {
@@ -25,6 +36,7 @@ pub async fn issue(user: &User, name: &Name) -> laravel::Result<(ApiToken, Strin
         user_id: user.id,
         name: name.as_str(),
         token_hash: ApiToken::hash(&plain_text),
+        oauth_client_id,
     })
     .await?;
 

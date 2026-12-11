@@ -42,6 +42,8 @@ pub fn configure() -> ApplicationBuilder {
                 .api_prefix("/api/v1")
                 .routes(routes::mcp::routes)
                 .health("/up");
+            #[cfg(feature = "oauth")]
+            routing.routes(routes::oauth::routes);
         })
         .with_middleware(|middleware, _| {
             // The app sits behind a reverse proxy on the same machine, which handles HTTPS.

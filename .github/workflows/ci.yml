@@ -51,7 +51,10 @@ jobs:
                   rustup default "$RUST_VERSION"
             - run: cargo fmt --check
             - run: cargo clippy --locked --all-targets -- -D warnings
-            - run: cargo test --locked
+            - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+            # Every test with every feature, then what changes without the OAuth server.
+            - run: cargo test --locked --all-features
+            - run: cargo test --locked --test agent_discovery
 
     # The server run as a deployment runs it: two logins, two connections. The tests above share
     # one connection, so only this run sends each query where it would really go.
