@@ -31,6 +31,10 @@ pub fn configure() -> ApplicationBuilder {
         .booted(async |_| laravel::config().section::<Feedback>().check())
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
+        // Learners sign in on the pages of an app built on the core; assistants use bearer tokens.
+        .with_auth(|auth, _| {
+            auth.session::<accounts::Users>();
+        })
         .with_services(|app| {
             app.singleton(async |_| Ok(accounts::Users));
             app.singleton(async |_| Ok(LearnerLimits::from_settings()));

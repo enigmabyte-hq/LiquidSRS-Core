@@ -70,6 +70,10 @@ pub fn configure() -> ApplicationBuilder {
   `transfers`, `archives`, `feedback` and `public_decks`. They take checked input (`Name`, `CheckedNotes`,
   `CheckedProgress`, `RequestId`) and say no with a `Refusal`, which names the `Limit` that was
   reached when there is one.
+- The core registers the session guard for `support::accounts::Users`, so an application signs
+  learners in with `Auth<User>` and doesn't call `with_auth` for a guard of its own. With the
+  `oauth` feature, a learner signed in that way approves an assistant on `/oauth/authorize` with
+  one click instead of a terminal code.
 - Routes in the `web` and `api` groups run each request in one database transaction.
   `support::database_scope::act_as(&user)` lets the rest of it read and write that learner's rows.
 - `support::limits::LearnerLimits` gives every learner the server's settings. Register your own to
