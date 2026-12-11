@@ -142,11 +142,17 @@ Send fewer notes."
 }
 
 async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
-    let limits = limits::of(deck.user_id).await?;
+    let adding = drafts.iter().map(Draft::bytes).fold(0u64, u64::saturating_add);
+
+    check_room_for(deck.user_id, drafts.len() as u64, adding).await
+}
+
+/// Refuses `making` more cards holding `adding` more bytes when the learner has no room for them.
+pub(crate) async fn check_room_for(user_id: u64, making: u64, adding: u64) -> laravel::Result<()> {
+    let limits = limits::of(user_id).await?;
 
     if let Some(most) = limits.most_cards_per_learner.map(NonZeroU64::get) {
-        let making = drafts.len() as u64;
-        let kept = Card::query().filter(Card::user_id.eq(deck.user_id)).count().await?;
+        let kept = Card::query().filter(Card::user_id.eq(user_id)).count().await?;
 
         if kept.saturating_add(making) > most {
             return Err(over(
@@ -157,8 +163,7 @@ async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
     }
 
     if let Some(most) = limits.most_card_bytes_per_learner.map(NonZeroU64::get) {
-        let adding = drafts.iter().map(Draft::bytes).fold(0u64, u64::saturating_add);
-        let kept = bytes_kept(deck.user_id).await?;
+        let kept = bytes_kept(user_id).await?;
 
         if kept.saturating_add(adding) > most {
             return Err(over(

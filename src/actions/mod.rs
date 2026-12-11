@@ -1,3 +1,4 @@
+pub mod archives;
 pub mod cards;
 pub mod decks;
 pub mod feedback;

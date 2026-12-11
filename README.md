@@ -33,7 +33,10 @@ Add `http://127.0.0.1:8000/mcp/v1` to your assistant as a remote MCP server, wit
 bearer token.
 
 `tokens:list you@example.com` shows a learner's tokens and `tokens:revoke you@example.com <id>`
-removes one. `.env.example` lists the optional limits on what one learner may keep and do in a day.
+removes one. `archive:export you@example.com archive.json` writes every deck, card and review to a
+file, and `archive:import you@example.com archive.json` adds them to an account on this or another
+LiquidSRS server, schedules included. Importing the same archive again adds only what is new.
+`.env.example` lists the optional limits on what one learner may keep and do in a day.
 
 ## Building on it
 
@@ -54,7 +57,7 @@ pub fn configure() -> ApplicationBuilder {
 ```
 
 - `actions` holds what a learner can do: `decks`, `cards`, `reviews`, `study`, `tutor`, `tokens`,
-  `transfers`, `feedback` and `public_decks`. They take checked input (`Name`, `CheckedNotes`,
+  `transfers`, `archives`, `feedback` and `public_decks`. They take checked input (`Name`, `CheckedNotes`,
   `CheckedProgress`, `RequestId`) and say no with a `Refusal`, which names the `Limit` that was
   reached when there is one.
 - Routes in the `web` and `api` groups run each request in one database transaction.

@@ -1,7 +1,7 @@
-use laravel::auth::UserProvider;
 use laravel::console::{Console, command};
 use laravel::model::create;
 
+use super::learner;
 use crate::actions::tokens;
 use crate::models::User;
 use crate::support::names::Name;
@@ -111,15 +111,4 @@ pub async fn revoke_token(
     console.success(format!("Revoked token {id} for {}.", user.email));
 
     Ok(0)
-}
-
-async fn learner(email: &str, console: &mut Console) -> laravel::Result<Option<User>> {
-    let email = email.trim().to_lowercase();
-    let user = accounts::Users.find_for_login(&email).await?;
-
-    if user.is_none() {
-        console.error(format!("There is no learner `{email}`."));
-    }
-
-    Ok(user)
 }

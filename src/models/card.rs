@@ -1,5 +1,6 @@
 use laravel::model::{BelongsTo, HasOne, model};
 use laravel::prelude::*;
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,9 @@ pub struct Card {
     /// The tutor subskill this card practises, and how hard it is within it, from 1 to 5.
     pub subskill_id: Option<u64>,
     pub level: Option<i16>,
+    /// Stays the same wherever the card is imported.
+    #[default]
+    pub uid: Uuid,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -130,6 +134,9 @@ pub struct Review {
     pub difficulty: f64,
     pub retrievability: Option<f64>,
     pub request_id: Option<String>,
+    /// Stays the same wherever the review is imported.
+    #[default]
+    pub uid: Uuid,
 
     #[belongs_to]
     pub card: BelongsTo<Card>,
