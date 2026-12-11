@@ -32,7 +32,11 @@ pub async fn link_sync(
 
             Ok(0)
         }
-        Err(error) => refused(error, console),
+        Err(error) => {
+            say_refusal(error, console)?;
+
+            Ok(1)
+        }
     }
 }
 
@@ -58,7 +62,11 @@ pub async fn sync_account(
 
             return Ok(1);
         }
-        Err(error) => return refused(error, console),
+        Err(error) => {
+            say_refusal(error, console)?;
+
+            return Ok(1);
+        }
     };
 
     for (side, imported) in [("Here", synced.here), ("There", synced.there)] {
@@ -72,12 +80,13 @@ pub async fn sync_account(
     Ok(0)
 }
 
-fn refused(error: laravel::Error, console: &mut Console) -> laravel::Result<u8> {
+/// Says why an action refused, or hands back an error that isn't a refusal.
+fn say_refusal(error: laravel::Error, console: &mut Console) -> laravel::Result<()> {
     match Refusal::of(&error) {
         Some(refusal) => {
             console.error(refusal.message());
 
-            Ok(1)
+            Ok(())
         }
         None => Err(error),
     }

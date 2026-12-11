@@ -439,3 +439,68 @@ async fn a_name_another_deck_has_is_numbered(app: Application) {
             .any(|name| name.ends_with(" (2)") && name.chars().count() == Name::LONGEST)
     );
 }
+
+/// An archive that changed a card later, but to what this server already has, changes nothing.
+#[laravel::test]
+async fn a_later_copy_of_the_same_card_changes_nothing(app: Application) {
+    let here = User::factory().create().await.unwrap();
+    let there = User::factory().create().await.unwrap();
+    let deck = decks::find_or_create(&here, &Name::new("Spanish").unwrap())
+        .await
+        .unwrap();
+    let note = NewCard {
+        front: "hola".to_owned(),
+        back: "hello".to_owned(),
+        ..NewCard::default()
+    };
+    cards::create(&deck, cards::checked(vec![note]).unwrap(), CardSource::Web)
+        .await
+        .unwrap();
+    sync_from(&here, &there).await;
+
+    app.travel(1.minute());
+    let mut later = serde_json::to_value(archives::export(&here).await.unwrap()).unwrap();
+    let card = &mut later["decks"][0]["cards"][0];
+    card["updated_at"] = json!(laravel::now().timestamp());
+    let imported = archives::import(&there, &serde_json::from_value(later).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(imported, Imported::default());
+}
+
+/// `sync:link` asks for the token, checks the server and remembers it; a server that isn't
+/// LiquidSRS is refused.
+#[laravel::test]
+async fn the_link_command_asks_for_the_token(app: Application) {
+    let user = User::factory().create().await.unwrap();
+    let _http = client::fake()
+        .with(
+            "sync.example/api/v1/version",
+            json!({ "api": "v1", "archive": "/api/v1/archive" }),
+        )
+        .with("elsewhere.example/*", json!({ "hello": "world" }));
+
+    app.command_args([
+        "sync:link",
+        user.email.as_str(),
+        "--server",
+        "https://elsewhere.example",
+    ])
+    .expects_password("Token from the other server", "secret")
+    .await
+    .assert_exit_code(1);
+    app.command_args(["sync:link", user.email.as_str(), "--server", "https://sync.example"])
+        .expects_password("Token from the other server", "secret")
+        .await
+        .assert_successful();
+
+    let link = SyncLink::first_where(SyncLink::user_id.eq(user.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (link.url.as_str(), link.token.as_str()),
+        ("https://sync.example", "secret")
+    );
+}

@@ -149,10 +149,16 @@ async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
 }
 
 /// Refuses `making` more cards holding `adding` more bytes when the learner has no room for them.
+/// Making none or adding none is never refused, so a learner already past a limit, as after it was
+/// lowered, can still change what they have without growing it.
 pub(crate) async fn check_room_for(user_id: u64, making: u64, adding: u64) -> laravel::Result<()> {
     let limits = limits::of(user_id).await?;
 
-    if let Some(most) = limits.most_cards_per_learner.map(NonZeroU64::get) {
+    if let Some(most) = limits
+        .most_cards_per_learner
+        .map(NonZeroU64::get)
+        .filter(|_| making > 0)
+    {
         let kept = Card::query().filter(Card::user_id.eq(user_id)).count().await?;
 
         if kept.saturating_add(making) > most {
@@ -163,7 +169,11 @@ pub(crate) async fn check_room_for(user_id: u64, making: u64, adding: u64) -> la
         }
     }
 
-    if let Some(most) = limits.most_card_bytes_per_learner.map(NonZeroU64::get) {
+    if let Some(most) = limits
+        .most_card_bytes_per_learner
+        .map(NonZeroU64::get)
+        .filter(|_| adding > 0)
+    {
         let kept = bytes_kept(user_id).await?;
 
         if kept.saturating_add(adding) > most {
@@ -406,9 +416,7 @@ pub async fn update(user: &User, card_id: u64, edit: &CardEdit) -> laravel::Resu
         .bytes();
         let growth = draft.bytes().saturating_sub(before);
 
-        if growth > 0 {
-            check_room_for(user.id, 0, growth).await?;
-        }
+        check_room_for(user.id, 0, growth).await?;
 
         save!(card {
             front: draft.front,

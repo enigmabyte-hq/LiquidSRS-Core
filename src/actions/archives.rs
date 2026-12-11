@@ -312,7 +312,7 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
         let same_name = |deck: &ArchivedDeck| {
             deck_by_name
                 .get(deck.name.trim())
-                .filter(|here| !deck_by_uid.contains_key(&deck.uid) && !listed.contains(&here.uid))
+                .filter(|here| !listed.contains(&here.uid))
                 .copied()
         };
         let new_decks = wanted_decks
@@ -354,11 +354,9 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
             if deck_ids.contains_key(&archived.uid) {
                 continue;
             }
-            let deck_id = match same_name(archived).filter(|deck| !deck_ids.values().any(|id| *id == deck.id)) {
+            let deck_id = match same_name(archived) {
                 Some(deck) => {
-                    if archived.uid < deck.uid {
-                        adopt_uid(deck, archived.uid).await?;
-                    }
+                    adopt_uid(deck, archived.uid.min(deck.uid)).await?;
                     if is_later(archived.updated_at, deck.updated_at) && update_deck(deck, archived, &mut names).await?
                     {
                         imported.updated = imported.updated.saturating_add(1);
@@ -544,7 +542,8 @@ fn free_name(name: &str, names: &HashMap<String, u64>) -> String {
         return name.to_owned();
     }
 
-    (2u32..)
+    // Of this many numbers, one must be free.
+    (2..names.len().saturating_add(3))
         .map(|n| {
             let suffix = format!(" ({n})");
             let room = Name::LONGEST.saturating_sub(suffix.chars().count());
@@ -575,9 +574,7 @@ async fn update_card(user: &User, card: &Card, archived: &ArchivedCard) -> larav
     };
     let growth = size(front, back, html.as_ref()).saturating_sub(size(&card.front, &card.back, card.html.as_ref()));
 
-    if growth > 0 {
-        cards::check_room_for(user.id, 0, growth).await?;
-    }
+    cards::check_room_for(user.id, 0, growth).await?;
 
     let mut card = card.clone();
     update!(card {

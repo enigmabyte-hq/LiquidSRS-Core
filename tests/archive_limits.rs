@@ -78,6 +78,14 @@ async fn an_archive_may_go_up_to_each_limit_and_no_further(app: Application) {
         ),
     ];
 
+    let dated = |at: Timestamp| vec![json!({ "uid": laravel::str::uuid(), "name": "Deck", "updated_at": at })];
+    let hour = SignedDuration::from_hours(1);
+    let edges = edges.into_iter().chain([(
+        "deck change time",
+        dated(now.checked_add(hour).unwrap()),
+        dated(now.checked_add(hour + SignedDuration::from_secs(1)).unwrap()),
+    )]);
+
     for (what, most, more) in edges {
         assert_eq!(archives::check(&archive(most), now), Ok(()), "{what}");
         assert!(archives::check(&archive(more), now).is_err(), "{what}");
@@ -182,4 +190,21 @@ async fn the_archive_commands_say_how_they_went(app: Application) {
     assert!(printed.output().contains("liquidsrs_archive"));
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[laravel::test]
+async fn an_archive_lists_up_to_the_most_deletes(app: Application) {
+    let _ = &app;
+    let now = laravel::now().timestamp();
+    let deleted = |count: usize| {
+        let uids: Vec<String> = (0..count).map(|_| format!("\"{}\"", laravel::str::uuid())).collect();
+        serde_json::from_str::<Archive>(&format!(
+            r#"{{ "liquidsrs_archive": 1, "decks": [], "deleted": [{}] }}"#,
+            uids.join(",")
+        ))
+        .unwrap()
+    };
+
+    assert_eq!(archives::check(&deleted(archives::MOST_DELETED), now), Ok(()));
+    assert!(archives::check(&deleted(archives::MOST_DELETED + 1), now).is_err());
 }
