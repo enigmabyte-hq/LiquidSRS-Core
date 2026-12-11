@@ -1,7 +1,10 @@
-use laravel::model::create;
+use laravel::db;
+use laravel::model::{create, update as save};
+use laravel::str::Uuid;
 
+use crate::actions::archives;
 use crate::actions::refusals::{Limit, over, refuse};
-use crate::models::{Deck, User};
+use crate::models::{Card, Deck, User};
 use crate::support::counts;
 use crate::support::names::Name;
 
@@ -10,13 +13,7 @@ pub const LONGEST_DESCRIPTION: usize = 1_000;
 
 /// Make a deck for the learner. A learner has one deck of each name.
 pub async fn create(user: &User, name: &Name, description: Option<&str>) -> laravel::Result<Deck> {
-    let description = description.map(str::trim).filter(|description| !description.is_empty());
-
-    if description.is_some_and(|description| description.chars().count() > LONGEST_DESCRIPTION) {
-        return Err(refuse(format!(
-            "A deck's description may be up to {LONGEST_DESCRIPTION} characters."
-        )));
-    }
+    let description = checked_description(description)?;
 
     counts::hold(user.id).await?;
 
@@ -44,14 +41,57 @@ pub async fn find_or_create(user: &User, name: &Name) -> laravel::Result<Deck> {
     }
 }
 
-/// Delete one of the learner's decks with its cards. Says whether there was such a deck.
-pub async fn delete(user: &User, deck_id: u64) -> laravel::Result<bool> {
-    let deleted = Deck::query()
-        .filter(Deck::id.eq(deck_id) & Deck::user_id.eq(user.id))
-        .delete()
-        .await?;
+/// Rename one of the learner's decks and set its description. Returns `None` for a deck that
+/// isn't theirs.
+pub async fn update(
+    user: &User,
+    deck_id: u64,
+    name: &Name,
+    description: Option<&str>,
+) -> laravel::Result<Option<Deck>> {
+    let description = checked_description(description)?;
 
-    Ok(deleted > 0)
+    counts::hold(user.id).await?;
+
+    let Some(mut deck) = Deck::first_where(Deck::id.eq(deck_id) & Deck::user_id.eq(user.id)).await? else {
+        return Ok(None);
+    };
+
+    if find(user, name).await?.is_some_and(|other| other.id != deck.id) {
+        return Err(refuse(format!("There is already a deck named \"{name}\".")));
+    }
+
+    save!(deck {
+        name: name.as_str(),
+        description: description.map(str::to_owned),
+    })
+    .await?;
+
+    Ok(Some(deck))
+}
+
+/// Delete one of the learner's decks with its cards. Says whether there was such a deck. The uids
+/// of the deck and its cards are kept, so that the delete reaches the servers the learner syncs with.
+pub async fn delete(user: &User, deck_id: u64) -> laravel::Result<bool> {
+    db::transaction(async |_| {
+        let Some(deck) = Deck::first_where(Deck::id.eq(deck_id) & Deck::user_id.eq(user.id)).await? else {
+            return Ok(false);
+        };
+        let mut uids: Vec<Uuid> = Card::query()
+            .filter(Card::deck_id.eq(deck.id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|card| card.uid)
+            .collect();
+        uids.push(deck.uid);
+
+        Deck::query().filter(Deck::id.eq(deck.id)).delete().await?;
+        archives::remember_deleted(user.id, &uids).await?;
+
+        Ok(true)
+    })
+    .await
 }
 
 /// The caller holds the learner's turn, so the count can't change before the deck is written.
@@ -69,4 +109,16 @@ async fn create_counted(user: &User, name: &Name, description: Option<&str>) -> 
         description: description.map(str::to_owned),
     })
     .await
+}
+
+fn checked_description(description: Option<&str>) -> laravel::Result<Option<&str>> {
+    let description = description.map(str::trim).filter(|description| !description.is_empty());
+
+    if description.is_some_and(|description| description.chars().count() > LONGEST_DESCRIPTION) {
+        return Err(refuse(format!(
+            "A deck's description may be up to {LONGEST_DESCRIPTION} characters."
+        )));
+    }
+
+    Ok(description)
 }

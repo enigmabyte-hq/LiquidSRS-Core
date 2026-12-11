@@ -1,4 +1,5 @@
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
 use crate::models::{Card, User};
@@ -10,6 +11,9 @@ pub struct Deck {
     pub public_deck_id: Option<u64>,
     pub name: String,
     pub description: Option<String>,
+    /// Stays the same wherever the deck is imported.
+    #[default]
+    pub uid: Uuid,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

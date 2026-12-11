@@ -36,7 +36,16 @@ An assistant that only signs in with OAuth needs the `oauth` feature: run the se
 `cargo run --features oauth -- login:code you@example.com` and enter the code it prints.
 
 `tokens:list you@example.com` shows a learner's tokens and `tokens:revoke you@example.com <id>`
-removes one. `.env.example` lists the optional limits on what one learner may keep and do in a day.
+removes one. `archive:export you@example.com archive.json` writes every deck, card and review to a
+file, and `archive:import you@example.com archive.json` adds them to an account on this or another
+LiquidSRS server, schedules included. Importing the same archive again adds only what is new.
+
+To keep an account here in step with one on another server, such as liquidsrs.com, make a token
+there and run `sync:link you@example.com` (add `--server https://your.server` for another one),
+which asks for it (or reads it from `SYNC_TOKEN`). Then `sync you@example.com` brings over what each side has that the other
+doesn't: deletes reach both sides, and a deck or card changed on both keeps the later change.
+Servers read and send a learner's archive at `/api/v1/archive` with the learner's token.
+`.env.example` lists the optional limits on what one learner may keep and do in a day.
 
 ## Building on it
 
@@ -58,7 +67,7 @@ pub fn configure() -> ApplicationBuilder {
 ```
 
 - `actions` holds what a learner can do: `decks`, `cards`, `reviews`, `study`, `tutor`, `tokens`,
-  `transfers`, `feedback` and `public_decks`. They take checked input (`Name`, `CheckedNotes`,
+  `transfers`, `archives`, `feedback` and `public_decks`. They take checked input (`Name`, `CheckedNotes`,
   `CheckedProgress`, `RequestId`) and say no with a `Refusal`, which names the `Limit` that was
   reached when there is one.
 - Routes in the `web` and `api` groups run each request in one database transaction.

@@ -1,10 +1,11 @@
 use std::num::NonZeroU64;
 
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update as save};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::actions::archives;
 use crate::actions::refusals::{Limit, over, refuse};
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, User};
 use crate::support::{cloze, counts, limits};
@@ -142,11 +143,23 @@ Send fewer notes."
 }
 
 async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
-    let limits = limits::of(deck.user_id).await?;
+    let adding = drafts.iter().map(Draft::bytes).fold(0u64, u64::saturating_add);
 
-    if let Some(most) = limits.most_cards_per_learner.map(NonZeroU64::get) {
-        let making = drafts.len() as u64;
-        let kept = Card::query().filter(Card::user_id.eq(deck.user_id)).count().await?;
+    check_room_for(deck.user_id, drafts.len() as u64, adding).await
+}
+
+/// Refuses `making` more cards holding `adding` more bytes when the learner has no room for them.
+/// Making none or adding none is never refused, so a learner already past a limit, as after it was
+/// lowered, can still change what they have without growing it.
+pub(crate) async fn check_room_for(user_id: u64, making: u64, adding: u64) -> laravel::Result<()> {
+    let limits = limits::of(user_id).await?;
+
+    if let Some(most) = limits
+        .most_cards_per_learner
+        .map(NonZeroU64::get)
+        .filter(|_| making > 0)
+    {
+        let kept = Card::query().filter(Card::user_id.eq(user_id)).count().await?;
 
         if kept.saturating_add(making) > most {
             return Err(over(
@@ -156,9 +169,12 @@ async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
         }
     }
 
-    if let Some(most) = limits.most_card_bytes_per_learner.map(NonZeroU64::get) {
-        let adding = drafts.iter().map(Draft::bytes).fold(0u64, u64::saturating_add);
-        let kept = bytes_kept(deck.user_id).await?;
+    if let Some(most) = limits
+        .most_card_bytes_per_learner
+        .map(NonZeroU64::get)
+        .filter(|_| adding > 0)
+    {
+        let kept = bytes_kept(user_id).await?;
 
         if kept.saturating_add(adding) > most {
             return Err(over(
@@ -292,12 +308,124 @@ pub async fn search(user: &User, text: &str, deck: Option<&Deck>, limit: u64) ->
     query.get().await
 }
 
-/// Delete one of the learner's cards with its reviews. Says whether there was such a card.
+/// Delete one of the learner's cards with its reviews. Says whether there was such a card. The
+/// card's uid is kept, so that the delete reaches the servers the learner syncs with.
 pub async fn delete(user: &User, card_id: u64) -> laravel::Result<bool> {
-    let deleted = Card::query()
-        .filter(Card::id.eq(card_id) & Card::user_id.eq(user.id))
-        .delete()
+    db::transaction(async |_| {
+        let Some(card) = Card::query()
+            .filter(Card::id.eq(card_id) & Card::user_id.eq(user.id))
+            .first()
+            .await?
+        else {
+            return Ok(false);
+        };
+
+        Card::query().filter(Card::id.eq(card.id)).delete().await?;
+        archives::remember_deleted(user.id, &[card.uid]).await?;
+
+        Ok(true)
+    })
+    .await
+}
+
+/// New sides for a card. The card keeps its kind and its schedule.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
+pub struct CardEdit {
+    pub front: String,
+    #[serde(default)]
+    pub back: String,
+    /// For custom cards only.
+    #[serde(default)]
+    pub html: Option<String>,
+}
+
+/// Says what is wrong with `edit` for `card`.
+pub fn check_edit(card: &Card, edit: &CardEdit) -> Result<(), String> {
+    let front = edit.front.trim();
+    let back = edit.back.trim();
+    let html = edit.html.as_deref().filter(|html| !html.trim().is_empty());
+
+    if front.is_empty() {
+        return Err("Every card needs a front.".to_owned());
+    }
+    if front.chars().count() > LONGEST_TEXT || back.chars().count() > LONGEST_TEXT {
+        return Err(format!(
+            "A card's front and back may each be up to {LONGEST_TEXT} characters."
+        ));
+    }
+
+    match card.kind {
+        CardKind::Reverse if back.is_empty() => Err("A reverse card needs a back.".to_owned()),
+        CardKind::Cloze
+            if !card
+                .cloze_index
+                .is_some_and(|index| cloze::indexes(front).contains(&index)) =>
+        {
+            Err(format!(
+                "This card practises deletion c{}, so the front must still have it.",
+                card.cloze_index.unwrap_or(1)
+            ))
+        }
+        CardKind::Custom if html.is_none() => Err("A custom card needs its HTML.".to_owned()),
+        CardKind::Custom if html.is_some_and(|html| html.len() > LONGEST_HTML) => {
+            Err(format!("A custom card's HTML may be up to {LONGEST_HTML} bytes."))
+        }
+        CardKind::Custom => Ok(()),
+        _ if html.is_some() => Err("Only a custom card has HTML.".to_owned()),
+        _ => Ok(()),
+    }
+}
+
+/// Change the sides of one of the learner's cards. Returns `None` for a card that isn't theirs.
+pub async fn update(user: &User, card_id: u64, edit: &CardEdit) -> laravel::Result<Option<Card>> {
+    db::transaction(async |_| {
+        counts::hold(user.id).await?;
+
+        let Some(mut card) = Card::query()
+            .filter(Card::id.eq(card_id) & Card::user_id.eq(user.id))
+            .lock_for_update()
+            .first()
+            .await?
+        else {
+            return Ok(None);
+        };
+
+        check_edit(&card, edit).map_err(refuse)?;
+
+        let html = edit
+            .html
+            .as_deref()
+            .map(str::trim)
+            // `check_edit` refused HTML on any other kind of card.
+            .filter(|html| !html.is_empty())
+            .map(str::to_owned);
+        let draft = Draft {
+            kind: card.kind,
+            front: edit.front.trim().to_owned(),
+            back: edit.back.trim().to_owned(),
+            html,
+            cloze_index: card.cloze_index,
+        };
+        let before = Draft {
+            kind: card.kind,
+            front: card.front.clone(),
+            back: card.back.clone(),
+            html: card.html.clone(),
+            cloze_index: card.cloze_index,
+        }
+        .bytes();
+        let growth = draft.bytes().saturating_sub(before);
+
+        check_room_for(user.id, 0, growth).await?;
+
+        save!(card {
+            front: draft.front,
+            back: draft.back,
+            html: draft.html,
+        })
         .await?;
 
-    Ok(deleted > 0)
+        Ok(Some(card))
+    })
+    .await
 }
