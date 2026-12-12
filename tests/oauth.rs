@@ -644,6 +644,12 @@ async fn an_assistants_token_doesnt_reach_the_archive(app: Application) {
         .json(archive.clone())
         .await
         .assert_status(403);
+    app.post("/api/v1/archive")
+        .token(assistants)
+        .body("{ not an archive")
+        .header("content-type", "application/json")
+        .await
+        .assert_status(403);
     assert_eq!(
         app::models::Deck::query()
             .filter(app::models::Deck::user_id.eq(user.id))
@@ -657,6 +663,77 @@ async fn an_assistants_token_doesnt_reach_the_archive(app: Application) {
     let sent = app.post("/api/v1/archive").token(&own).json(archive).await;
     sent.assert_ok();
     assert_eq!(sent.json()["decks"], 1);
+}
+
+/// Who sends a request to the archive.
+#[derive(Clone, Copy, Debug)]
+enum Sender {
+    Nobody,
+    Stranger,
+    Assistant,
+    Learner,
+}
+
+/// Random requests to the archive from each kind of sender, with an archive or with anything
+/// else, against a model of which ones are answered how and which decks they add.
+#[laravel::test]
+async fn the_archive_answers_each_sender_as_the_model_says(app: Application) {
+    let client_id = register(&app).await;
+    let (user, own) = common::learner().await;
+    let code = approve(&app, &client_id, &user).await;
+    let (_, body) = token(&app, code_grant(&client_id, &code, VERIFIER)).await;
+    let assistants = body["access_token"].as_str().unwrap().to_owned();
+    let senders = prop_oneof![
+        Just(Sender::Nobody),
+        Just(Sender::Stranger),
+        Just(Sender::Assistant),
+        Just(Sender::Learner)
+    ];
+    let steps = proptest::collection::vec((senders, any::<bool>(), "[ -~]{0,60}"), 1..12);
+    let mut decks = 0;
+
+    for (case, steps) in samples(steps).enumerate() {
+        for (step, (sender, an_archive, junk)) in steps.into_iter().enumerate() {
+            app.travel(1.minute());
+            let body = if an_archive {
+                json!({ "liquidsrs_archive": 1, "decks": [{ "uid": laravel::str::uuid(), "name": format!("Deck {case} {step}") }] })
+                    .to_string()
+            } else {
+                format!("<{junk}")
+            };
+            let mut request = app
+                .post("/api/v1/archive")
+                .body(body)
+                .header("content-type", "application/json");
+            request = match sender {
+                Sender::Nobody => request,
+                Sender::Stranger => request.token("not a token"),
+                Sender::Assistant => request.token(&assistants),
+                Sender::Learner => request.token(&own),
+            };
+            let status = request.await.status().as_u16();
+
+            let expected: &[u16] = match (sender, an_archive) {
+                (Sender::Nobody | Sender::Stranger, _) => &[401],
+                (Sender::Assistant, _) => &[403],
+                (Sender::Learner, true) => &[200],
+                (Sender::Learner, false) => &[400, 422],
+            };
+            assert!(expected.contains(&status), "{sender:?} {an_archive} got {status}");
+            if matches!(sender, Sender::Learner) && an_archive {
+                decks += 1;
+            }
+        }
+
+        assert_eq!(
+            app::models::Deck::query()
+                .filter(app::models::Deck::user_id.eq(user.id))
+                .count()
+                .await
+                .unwrap(),
+            decks
+        );
+    }
 }
 
 async fn registered(client_id: &str) -> bool {

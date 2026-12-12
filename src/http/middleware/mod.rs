@@ -1,6 +1,8 @@
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 
+use crate::http::bearer;
+use crate::models::User;
 use crate::support::database_scope::{self, Outcome};
 
 /// Runs the request in one transaction as the restricted database role. What a request wrote is
@@ -20,6 +22,28 @@ pub async fn restrict_database_access(request: Request, next: Next) -> laravel::
         })
     })
     .await
+}
+
+/// The learner whose own token a request to the archive carries, put on the request for its handler.
+#[derive(Clone)]
+pub struct SyncingLearner(pub User);
+
+/// Lets a request through only with a token the learner made themselves, and has the rest of it
+/// act as that learner. It runs before the body is read, so a request without one is answered
+/// before what it sends is taken in.
+#[middleware]
+pub async fn require_learners_own_token(mut request: Request, next: Next) -> laravel::Result<Response> {
+    let Some(user) = bearer::learner(&request).await? else {
+        return Ok(bearer::unauthorized());
+    };
+    database_scope::act_as(&user).await?;
+
+    if bearer::is_an_assistants(&request, &user).await? {
+        return Ok(bearer::not_for_assistants());
+    }
+
+    request.extensions_mut().insert(SyncingLearner(user));
+    Ok(next.run(request).await)
 }
 
 /// Headers the framework doesn't add itself. The core serves no pages, so its content security

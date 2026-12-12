@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::handlers::archives;
+use crate::http::middleware::require_learners_own_token;
 use crate::support::agents;
 
 /// Served under `/api/v1`. A change that would break a client of this version goes into a new
@@ -19,6 +20,7 @@ pub fn routes(route: &mut Router) {
 
     route
         .middleware(Throttle::per_minute(10).bucket("archive"))
+        .middleware(require_learners_own_token)
         .group(|route| {
             route.get("/archive", archives::show);
             route
