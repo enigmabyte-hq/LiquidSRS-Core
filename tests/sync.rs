@@ -324,6 +324,60 @@ async fn the_archive_api_takes_a_learners_token(app: Application) {
     assert_eq!(view(&user).await.len(), 2);
 }
 
+/// The archive answers a request without a learner's token before it reads what the request
+/// sends, whatever that is.
+#[laravel::test]
+async fn the_archive_answers_a_request_without_a_token_before_reading_it(app: Application) {
+    app.post("/api/v1/archive")
+        .body("{ not an archive")
+        .header("content-type", "application/json")
+        .await
+        .assert_status(401);
+    app.post("/api/v1/archive")
+        .token("not a token")
+        .body("{ not an archive")
+        .header("content-type", "application/json")
+        .await
+        .assert_status(401);
+}
+
+/// Random bodies under any content type, sent with no token or an unknown one, are all answered
+/// 401 and change nothing.
+#[laravel::test]
+async fn any_body_without_a_learners_token_is_answered_401(app: Application) {
+    let (user, _) = common::learner().await;
+    let requests = (
+        proptest::option::of("[ -~]{0,40}"),
+        prop_oneof![
+            Just("application/json"),
+            Just("application/x-www-form-urlencoded"),
+            Just("multipart/form-data; boundary=x"),
+            Just("text/plain"),
+        ],
+        prop_oneof![
+            "[ -~]{0,200}",
+            Just(r#"{ "liquidsrs_archive": 1, "decks": [{ "name": "French" }] }"#.to_owned()),
+            Just("--x\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nb\r\n--x--\r\n".to_owned()),
+        ],
+    );
+
+    for (token, content_type, body) in samples(requests) {
+        app.travel(1.minute());
+        let mut request = app
+            .post("/api/v1/archive")
+            .body(body.clone())
+            .header("content-type", content_type);
+        if let Some(token) = &token {
+            request = request.token(token);
+        }
+
+        let response = request.await;
+        assert_eq!(response.status(), 401, "{token:?} {content_type} {body:?}");
+    }
+    assert!(view(&user).await.is_empty());
+    assert_eq!(Deck::query().count().await.unwrap(), 0);
+}
+
 /// An archive goes through the API exactly as another server exported it: an empty back on a
 /// cloze card stays a string, and HTML keeps its spacing.
 #[laravel::test]

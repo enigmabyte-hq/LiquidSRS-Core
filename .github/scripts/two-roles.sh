@@ -109,6 +109,9 @@ archive=$(curl -fsS "$base/api/v1/archive" -H "authorization: Bearer $ada")
 sent=$(curl -fsS "$base/api/v1/archive" -H "authorization: Bearer $grace" -H 'content-type: application/json' \
     -d '{"liquidsrs_archive":1,"decks":[{"uid":"0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","name":"Synced","cards":[]}]}')
 [ "$(echo "$sent" | jq .decks)" = 1 ] || fail "Grace's archive import: $sent"
+# A request without a token is answered before its body is read.
+status=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/archive" -H 'content-type: application/json' -d '{ not an archive')
+[ "$status" = 401 ] || fail "the archive answered a request without a token and a broken body with $status"
 # An assistant's token is for MCP: the archive takes only a token the learner made.
 assistants=$(echo "$refreshed" | jq -r .access_token)
 status=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/archive" -H "authorization: Bearer $assistants")
