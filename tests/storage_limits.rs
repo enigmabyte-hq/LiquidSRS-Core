@@ -48,6 +48,23 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
     prop::collection::vec(step, 1..14)
 }
 
+/// Notes sent on earlier days don't count toward today's.
+#[laravel::test(app = app_with_limits)]
+async fn yesterdays_feedback_leaves_today_free(app: Application) {
+    let (_, token) = learner().await;
+    for _ in 0..FEEDBACK_A_DAY {
+        let result = try_call(&app, &token, "send_feedback", json!({ "message": "A note" })).await;
+        assert!(!refused(&result), "{result}");
+    }
+    let refused_today = try_call(&app, &token, "send_feedback", json!({ "message": "A note" })).await;
+    assert!(refused(&refused_today), "{refused_today}");
+
+    app.travel(1.days());
+
+    let result = try_call(&app, &token, "send_feedback", json!({ "message": "A note" })).await;
+    assert!(!refused(&result), "{result}");
+}
+
 #[laravel::test(app = app_with_limits)]
 async fn a_day_takes_reviews_and_feedback_up_to_the_servers_limits(app: Application) {
     for (case, steps) in samples(steps()).enumerate() {
