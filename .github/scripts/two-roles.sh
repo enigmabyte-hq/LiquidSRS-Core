@@ -4,7 +4,7 @@
 # one connection, so this is where a query sent to the wrong connection shows up.
 #
 # Needs OWNER_URL, a superuser URL with no database name, such as
-# postgres://postgres:password@127.0.0.1:5432, and psql, curl and jq.
+# postgres://postgres:password@127.0.0.1:5432, and psql, curl, jq and python3.
 set -euo pipefail
 
 : "${OWNER_URL:?set OWNER_URL}"
@@ -131,5 +131,11 @@ psql "$learners" -Atc 'SELECT count(*) FROM users' 2>/dev/null && fail "app_liqu
 psql "$learners" -Atc 'SELECT count(*) FROM sessions' 2>/dev/null && fail "app_liquidsrs read sessions"
 psql "$accounts" -Atc 'SELECT count(*) FROM decks' 2>/dev/null && fail "app_liquidsrs_accounts read decks"
 [ "$(psql "$accounts" -Atc 'SELECT count(*) FROM users')" = 2 ] || fail "app_liquidsrs_accounts can't count users"
+
+# The tutor eval runs against this server: its scripted tutor that does everything right gets
+# full marks, so a change to tutor_state that the eval can't follow shows up here.
+python3 evals/tutor/run.py --model scripted:oracle --check --out "$(mktemp -d)" --mcp-url "$base/mcp" \
+    --new-learner 'cargo run --locked --quiet --features oauth -- tokens:create {email}' >/dev/null \
+    || fail "the tutor eval's dry run"
 
 echo "two-role run passed"

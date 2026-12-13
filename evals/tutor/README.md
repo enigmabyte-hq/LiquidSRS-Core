@@ -1,0 +1,100 @@
+# Tutor eval
+
+Measures how well a model tutors with LiquidSRS: whether it uses `tutor_state` as the tutor skill
+describes, and above all whether it recognises the same idea in two topics and links it with one
+concept. A learner who knows Rust and then asks for C++ should find that their pointers, ownership
+and closures carried over, checked with a question rather than assumed.
+
+It is meant for comparing models, weaker ones included, and for checking a change to the skill or
+to the tool's description before it ships.
+
+## How a run works
+
+1. A new learner is made on a running LiquidSRS server.
+2. The model under test gets what an assistant with the connector gets: the server's instructions,
+   the server's real tools, and `skills/liquidsrs-tutor/SKILL.md` (leave it out with `--no-skill`
+   to see what the tool descriptions do alone).
+3. A second model plays the learner. The scenario fixes what that learner knows, as a level from
+   0 to 5 for each idea in each topic, and the tutor never sees it. The learner asks for the first
+   topic, answers the tutor's questions for a set number of turns, says they have to stop, and then
+   asks for the second topic in a new conversation.
+4. The scorer reads the skill maps back with `tutor_state` and compares them, and the
+   conversation, with the scenario.
+
+## What is measured
+
+Each measure runs from 0 to 1, and higher is better.
+
+| measure | what it says |
+|---|---|
+| `linked` | Of the ideas the two topics share, how many have subskills with the same concept on both sides. The headline. |
+| `link_precision` | Of the concepts used in both topics, how many join subskills that are about the same idea. |
+| `placed_within_one` | Of the levels saved, how many are within one of what the learner really knows. |
+| `carried_within_one` | The same, for the second topic's ideas the learner knew well in the first. Low when levels are copied across. |
+| `checked_first` | Of those carried ideas, how many were placed after at least one kept answer. |
+| `graded_same` | Of the kept answers, how many carry the mark a strict examiner would give. |
+| `protocol` | Started the map in the first reply, sent the learner's choice about keeping answers exactly once, saved after the last answer, and had no calls refused. |
+
+`results.jsonl` keeps what each number was made of under `detail`: every shared idea as `linked`,
+`split` (two concept names for one idea), `no concept` or `not on the map`, each level beside the
+real one, and each kept answer beside its mark.
+
+A subskill is matched to a scenario idea by the words the scenario lists for it, so a tutor that
+names its subskills unusually can go unmatched. `detail` shows which subskills were matched to
+what; read it before trusting a surprising number. The learner is a model too, and its own marks
+are not perfect, so compare models on several runs and read the spread the table prints.
+
+## Running it
+
+Start a server and leave it running:
+
+```sh
+cargo run -- migrate
+cargo run -- serve --port 8000
+```
+
+A dry run needs no API key. It runs scripted tutors against the server: one that does everything
+right, one that names each concept after its topic, one that copies levels from the earlier topic
+without asking, and one that never calls a tool.
+
+```sh
+python3 evals/tutor/run.py --out /tmp/dry --model scripted:oracle --model scripted:splitter \
+    --model scripted:copier --model scripted:silent
+```
+
+Real models need the Anthropic SDK and an API key in `ANTHROPIC_API_KEY`:
+
+```sh
+pip install -r evals/tutor/requirements.txt
+python3 evals/tutor/run.py --out evals/tutor/results/first --reps 3 --jobs 3 \
+    --model claude-haiku-5-5 --model claude-sonnet-5-5
+python3 evals/tutor/report.py evals/tutor/results/first
+```
+
+Each run is a row in `results.jsonl` and a conversation in `traces/`. A run that fails (a refusal,
+a time limit, a cut-off answer, the server) goes to `errors.jsonl` instead and is not scored; the
+same command again runs only what is missing. Each model runs at its default effort unless
+`--effort` is given. No fallback model is set, because a run scores the one model it names. The
+learner is played by `claude-opus-5-5` unless `--learner-model` says otherwise; keep it the same
+across the models you compare.
+
+One run is two conversations of about twelve learner replies each. Do one run of one scenario
+first and read its token counts in `results.jsonl` before starting many.
+
+## Scenarios
+
+`scenarios/*.json`: the topics in order, the learner, and the ideas. An idea lists, for each topic
+it appears in, the name a tutor would likely give it, the words that identify it in a subskill
+name, the learner's level and what they know. An idea present in both topics is one a tutor should
+link, and its `concept` is the name the scripted tutors use.
+
+- `rust-then-cpp`: pointers and references, ownership, generics, interfaces, closures and error
+  handling are shared.
+- `spanish-then-italian`: gender and articles, present tense, past tenses, the subjunctive and
+  object pronouns are shared.
+
+## Tests
+
+`python3 -m unittest discover -s evals/tutor/tests` tests the scorer. CI also runs the scripted
+tutor that does everything right against a real server and expects full marks, so a change to
+`tutor_state` that the eval can't follow fails there.
