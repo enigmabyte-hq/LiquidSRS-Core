@@ -905,3 +905,82 @@ async fn another_site_cant_approve_for_a_signed_in_learner(app: Application) {
     assert!(response.header("location").is_none_or(|to| !to.starts_with(REDIRECT)));
     assert!(response.status().is_client_error(), "{}", response.status());
 }
+
+async fn keeping(user: &User) -> app::actions::tutor::AnswerKeeping {
+    database_scope::within(Some(user), async || app::actions::tutor::answer_keeping(user).await)
+        .await
+        .unwrap()
+}
+
+async fn connect(app: &Application, client_id: &str, user: &User, keep_answers: Option<&str>) {
+    let mut form = approval(client_id, VERIFIER, "", "", "approve");
+    if let Some(choice) = keep_answers {
+        form.push(("keep_answers", choice.to_owned()));
+    }
+
+    app.post("/oauth/authorize")
+        .acting_as(user)
+        .header("sec-fetch-site", "same-origin")
+        .form(form)
+        .await
+        .assert_redirect();
+}
+
+/// Connecting is where a learner first meets their assistant, so the page asks there whether
+/// their answers are kept, until they have chosen.
+#[laravel::test]
+async fn a_signed_in_learner_chooses_about_their_answers_while_connecting(app: Application) {
+    use app::actions::tutor::AnswerKeeping;
+
+    let client_id = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+    let page = || app.get(authorize_query(&client_id, VERIFIER)).acting_as(&user);
+
+    page()
+        .await
+        .assert_ok()
+        .assert_see("Keep what you answer?")
+        .assert_see(r#"name="keep_answers" value="yes""#)
+        .assert_see(r#"name="keep_answers" value="no""#)
+        .assert_dont_see("checked");
+
+    connect(&app, &client_id, &user, None).await;
+    assert_eq!(keeping(&user).await, AnswerKeeping::Ask, "connecting without choosing");
+    connect(&app, &client_id, &user, Some("maybe")).await;
+    assert_eq!(
+        keeping(&user).await,
+        AnswerKeeping::Ask,
+        "a value the page doesn't send"
+    );
+
+    connect(&app, &client_id, &user, Some("yes")).await;
+    assert_eq!(keeping(&user).await, AnswerKeeping::On);
+    page().await.assert_ok().assert_dont_see("keep_answers");
+
+    // The page asked once. What a later form sends doesn't change the choice.
+    connect(&app, &client_id, &user, Some("no")).await;
+    assert_eq!(keeping(&user).await, AnswerKeeping::On);
+
+    let other = User::factory().create().await.unwrap();
+    connect(&app, &client_id, &other, Some("no")).await;
+    assert_eq!(keeping(&other).await, AnswerKeeping::Off);
+    assert_eq!(keeping(&user).await, AnswerKeeping::On);
+}
+
+/// Saying no to the assistant leaves the choice about answers unmade.
+#[laravel::test]
+async fn cancelling_keeps_no_choice_about_answers(app: Application) {
+    let client_id = register(&app).await;
+    let user = User::factory().create().await.unwrap();
+    let mut form = approval(&client_id, VERIFIER, "", "", "deny");
+    form.push(("keep_answers", "yes".to_owned()));
+
+    app.post("/oauth/authorize")
+        .acting_as(&user)
+        .header("sec-fetch-site", "same-origin")
+        .form(form)
+        .await
+        .assert_redirect();
+
+    assert_eq!(keeping(&user).await, app::actions::tutor::AnswerKeeping::Ask);
+}

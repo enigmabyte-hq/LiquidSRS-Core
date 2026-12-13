@@ -95,12 +95,9 @@ pub async fn keeping(user: &User) -> laravel::Result<AnswerKeeping> {
     })
 }
 
-/// Records the learner's choice when the save carries one. Choosing not to keep answers removes
-/// the ones kept so far, on every topic.
-pub(super) async fn choose(user: &User, keep: Option<bool>) -> laravel::Result<AnswerKeeping> {
-    let Some(keep) = keep else {
-        return keeping(user).await;
-    };
+/// Records the learner's choice of whether their answers are kept. Choosing not to keep them
+/// removes the ones kept so far, on every topic.
+pub async fn choose(user: &User, keep: bool) -> laravel::Result<AnswerKeeping> {
     let mut choice =
         LearnerChoice::first_or_create(LearnerChoice::user_id.eq(user.id), create!(LearnerChoice { .. })).await?;
 

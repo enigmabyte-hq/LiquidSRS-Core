@@ -22,7 +22,9 @@ use crate::support::{counts, limits};
 mod answers;
 mod tree;
 
-pub use answers::{AnswerKeeping, AnswerSummary, AnswerView, keeping as answer_keeping};
+pub use answers::{
+    AnswerKeeping, AnswerSummary, AnswerView, choose as choose_answer_keeping, keeping as answer_keeping,
+};
 use tree::{DEEPEST, Problem, Shape};
 
 const HIGHEST_LEVEL: u8 = 5;
@@ -559,7 +561,11 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
     }
 
     let cards_credited = credit(user, &raised, &created).await?;
-    let answers_saved = match answers::choose(user, progress.keep_answers).await? {
+    let keeping = match progress.keep_answers {
+        Some(keep) => answers::choose(user, keep).await?,
+        None => answers::keeping(user).await?,
+    };
+    let answers_saved = match keeping {
         AnswerKeeping::On => answers::keep(user, &skill_map, &rows, &reported_entries).await?,
         _ => 0,
     };

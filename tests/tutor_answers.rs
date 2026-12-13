@@ -528,3 +528,38 @@ async fn kept_answers_agree_with_the_model(app: Application) {
         }
     }
 }
+
+/// A page of an app built on the core changes the choice with the same action the tool uses.
+#[laravel::test]
+async fn the_choice_can_be_changed_outside_a_session(app: Application) {
+    use app::actions::tutor::{self, AnswerKeeping};
+
+    let (user, token) = learner().await;
+    let (other, another) = learner().await;
+    let moves = json!([{ "name": "Moves", "level": 2, "answers": [answer("What moves?", "wrong")] }]);
+    save(&app, &another, json!({ "keep_answers": true, "subskills": moves })).await;
+
+    let choose = async |user: &User, keep: bool| {
+        database_scope::within(Some(user), async || tutor::choose_answer_keeping(user, keep).await)
+            .await
+            .unwrap()
+    };
+
+    assert_eq!(choose(&user, true).await, AnswerKeeping::On);
+    assert_eq!(
+        save(&app, &token, json!({ "subskills": moves })).await["answers_saved"],
+        1
+    );
+
+    assert_eq!(choose(&user, false).await, AnswerKeeping::Off);
+    let map = read(&app, &token).await;
+    assert_eq!(map["keep_answers"], "off");
+    assert_eq!(counts(subskill(&map, "Moves")), [0, 0, 0]);
+
+    assert_eq!(
+        counts(subskill(&read(&app, &another).await, "Moves")),
+        [0, 0, 1],
+        "{}",
+        other.email
+    );
+}
