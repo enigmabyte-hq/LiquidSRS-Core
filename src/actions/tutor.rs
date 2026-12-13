@@ -783,7 +783,8 @@ async fn save_shape(
         };
         let parent_id = shape.parent.get(&row.id).copied();
 
-        if entry.parent.is_some() && row.parent_id != parent_id {
+        // An entry that names no parent leaves the shape, and so this, as it was.
+        if row.parent_id != parent_id {
             update!(row { parent_id }).await?;
         }
 
@@ -1254,7 +1255,7 @@ impl Tally {
             new: self.new,
             due: self.due,
             lapses: self.lapses,
-            retention: (self.graded > 0).then(|| self.remembered as f64 / self.graded as f64),
+            retention: (self.graded != 0).then(|| self.remembered as f64 / self.graded as f64),
         }
     }
 }
