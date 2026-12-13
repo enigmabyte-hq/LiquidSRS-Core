@@ -276,7 +276,7 @@ async fn concepts_and_areas_link_what_the_learner_knows_across_topics(app: Appli
     assert_eq!(rust["related"]["topics"][0]["strongest"][0]["concept"], "Closures");
     assert_eq!(
         rust["related"]["concepts"],
-        json!([{ "name": "Closures", "level": 4, "topics": ["PHP"] }])
+        json!([{ "name": "Closures", "level": 4, "tested": true, "topics": ["PHP"] }])
     );
 
     let rust = call(
@@ -315,7 +315,81 @@ async fn concepts_and_areas_link_what_the_learner_knows_across_topics(app: Appli
     assert!(read["skill_map"].is_null());
     assert_eq!(read["topic"], "Go");
     assert!(read["next_step"].as_str().unwrap().contains("without asking"));
+    assert!(read["next_step"].as_str().unwrap().contains("related.concepts"));
     assert_eq!(read["related"]["concepts"][0]["name"], "Closures");
+}
+
+#[laravel::test]
+async fn a_topic_with_no_map_is_read_against_the_topics_the_learner_has(app: Application) {
+    let (_, token) = learner().await;
+    for topic in ["C++", "Spanish grammar", "Chess"] {
+        call(
+            &app,
+            &token,
+            "tutor_state",
+            json!({ "topic": topic, "areas": ["Study"] }),
+        )
+        .await;
+    }
+    let similar = async |topic: &str| {
+        call(&app, &token, "tutor_state", json!({ "topic": topic })).await["similar_topics"].clone()
+    };
+
+    assert_eq!(similar("C++ pointers").await, json!(["C++"]));
+    assert_eq!(similar("c++").await, json!(["C++"]));
+    assert_eq!(similar("Grammar, Spanish").await, json!(["Spanish grammar"]));
+    assert_eq!(similar("Spanish").await, json!(["Spanish grammar"]));
+    assert_eq!(similar("C").await, json!([]));
+    assert_eq!(similar("Italian grammar").await, json!([]));
+
+    let part = call(&app, &token, "tutor_state", json!({ "topic": "Chess openings" })).await;
+    assert_eq!(part["other_topics"], json!(["Chess", "Spanish grammar", "C++"]));
+    let next_step = part["next_step"].as_str().unwrap();
+    assert!(next_step.contains("already has \"Chess\""));
+    assert!(next_step.contains("don't start a new topic"));
+
+    let unrelated = call(&app, &token, "tutor_state", json!({ "topic": "Welding" })).await;
+    assert!(
+        unrelated["next_step"]
+            .as_str()
+            .unwrap()
+            .contains("`other_topics` names")
+    );
+
+    let (_, newcomer) = learner().await;
+    let first = call(&app, &newcomer, "tutor_state", json!({ "topic": "Chess" })).await;
+    assert_eq!(first["other_topics"], json!([]));
+    assert!(!first["next_step"].as_str().unwrap().contains("other_topics"));
+}
+
+#[laravel::test]
+async fn a_concept_never_tested_still_links_topics_and_says_so(app: Application) {
+    let (_, token) = learner().await;
+
+    let first = call(&app, &token, "tutor_state", json!({ "topic": "Go" })).await;
+    assert!(!first["next_step"].as_str().unwrap().contains("related.concepts"));
+
+    call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({
+            "topic": "Python",
+            "areas": ["Programming"],
+            "subskills": [
+                { "name": "Dictionaries", "level": 0, "concept": "hash maps" },
+                { "name": "Recursion", "level": 0, "concept": "recursion", "source": "diagnostic" },
+            ],
+        }),
+    )
+    .await;
+
+    let read = call(&app, &token, "tutor_state", json!({ "topic": "JavaScript" })).await;
+    let concepts = read["related"]["concepts"].as_array().unwrap();
+    let tested = |name: &str| concepts.iter().find(|concept| concept["name"] == name).unwrap()["tested"].clone();
+    assert_eq!(tested("hash maps"), json!(false));
+    assert_eq!(tested("recursion"), json!(true));
+    assert!(read["next_step"].as_str().unwrap().contains("tested: false"));
 }
 
 #[laravel::test]
