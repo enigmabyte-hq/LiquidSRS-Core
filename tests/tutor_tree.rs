@@ -217,11 +217,11 @@ async fn shapes_a_topic_cannot_take_are_refused_and_nothing_is_saved(app: Applic
     let cases = [
         (
             json!([{ "name": "Four", "level": 1, "parent": "Three" }]),
-            "more than 3 levels deep",
+            "\"Four\" would be more than 3 levels deep",
         ),
         (
             json!([{ "name": "One", "level": 1, "parent": "One" }]),
-            "part of itself",
+            "\"One\" can't be a part of itself",
         ),
         (
             json!([{ "name": "One", "level": 1, "parent": "Three" }]),
@@ -237,7 +237,7 @@ async fn shapes_a_topic_cannot_take_are_refused_and_nothing_is_saved(app: Applic
         ),
         (
             json!([{ "name": "Three", "level": 1, "requires": ["One"] }]),
-            "one is a part of the other",
+            "\"Three\" can't need \"One\" first: one is a part of the other",
         ),
         (
             json!([{ "name": "One", "level": 1, "requires": ["Three"] }]),
@@ -245,7 +245,7 @@ async fn shapes_a_topic_cannot_take_are_refused_and_nothing_is_saved(app: Applic
         ),
         (
             json!([{ "name": "Other", "level": 1, "requires": ["Other"] }]),
-            "need itself first",
+            "\"Other\" would need itself first",
         ),
         (
             json!([{ "name": "Three", "level": 1, "requires": ["Other"] }]),

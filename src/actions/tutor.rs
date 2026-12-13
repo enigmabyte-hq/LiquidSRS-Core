@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -804,7 +805,8 @@ async fn save_shape(
         };
         let parent_id = shape.parent.get(&row.id).copied();
 
-        if entry.parent.is_some() && row.parent_id != parent_id {
+        // An entry that names no parent leaves the shape, and so this, as it was.
+        if row.parent_id != parent_id {
             update!(row { parent_id }).await?;
         }
 
@@ -839,16 +841,20 @@ async fn roll_up(shape: &Shape, rows: &mut HashMap<String, Subskill>) -> laravel
     let mut raised = Vec::new();
 
     for row in rows.values_mut() {
-        let Some(&level) = rolled.get(&row.id).filter(|&&level| level != row.level) else {
+        let Some(&level) = rolled.get(&row.id) else {
             continue;
         };
-        let earlier = row.level;
+        let rose = match level.cmp(&row.level) {
+            Ordering::Equal => continue,
+            Ordering::Greater => true,
+            Ordering::Less => false,
+        };
         let mastered_at =
             (level >= i16::from(MASTERY_LEVEL)).then(|| row.mastered_at.unwrap_or_else(|| laravel::now().timestamp()));
 
         update!(row { level, mastered_at }).await?;
 
-        if level > earlier {
+        if rose {
             raised.push((row.id, level, row.name.clone()));
         }
     }
@@ -1287,7 +1293,7 @@ impl Tally {
             new: self.new,
             due: self.due,
             lapses: self.lapses,
-            retention: (self.graded > 0).then(|| self.remembered as f64 / self.graded as f64),
+            retention: (self.graded != 0).then(|| self.remembered as f64 / self.graded as f64),
         }
     }
 }
