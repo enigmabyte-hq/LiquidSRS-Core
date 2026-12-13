@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 
 use crate::actions::login_codes;
 use crate::actions::oauth::{self, AuthorizationParams, AuthorizationRequest, Rejection};
+use crate::actions::tutor::{self, AnswerKeeping};
 use crate::models::User;
 use crate::support::{accounts, database_scope};
 
@@ -33,6 +34,8 @@ pub struct Approval {
     pub email: Option<String>,
     pub code: Option<String>,
     pub decision: Option<String>,
+    /// `yes` or `no`, from the approval page of a learner who hasn't chosen yet.
+    pub keep_answers: Option<String>,
 }
 
 /// The approval page an assistant sends the learner to. A learner already signed in to an app
@@ -51,7 +54,11 @@ pub async fn create(Query(query): Query<AuthorizeQuery>, auth: Auth<User>) -> la
 
     Ok(match oauth::authorization_request(&params).await? {
         Ok(request) => match auth.user().await? {
-            Some(user) => approval_page(&request, &params, &user)?,
+            Some(user) => {
+                database_scope::act_as(&user).await?;
+
+                approval_page(&request, &params, &user, tutor::answer_keeping(&user).await?)?
+            }
             None => page(&request, &params, None, ""),
         },
         // Nobody has pressed anything yet, so the way back to the assistant is a link to follow.
@@ -86,6 +93,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 
     if let Some(user) = signed_in {
         database_scope::act_as(&user).await?;
+        choose_about_answers(&user, input.keep_answers.as_deref()).await?;
 
         return Ok(Redirect::to(oauth::approve(&user, &authorization).await?).into_response());
     }
@@ -113,6 +121,22 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     }
 }
 
+/// Saves what the approval page asked about keeping answers. The page asks only a learner who
+/// hasn't chosen, so a choice already made stays as it is.
+async fn choose_about_answers(user: &User, sent: Option<&str>) -> laravel::Result<()> {
+    let keep = match sent {
+        Some("yes") => true,
+        Some("no") => false,
+        _ => return Ok(()),
+    };
+
+    if tutor::answer_keeping(user).await? == AnswerKeeping::Ask {
+        tutor::choose_answer_keeping(user, keep).await?;
+    }
+
+    Ok(())
+}
+
 fn rejected(rejection: Rejection) -> Response {
     match rejection {
         Rejection::Redirected(to) => Redirect::to(to).into_response(),
@@ -138,22 +162,39 @@ fn way_back(to: &str) -> Response {
     document("Can't connect", &body, None).with_status(StatusCode::BAD_REQUEST)
 }
 
+/// Asked of a learner who hasn't chosen. Neither is picked for them, and connecting without
+/// picking leaves the question for their tutor to ask.
+const ANSWERS_CHOICE: &str = r#"
+<fieldset><legend>Keep what you answer?</legend>
+<p class="hint">When an assistant tutors you, your answers can be saved with each subskill, so you can see what you got right and wrong, and your skill map can be rearranged later without testing you again. They stay with your account on this server and are used only for your own skill map. You can change this at any time.</p>
+<label class="choice"><input type="radio" name="keep_answers" value="yes"> Keep my answers</label>
+<label class="choice"><input type="radio" name="keep_answers" value="no"> Don't keep them</label>
+</fieldset>"#;
+
 const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:3rem auto;padding:0 1rem;color:#1c1917}\
 h1{font:400 2rem Georgia,serif;margin:0 0 1rem}label{display:block;margin-top:1rem;font-weight:500}\
 input{display:block;width:100%;box-sizing:border-box;padding:.5rem;margin-top:.25rem;border:1px solid #a8a29e;border-radius:.375rem;font:inherit}\
 .actions{display:flex;gap:.75rem;margin-top:1.5rem}button{padding:.5rem 1rem;border-radius:.375rem;border:1px solid #1c1917;font:inherit;cursor:pointer}\
 button[value=approve]{background:#1c1917;color:#fff}button[value=deny]{background:#fff}\
+fieldset{margin:1.5rem 0 0;padding:.75rem 1rem;border:1px solid #d6d3d1;border-radius:.375rem}legend{font-weight:500;padding:0 .25rem}\
+.choice{font-weight:400;margin-top:.5rem}.choice input{display:inline;width:auto;margin:0 .5rem 0 0}fieldset .hint{margin:0}\
 .error{color:#b91c1c}.hint{color:#57534e;font-size:.875rem}code{background:#f5f5f4;padding:.1rem .3rem;border-radius:.25rem}";
 
 fn approval_page(
     request: &AuthorizationRequest,
     params: &AuthorizationParams,
     user: &User,
+    keeping: AnswerKeeping,
 ) -> laravel::Result<Response> {
+    let answers = if keeping == AnswerKeeping::Ask {
+        ANSWERS_CHOICE
+    } else {
+        ""
+    };
     let body = format!(
         r#"<h1>Connect {name}?</h1>
 <p><strong>{name}</strong> wants to make and review cards in your LiquidSRS account, <strong>{email}</strong>. You'll go back to <strong>{host}</strong>.</p>
-<form method="post" action="/oauth/authorize"><input type="hidden" name="_token" value="{token}">{hidden}
+<form method="post" action="/oauth/authorize"><input type="hidden" name="_token" value="{token}">{hidden}{answers}
 <div class="actions"><button type="submit" name="decision" value="approve">Connect</button><button type="submit" name="decision" value="deny">Cancel</button></div>
 </form>"#,
         name = escape(&request.client.name),
