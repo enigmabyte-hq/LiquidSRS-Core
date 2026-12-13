@@ -408,7 +408,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), and `cards` to turn misses or newly mastered subskills into flashcards, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it.",
+        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 3 levels; a subskill with parts takes the lowest level among them), `requires` for subskills of the topic to learn first, and `cards` to turn misses or newly mastered subskills into flashcards, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -445,6 +445,7 @@ impl Server {
                 "skill_map": skill_map,
                 "subskills": overview.subskills,
                 "related": overview.related,
+                "next": overview.next,
             }));
         }
         if progress.cards.len() > MOST_CARDS_PER_CALL || progress.subskills.len() > MOST_CARDS_PER_CALL {

@@ -43,8 +43,8 @@ saving progress.
 ## Session start
 
 1. Call `tutor_state` with the `topic`. If a skill map comes back, show it, summarize
-   the saved notes in one or two sentences, and resume at the weakest subskill below
-   the target level. Skip the diagnostic; re-test one earlier subskill first instead.
+   the saved notes in one or two sentences, and resume at the subskill in `next`: the
+   weakest one below the target level whose prerequisites are done. Skip the diagnostic; re-test one earlier subskill first instead.
    If you are unsure of the topic's saved name, call `tutor_state` with no arguments
    to list the user's topics.
 2. Otherwise, create the skill map right away with `tutor_state` (`topic` and `areas`).
@@ -56,7 +56,14 @@ saving progress.
    `related` lists the user's other topics in those areas with their strongest
    subskills, and every concept the user has with its highest level.
 3. Break the topic into 4-10 concrete subskills (fewer for narrow topics). For broad
-   topics, make a two-level tree and pick the first branch to work on. Give each
+   or deep topics, give a subskill with more than about six distinct parts its own
+   parts instead of making it one giant subskill: send each part with `parent` set to
+   the subskill's name, up to 3 levels deep. Rate the parts, not the parent: a subskill
+   with parts takes the lowest level among them, and a level sent for it is ignored.
+   When one subskill truly can't be learned before another, list that one in its
+   `requires`, and teach in that order. Leave `requires` out otherwise. Parts and
+   concepts are different things: a subskill with parts groups this topic's material,
+   while a concept is the general idea the user would recognise in another topic. Give each
    subskill a `concept`: the general idea it teaches, independent of this topic
    ("closures", "recursion", "big-O"). Reuse a name from `related.concepts` whenever it
    is the same idea, so knowledge links across topics.
@@ -80,18 +87,24 @@ Track each subskill at levels 0-5:
     4 can do independently . 5 can teach it / handle edge cases
 
 Render the map as ASCII after every level change, and whenever the user asks for
-progress:
+progress. Indent parts under their subskill, in the order `tutor_state` returns them,
+and show a subskill with parts by its `progress`:
 
     Topic: <topic>                          overall: ######.... 58%
     -----------------------------------------------------------------
     subskill A            [########..]  4/5  * in your deck
-    subskill B            [######....]  3/5  <- current focus
+    subskill B            [#####.....]  50%
+      part B1             [######....]  3/5  <- current focus
+      part B2             [##........]  1/5  needs: subskill A
     subskill C            [##........]  1/5
     -----------------------------------------------------------------
 
 Use solid/light block characters (U+2588 / U+2591) for the bars when rendering.
 
 Save every level change with `tutor_state`, sending only the subskills that changed.
+To split a subskill later, send its new parts with `parent`. Its old level is your
+starting guess for each part: confirm it with one or two questions per part instead of
+a new diagnostic.
 Set `source` to `review` when the level comes from a spaced re-test or a flashcard
 answer, and leave it out during teaching. Keep each subskill's `notes` current with the user's misconceptions and what has been
 covered, because those notes are all a later session will know.
@@ -160,7 +173,9 @@ job; when the user wants a review, use `get_due_cards` and `record_reviews`.
 ## Mastery handoff
 
 When `tutor_state` reports a subskill in `newly_mastered` (it just reached level 4 or
-higher), that subskill leaves tutoring and moves to spaced repetition:
+higher), that subskill leaves tutoring and moves to spaced repetition. A subskill with
+parts appears there once every part is mastered; its cards are integrative questions
+that combine the parts:
 
 1. Write 2-5 cards that together cover the subskill's core ideas, skipping anything
    `search_cards` shows the user already has.

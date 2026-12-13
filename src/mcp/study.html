@@ -238,9 +238,6 @@ h2 { font-size: 26px; line-height: 1.2; }
 .levels.mastered i.on { background: var(--easy); }
 .levels i.diag::after { content: ""; position: absolute; left: 50%; top: -7px; width: 5px; height: 5px; border-radius: 50%; transform: translateX(-50%); background: var(--hard); }
 .levels i.target::before { content: ""; position: absolute; right: -2.5px; top: -3px; bottom: -3px; width: 2px; border-radius: 2px; background: var(--text-soft); }
-.spark { width: 64px; height: 18px; overflow: visible; }
-.spark polyline { fill: none; stroke: var(--liquid); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-.spark circle { fill: var(--hard); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-faint); padding: 0 4px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hard); }
@@ -248,6 +245,57 @@ h2 { font-size: 26px; line-height: 1.2; }
 .area-name { font-size: 11px; font-weight: var(--font-weight-semibold, 600); letter-spacing: .09em; text-transform: uppercase; color: var(--text-faint); }
 .topic-meter { width: 90px; }
 .topic-meter .meter { margin-top: 4px; }
+
+.seg { margin-left: auto; display: inline-flex; padding: 2px; border-radius: 99px; background: var(--bg-sunk); }
+.seg button { appearance: none; border: 0; background: none; cursor: pointer; font-size: 12px; font-weight: var(--font-weight-medium, 500); padding: 3px 12px; border-radius: 99px; color: var(--text-soft); }
+.seg button[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px light-dark(rgba(28, 27, 25, .14), rgba(0, 0, 0, .45)); }
+.panel > header .seg + .count { margin-left: 10px; }
+.ring { flex: none; }
+.ring circle { fill: none; stroke-width: 3; }
+.ring .bg { stroke: var(--line-strong); }
+.ring .fg { stroke: var(--liquid); stroke-linecap: round; }
+.ring.full .fg { stroke: var(--easy); }
+.tree li { position: relative; }
+.tree li:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 8px; }
+.tree li.d2, .tree li.d3 { border-top: 0; padding-top: 8px; }
+.tree li.d2 { padding-left: 44px; }
+.tree li.d3 { padding-left: 72px; }
+.tree li.parent { padding-bottom: 8px; }
+.rail { position: absolute; top: 0; bottom: 0; left: 25px; width: 0; border-left: 1.5px solid var(--line-strong); pointer-events: none; }
+.rail.r2 { left: 53px; }
+.rail.tick::after { content: ""; position: absolute; left: 0; top: 18px; width: 13px; border-top: 1.5px solid var(--line-strong); }
+.rail.end { bottom: auto; width: 13px; height: 19.5px; border-bottom: 1.5px solid var(--line-strong); border-bottom-left-radius: 8px; }
+.rail.down { top: 36px; }
+.tree li.d2 > .rail.down, .tree li.d3 > .rail.down { top: 32px; }
+.tree .ring { margin-top: 1px; }
+.tree .title .pill { margin-left: 8px; vertical-align: 2px; }
+.tree .needs.waiting { color: var(--hard); }
+.twist { appearance: none; border: 0; background: none; padding: 0; margin-left: 4px; cursor: pointer; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; vertical-align: -4px; border-radius: 6px; color: var(--text-faint); }
+.twist:hover { background: var(--bg-soft); color: var(--text); }
+.twist svg { width: 13px; height: 13px; transition: transform 160ms ease; }
+li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
+.share { width: 118px; }
+.share .meter { margin: 0; height: 8px; }
+.graph { overflow-x: auto; padding: 8px 6px 12px; }
+.graph svg { display: block; margin: 0 auto; }
+.graph .link { fill: none; stroke: var(--line-strong); stroke-width: 1.5; }
+.graph .need { fill: none; stroke: var(--hard); stroke-width: 1.5; stroke-dasharray: 4 4; opacity: 0; transition: opacity 120ms ease; }
+.graph .need.on { opacity: 1; }
+.graph .node { transition: opacity 120ms ease; }
+.graph .node.dim { opacity: .4; }
+.graph .node .has-needs { fill: var(--hard); }
+.graph .node.picked rect { stroke: var(--text); stroke-width: 2; }
+.graph .arrow { fill: var(--hard); }
+.graph .root { fill: var(--liquid); }
+.graph .node { cursor: pointer; outline: none; }
+.graph .node rect { fill: var(--bg); stroke: var(--line-strong); stroke-width: 1; }
+.graph .node.branch rect { fill: var(--bg-soft); }
+.graph .node.next rect { fill: var(--liquid-soft); stroke: var(--liquid); stroke-width: 2; }
+.graph .node:focus-visible rect { stroke: var(--ring); stroke-width: 2.5; }
+.graph .node text { font-size: 12px; fill: var(--text); dominant-baseline: central; }
+.graph .node.waiting text { fill: var(--text-faint); }
+.graph .node .lvl { font-size: 11px; fill: var(--text-faint); text-anchor: end; font-variant-numeric: tabular-nums; }
+.legend .box { width: 14px; height: 10px; border-radius: 5px; border: 2px solid var(--liquid); background: var(--liquid-soft); }
 
 @media (max-width: 420px) {
     .card { padding: 22px 18px 18px; }
@@ -785,21 +833,6 @@ h2 { font-size: 26px; line-height: 1.2; }
 
     const levelGauge = (level, target, diagnosed) => el("div", { class: "levels" + (level >= target ? " mastered" : ""), role: "img", "aria-label": `Level ${level} of 5` },
         [1, 2, 3, 4, 5].map((n) => el("i", { class: [n <= level ? "on" : "", n === diagnosed ? "diag" : "", n === target ? "target" : ""].join(" ").trim() })));
-    const sparkline = (history) => {
-        if (!Array.isArray(history) || history.length < 2) return null;
-        const w = 64, h = 18;
-        const x = (i) => (i / (history.length - 1)) * w;
-        const y = (level) => h - (level / 5) * h;
-        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("class", "spark");
-        svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-        svg.setAttribute("aria-hidden", "true");
-        const points = history.map((change, i) => `${x(i).toFixed(1)},${y(change.level).toFixed(1)}`).join(" ");
-        svg.innerHTML = `<polyline points="${points}"/>` + history
-            .map((change, i) => change.source === "diagnostic" ? `<circle cx="${x(i).toFixed(1)}" cy="${y(change.level).toFixed(1)}" r="2.2"/>` : "")
-            .join("");
-        return svg;
-    };
     const cardsLine = (cards) => {
         if (!cards || !cards.total) return "No cards yet";
         const parts = [plural(cards.total, "card")];
@@ -807,6 +840,324 @@ h2 { font-size: 26px; line-height: 1.2; }
         if (cards.new) parts.push(`${cards.new} new`);
         if (typeof cards.retention === "number") parts.push(`${Math.round(cards.retention * 100)}% kept`);
         return parts.join(" · ");
+    };
+
+    // ---- Skill tree ------------------------------------------------------------------------
+
+    let lastMap = null;
+    const mapView = { topic: null, mode: "tree", closed: new Set(), at: null, picked: null, refocus: null };
+
+    const svgEl = (tag, attrs, children) => {
+        const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [key, value] of Object.entries(attrs || {})) {
+            if (value === false || value === null || value === undefined) continue;
+            if (key === "text") node.textContent = value;
+            else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+            else node.setAttribute(key, value);
+        }
+        for (const child of [].concat(children || [])) {
+            if (child) node.append(child);
+        }
+        return node;
+    };
+    // A ring drawn round as far as `share`, from 0 to 1.
+    const ringMarks = (share, cx, cy) => {
+        const r = 7, around = 2 * Math.PI * r;
+        return [
+            svgEl("circle", { class: "bg", cx, cy, r }),
+            share > 0 ? svgEl("circle", { class: "fg", cx, cy, r, "stroke-dasharray": `${(around * Math.min(share, 1)).toFixed(2)} ${around.toFixed(2)}`, transform: `rotate(-90 ${cx} ${cy})` }) : null,
+        ];
+    };
+    const levelRing = (share, done, size) => svgEl("svg", { class: "ring" + (done ? " full" : ""), viewBox: "0 0 20 20", width: size || 20, height: size || 20, "aria-hidden": "true" }, ringMarks(share, 10, 10));
+
+    // The subskills with what the views need worked out once: parts, what each still waits for, and what to say.
+    const skillTreeOf = (subskills, target, next) => {
+        const byId = new Map(subskills.map((s) => [s.id, s]));
+        const parts = new Map();
+        for (const s of subskills) {
+            if (s.parent_id && byId.has(s.parent_id)) {
+                if (!parts.has(s.parent_id)) parts.set(s.parent_id, []);
+                parts.get(s.parent_id).push(s);
+            }
+        }
+        const share = (s) => typeof s.progress === "number" ? s.progress : Math.min(s.level, target) / target;
+        const needs = (s) => (s.requires || []).map((id) => byId.get(id)).filter(Boolean);
+        const waitingFor = (s) => {
+            const waiting = [];
+            for (let at = s; at; at = byId.get(at.parent_id)) waiting.push(...needs(at).filter((other) => other.level < target));
+            return waiting;
+        };
+        const partsOf = (s) => parts.get(s.id) || [];
+        const leaves = (s) => partsOf(s).length ? partsOf(s).flatMap(leaves) : [s];
+        const standing = (s) => {
+            if (!partsOf(s).length) return `level ${s.level} of 5`;
+            const all = leaves(s);
+            return `${all.filter((leaf) => leaf.level >= target).length} of ${plural(all.length, "part")} at your target`;
+        };
+        const spoken = (s) => [
+            s.name,
+            standing(s),
+            s.id === next ? "next up" : null,
+            needs(s).length ? `learn ${needs(s).map((other) => other.name).join(", ")} first` : null,
+        ].filter(Boolean).join(", ");
+
+        return { subskills, byId, target, next, partsOf, share, needs, waitingFor, standing, spoken, linked: subskills.some((s) => needs(s).length) };
+    };
+
+    const skillTree = (topic, tree, back) => {
+        const { subskills, byId, target } = tree;
+        const isClosed = (s) => {
+            for (let at = byId.get(s.parent_id); at; at = byId.get(at.parent_id)) if (mapView.closed.has(at.id)) return true;
+            return false;
+        };
+        const shown = subskills.filter((s) => !isClosed(s));
+        if (!shown.some((s) => s.id === mapView.at)) mapView.at = shown.length ? shown[0].id : null;
+        const anyStudyable = subskills.some((s) => s.cards && (s.cards.due + s.cards.new) > 0);
+        const review = (s) => switchTo("get_due_cards", { subskill_id: s.id }, { label: s.name, back });
+        const again = (at) => { mapView.at = at; mapView.refocus = "subskill"; showSkillMap(lastMap); };
+        const toggle = (s) => {
+            if (mapView.closed.has(s.id)) mapView.closed.delete(s.id); else mapView.closed.add(s.id);
+            again(s.id);
+        };
+
+        // Where the subskill started and where it is now, in words.
+        const moved = (s) => {
+            const first = Array.isArray(s.history) && s.history.length ? s.history[0].level : s.diagnosed_level;
+            if (typeof first !== "number") return null;
+            if (first === s.level) return el("span", { text: `started at ${first}` });
+            return el("span", { text: `${s.level > first ? "up" : "down"} from ${first}` });
+        };
+
+        const item = (s) => {
+            const known = Array.isArray(s.known_elsewhere) ? s.known_elsewhere : [];
+            const studyable = s.cards && (s.cards.due + s.cards.new) > 0;
+            const hasParts = tree.partsOf(s).length > 0;
+            const needs = tree.needs(s);
+            const waiting = tree.waitingFor(s);
+            const siblings = subskills.filter((other) => (other.parent_id || null) === (s.parent_id || null));
+            const isLast = (other) => { const among = tree.partsOf(byId.get(other.parent_id) || {}); return among[among.length - 1] === other; };
+            const parent = byId.get(s.parent_id);
+            const open = hasParts && !mapView.closed.has(s.id);
+            const depth = Math.min(s.depth || 1, 3);
+            const rails = [
+                // The line of the subskill two levels up carries on past this row while it has more parts below.
+                depth === 3 && parent && !isLast(parent) ? el("i", { class: "rail", "aria-hidden": "true" }) : null,
+                depth > 1 ? el("i", { class: `rail ${depth === 3 ? "r2 " : ""}${isLast(s) ? "end" : "tick"}`, "aria-hidden": "true" }) : null,
+                open && depth < 3 ? el("i", { class: `rail down${depth === 2 ? " r2" : ""}`, "aria-hidden": "true" }) : null,
+            ];
+            return el("li", {
+                class: `d${depth}${open ? " parent" : ""}`,
+                role: "treeitem",
+                tabindex: s.id === mapView.at ? "0" : "-1",
+                "data-subskill": s.id,
+                "aria-level": s.depth || 1,
+                "aria-setsize": siblings.length,
+                "aria-posinset": siblings.indexOf(s) + 1,
+                "aria-expanded": hasParts ? String(!mapView.closed.has(s.id)) : null,
+                "aria-label": tree.spoken(s) + (studyable ? ", Enter to review" : ""),
+                onfocus: () => { mapView.at = s.id; },
+            }, [
+                ...rails,
+                levelRing(tree.share(s), s.level >= target),
+                el("div", { class: "grow" }, [
+                    el("div", { class: "title" }, [
+                        el("span", { text: s.name }),
+                        hasParts ? el("button", { class: "twist", type: "button", tabindex: "-1", "aria-hidden": "true", onclick: () => toggle(s) }, icon('<path d="m9 6 6 6-6 6"/>')) : null,
+                        s.id === tree.next ? el("span", { class: "pill", text: "Next" }) : null,
+                    ]),
+                    s.concept ? el("div", { class: "meta concept" }, ["General concept: ", el("b", { text: s.concept })]) : null,
+                    el("div", { class: "meta" }, [
+                        hasParts ? el("span", { text: tree.standing(s) }) : null,
+                        el("span", { text: cardsLine(s.cards) }),
+                        moved(s),
+                        known.length ? el("span", { class: "elsewhere", text: `Known from ${known[0].topic} · ${known[0].level}/5` }) : null,
+                    ]),
+                    needs.length ? el("div", { class: "meta needs" + (waiting.length ? " waiting" : ""), text: `${waiting.length ? "Learn first" : "Built on"}: ${needs.map((other) => other.name).join(", ")}` }) : null,
+                ]),
+                hasParts
+                    ? el("div", { class: "gauge" }, [
+                        el("div", { class: "share", "aria-hidden": "true" }, el("div", { class: "meter" }, el("i", { style: `width:${Math.round(tree.share(s) * 100)}%` }))),
+                        el("b", { text: `${Math.round(tree.share(s) * 100)}%` }),
+                    ])
+                    : el("div", { class: "gauge" }, [
+                        levelGauge(s.level, target, s.diagnosed_level),
+                        el("b", { text: `${s.level}/5` }),
+                    ]),
+                anyStudyable ? el("div", { class: "act" }, studyable
+                    ? el("button", { class: "btn", type: "button", tabindex: "-1", text: "Review", onclick: () => review(s) })
+                    : null) : null,
+            ]);
+        };
+
+        const list = el("ul", { class: "list skills tree", role: "tree", "aria-label": `Subskills of ${topic}` }, shown.map(item));
+        list.addEventListener("keydown", (event) => {
+            const row = event.target.closest && event.target.closest("[role=treeitem]");
+            if (!row || event.target !== row) return;
+            const s = byId.get(Number(row.dataset.subskill));
+            const at = shown.indexOf(s);
+            if (!s || at < 0) return;
+            const hasParts = tree.partsOf(s).length > 0;
+            const open = hasParts && !mapView.closed.has(s.id);
+            const go = (to) => {
+                const other = shown[to];
+                if (!other) return;
+                mapView.at = other.id;
+                for (const node of list.children) node.tabIndex = Number(node.dataset.subskill) === other.id ? 0 : -1;
+                list.children[to].focus();
+            };
+            const studyable = s.cards && (s.cards.due + s.cards.new) > 0;
+            const keys = {
+                ArrowDown: () => go(at + 1),
+                ArrowUp: () => go(at - 1),
+                Home: () => go(0),
+                End: () => go(shown.length - 1),
+                ArrowRight: () => (hasParts && !open ? toggle(s) : hasParts ? go(at + 1) : null),
+                ArrowLeft: () => (open ? toggle(s) : go(shown.indexOf(byId.get(s.parent_id)))),
+                Enter: () => (studyable ? review(s) : hasParts ? toggle(s) : null),
+                " ": () => (hasParts ? toggle(s) : studyable ? review(s) : null),
+            };
+            if (!keys[event.key] || event.altKey || event.ctrlKey || event.metaKey) return;
+            event.preventDefault();
+            keys[event.key]();
+        });
+        return list;
+    };
+
+    // The same tree drawn left to right, with a dashed arrow from each subskill to learn first to the one that needs it.
+    const skillGraph = (topic, tree) => {
+        const { subskills, byId, target } = tree;
+        const WIDE = 168, TALL = 26, STEP = 204, ROW = 36, LEFT = 44, TOP = 12;
+        const rows = new Map();
+        let row = 0;
+        const place = (s) => {
+            const parts = tree.partsOf(s);
+            if (!parts.length) { rows.set(s.id, row++); return; }
+            parts.forEach(place);
+            rows.set(s.id, (rows.get(parts[0].id) + rows.get(parts[parts.length - 1].id)) / 2);
+        };
+        const tops = subskills.filter((s) => !byId.has(s.parent_id));
+        tops.forEach(place);
+        const x = (s) => LEFT + ((s.depth || 1) - 1) * STEP;
+        const y = (s) => TOP + rows.get(s.id) * ROW + TALL / 2;
+        const deepest = Math.max(...subskills.map((s) => s.depth || 1));
+        const width = LEFT + (deepest - 1) * STEP + WIDE + 30;
+        const height = TOP * 2 + Math.max(row, 1) * ROW - (ROW - TALL);
+        const rootY = tops.length ? (y(tops[0]) + y(tops[tops.length - 1])) / 2 : TOP;
+        const bend = (x1, y1, x2, y2) => { const mid = (x1 + x2) / 2; return `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`; };
+        // Out to a shared upright, along it, then in: links from one subskill overlap into a single trunk.
+        const elbow = (x1, y1, x2, y2) => {
+            const mid = x2 - 18, turn = Math.min(8, Math.abs(y2 - y1) / 2), way = y2 > y1 ? 1 : -1;
+            if (turn < 1) return `M${x1} ${y1}H${x2}`;
+            return `M${x1} ${y1}H${mid - turn}Q${mid} ${y1} ${mid} ${y1 + way * turn}V${y2 - way * turn}Q${mid} ${y2} ${mid + turn} ${y2}H${x2}`;
+        };
+        const pen = document.createElement("canvas").getContext("2d");
+        pen.font = `12px ${getComputedStyle(document.body).fontFamily}`;
+        const short = (name, room) => {
+            if (pen.measureText(name).width <= room) return name;
+            let kept = name;
+            while (kept.length > 1 && pen.measureText(kept + "…").width > room) kept = kept.slice(0, -1);
+            return kept.trimEnd() + "…";
+        };
+
+        const links = subskills.map((s) => {
+            const parent = byId.get(s.parent_id);
+            return svgEl("path", { class: "link", d: parent ? elbow(x(parent) + WIDE, y(parent), x(s), y(s)) : elbow(18, rootY, x(s), y(s)) });
+        });
+        const needs = subskills.flatMap((s) => tree.needs(s).map((other) => {
+            const sameColumn = x(other) === x(s);
+            const forward = x(other) < x(s);
+            const d = sameColumn
+                ? `M${x(other) + WIDE} ${y(other)}C${x(other) + WIDE + 26} ${y(other)} ${x(s) + WIDE + 26} ${y(s)} ${x(s) + WIDE + 5} ${y(s)}`
+                : forward ? bend(x(other) + WIDE, y(other), x(s) - 5, y(s)) : bend(x(other), y(other), x(s) + WIDE + 5, y(s));
+            return svgEl("path", { class: "need", d, "marker-end": "url(#need-arrow)", "data-first": other.id, "data-then": s.id });
+        }));
+        // Arrows show for one subskill at a time: the one pointed at, focused, or picked.
+        const light = (id) => {
+            const shown = new Set(id ? [id] : []);
+            for (const arrow of needs) {
+                const on = Number(arrow.dataset.first) === id || Number(arrow.dataset.then) === id;
+                arrow.classList.toggle("on", on);
+                if (on) { shown.add(Number(arrow.dataset.first)); shown.add(Number(arrow.dataset.then)); }
+            }
+            for (const node of nodes) {
+                const own = Number(node.dataset.subskill);
+                node.classList.toggle("dim", shown.size > 1 && !shown.has(own));
+                node.classList.toggle("picked", own === mapView.picked);
+                node.setAttribute("aria-pressed", String(own === mapView.picked));
+            }
+        };
+        const pick = (s) => { mapView.picked = mapView.picked === s.id ? null : s.id; light(mapView.picked); };
+
+        const order = subskills;
+        const openInTree = (s) => {
+            for (let at = byId.get(s.parent_id); at; at = byId.get(at.parent_id)) mapView.closed.delete(at.id);
+            Object.assign(mapView, { mode: "tree", at: s.id, refocus: "subskill" });
+            showSkillMap(lastMap);
+        };
+        const nodes = order.map((s) => {
+            const hasParts = tree.partsOf(s).length > 0;
+            const waiting = tree.waitingFor(s).length > 0;
+            const state = [hasParts ? "branch" : "", s.id === tree.next ? "next" : "", waiting && s.level < target ? "waiting" : ""].join(" ").trim();
+            return svgEl("g", {
+                class: `node ${state}`.trim(),
+                role: "button",
+                tabindex: s.id === mapView.at || (!byId.has(mapView.at) && s === order[0]) ? "0" : "-1",
+                "data-subskill": s.id,
+                "aria-label": tree.spoken(s),
+                onclick: () => pick(s),
+                ondblclick: () => openInTree(s),
+                onmouseenter: () => light(s.id),
+                onmouseleave: () => light(mapView.picked),
+                onfocus: () => light(s.id),
+                onblur: () => light(mapView.picked),
+            }, [
+                svgEl("title", { text: s.name }),
+                svgEl("rect", { x: x(s), y: y(s) - TALL / 2, width: WIDE, height: TALL, rx: TALL / 2 }),
+                svgEl("g", { class: "ring" + (s.level >= target ? " full" : "") }, ringMarks(tree.share(s), x(s) + 14, y(s))),
+                svgEl("text", { x: x(s) + 27, y: y(s), text: short(s.name, WIDE - 27 - (hasParts ? 46 : 38)) }),
+                svgEl("text", { class: "lvl", x: x(s) + WIDE - 10, y: y(s), text: hasParts ? `${Math.round(tree.share(s) * 100)}%` : `${s.level}/5` }),
+                tree.needs(s).length ? svgEl("circle", { class: "has-needs", cx: x(s) + WIDE - 9, cy: y(s) - TALL / 2 + 1, r: 3.5 }) : null,
+            ]);
+        });
+        if (!byId.has(mapView.picked)) mapView.picked = null;
+        light(mapView.picked);
+
+        const picture = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": `Map of ${topic}: ${plural(subskills.length, "subskill")}. Arrow keys move, Space shows what to learn first, Enter opens it in the tree` }, [
+            svgEl("defs", {}, svgEl("marker", { id: "need-arrow", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto" }, svgEl("path", { class: "arrow", d: "M0 0 8 4 0 8z" }))),
+            ...links,
+            svgEl("circle", { class: "root", cx: 12, cy: rootY, r: 6 }),
+            ...needs,
+            ...nodes,
+        ]);
+        picture.addEventListener("keydown", (event) => {
+            const node = event.target.closest && event.target.closest(".node");
+            const s = node && byId.get(Number(node.dataset.subskill));
+            if (!s || event.altKey || event.ctrlKey || event.metaKey) return;
+            const at = order.indexOf(s);
+            const go = (other) => {
+                if (!other) return;
+                mapView.at = other.id;
+                for (const each of nodes) each.setAttribute("tabindex", Number(each.dataset.subskill) === other.id ? "0" : "-1");
+                const next = nodes[order.indexOf(other)];
+                next.focus();
+                next.scrollIntoView({ block: "nearest", inline: "nearest" });
+            };
+            const keys = {
+                ArrowDown: () => go(order[at + 1]),
+                ArrowUp: () => go(order[at - 1]),
+                Home: () => go(order[0]),
+                End: () => go(order[order.length - 1]),
+                ArrowRight: () => go(tree.partsOf(s)[0]),
+                ArrowLeft: () => go(byId.get(s.parent_id)),
+                Enter: () => openInTree(s),
+                " ": () => pick(s),
+            };
+            if (!keys[event.key]) return;
+            event.preventDefault();
+            keys[event.key]();
+        });
+
+        return el("div", { class: "graph" }, picture);
     };
 
     const showSkillMap = (data) => {
@@ -824,60 +1175,56 @@ h2 { font-size: 26px; line-height: 1.2; }
             );
         }
         screen = "skill-map";
+        lastMap = data;
+        if (mapView.topic !== map.topic) Object.assign(mapView, { topic: map.topic, mode: "tree", closed: new Set(), at: null });
         const subskills = Array.isArray(data.subskills) ? data.subskills : [];
         const target = map.target_level || 4;
-        const mastered = subskills.filter((s) => s.level >= target).length;
-        const overall = subskills.length ? Math.round(subskills.reduce((sum, s) => sum + Math.min(s.level, target), 0) / (target * subskills.length) * 100) : 0;
+        const rated = subskills.filter((s) => !s.has_parts);
+        const mastered = rated.filter((s) => s.level >= target).length;
+        const overall = rated.length ? Math.round(rated.reduce((sum, s) => sum + Math.min(s.level, target), 0) / (target * rated.length) * 100) : 0;
         const areas = Array.isArray(map.areas) ? map.areas : [];
         const related = (data.related && Array.isArray(data.related.topics)) ? data.related.topics : [];
         const back = { name: "tutor_state", args: { topic: map.topic } };
+        const tree = skillTreeOf(subskills, target, data.next);
+        const mode = subskills.length > 1 ? mapView.mode : "tree";
 
         const overview = el("section", { class: "panel overview" }, [
             el("span", { class: "big" }, [String(overall), el("small", { text: "%" })]),
             el("div", { class: "meter", "aria-hidden": "true" }, el("i", { style: `width:${overall}%` })),
             el("div", { class: "meta" }, [
-                el("span", { text: `${mastered} of ${plural(subskills.length, "subskill")} at your target, ${target}/5` }),
+                el("span", { text: `${mastered} of ${plural(rated.length, "subskill")} at your target, ${target}/5` }),
                 areas.length ? el("span", { text: `Part of ${areas.join(", ")}` }) : null,
-                data.complete || (subskills.length && mastered === subskills.length) ? el("span", { class: "pill", text: "Complete" }) : null,
+                data.complete || (rated.length && mastered === rated.length) ? el("span", { class: "pill", text: "Complete" }) : null,
             ]),
         ]);
 
-        const anyStudyable = subskills.some((s) => s.cards && (s.cards.due + s.cards.new) > 0);
+        const pick = (to) => () => { mapView.mode = to; mapView.refocus = "mode"; showSkillMap(lastMap); };
         const list = el("section", { class: "panel" }, [
-            el("header", {}, ["Subskills", el("span", { class: "count", text: "level 0–5" })]),
-            subskills.length
-                ? el("ul", { class: "list skills" }, subskills.map((s) => {
-                    const known = Array.isArray(s.known_elsewhere) ? s.known_elsewhere : [];
-                    const studyable = s.cards && (s.cards.due + s.cards.new) > 0;
-                    return el("li", {}, [
-                        el("div", { class: "grow" }, [
-                            el("div", { class: "title", text: s.name }),
-                            s.concept ? el("div", { class: "meta concept" }, ["General concept: ", el("b", { text: s.concept })]) : null,
-                            el("div", { class: "meta" }, [
-                                el("span", { text: cardsLine(s.cards) }),
-                                typeof s.diagnosed_level === "number" ? el("span", { text: `placed at ${s.diagnosed_level}` }) : null,
-                                known.length ? el("span", { class: "elsewhere", text: `Known from ${known[0].topic} · ${known[0].level}/5` }) : null,
-                            ]),
-                        ]),
-                        el("div", { class: "gauge" }, [
-                            sparkline(s.history),
-                            levelGauge(s.level, target, s.diagnosed_level),
-                            el("b", { text: `${s.level}/5` }),
-                        ]),
-                        anyStudyable ? el("div", { class: "act" }, studyable
-                            ? el("button", { class: "btn", type: "button", text: "Review", onclick: () => switchTo("get_due_cards", { subskill_id: s.id }, { label: s.name, back }) })
-                            : null) : null,
-                    ]);
-                }))
-                : el("div", { class: "empty", text: "No subskills yet. The tutor adds them after the first few questions." }),
+            el("header", {}, [
+                "Subskills",
+                subskills.length > 1 ? el("div", { class: "seg", role: "group", "aria-label": "How to show the subskills" }, [
+                    el("button", { type: "button", "aria-pressed": String(mode === "tree"), "data-mode": "tree", text: "Tree", onclick: pick("tree") }),
+                    el("button", { type: "button", "aria-pressed": String(mode === "map"), "data-mode": "map", text: "Map", onclick: pick("map") }),
+                ]) : null,
+                el("span", { class: "count", text: "level 0–5" }),
+            ]),
+            !subskills.length
+                ? el("div", { class: "empty", text: "No subskills yet. The tutor adds them after the first few questions." })
+                : mode === "map" ? skillGraph(map.topic, tree) : skillTree(map.topic, tree, back),
         ]);
 
         const legend = el("div", { class: "key" }, [
-            el("p", { text: `Subskills are the parts of ${map.topic} you are learning, each rated from 0 (new to you) to 5 (you could teach it). A general concept is the idea behind a subskill, shared with your other topics, so what you know there counts here.` }),
-            el("div", { class: "legend" }, [
-                el("span", {}, [el("i", { class: "dot" }), "Where the first questions placed you"]),
-                el("span", {}, [el("i", { class: "bar" }), `Your target, ${target}/5`]),
-            ]),
+            el("p", { text: `Subskills are the parts of ${map.topic} you are learning, each rated from 0 (new to you) to 5 (you could teach it). A subskill with parts of its own shows how far those parts are along. A general concept is the idea behind a subskill, shared with your other topics, so what you know there counts here.` }),
+            mode === "map"
+                ? el("div", { class: "legend" }, [
+                    el("span", {}, [levelRing(0.6, false, 14), "How far along"]),
+                    el("span", {}, [el("i", { class: "box" }), "Next up"]),
+                    tree.linked ? el("span", {}, [el("i", { class: "dot" }), "Has something to learn first. Point at it, or focus it, to see what"]) : null,
+                ])
+                : el("div", { class: "legend" }, [
+                    el("span", {}, [el("i", { class: "dot" }), "Where the first questions placed you"]),
+                    el("span", {}, [el("i", { class: "bar" }), `Your target, ${target}/5`]),
+                ]),
         ]);
 
         const relatedPanel = related.length
@@ -902,6 +1249,13 @@ h2 { font-size: 26px; line-height: 1.2; }
             el("div", { class: "row" }, el("button", { class: "btn quiet", type: "button", text: "All topics", onclick: () => switchTo("tutor_state", {}) })),
             ...footer(),
         );
+
+        if (mapView.refocus) {
+            const selector = mapView.refocus === "mode" ? `.seg [data-mode="${mode}"]` : `[data-subskill="${mapView.at}"]`;
+            const focused = root.querySelector(selector);
+            mapView.refocus = null;
+            if (focused) focused.focus();
+        }
     };
 
     const showTopics = (data) => {

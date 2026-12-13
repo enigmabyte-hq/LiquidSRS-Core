@@ -10,7 +10,7 @@ use crate::models::{Deck, User};
 pub const MASTERY_LEVEL: u8 = 4;
 
 /// A subskill as the tutor reports it, and as `skill_maps.subskills` keeps it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SubskillEntry {
     pub name: String,
     /// From 0 (not started) to 5.
@@ -25,6 +25,13 @@ pub struct SubskillEntry {
     /// How this level was found. `session` by default.
     #[serde(default, skip_serializing)]
     pub source: Option<LevelSource>,
+    /// The subskill on this topic this one is a part of. An empty name moves it back to the top.
+    /// Leave it out to keep where it is. A subskill with parts takes its level from them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Subskills on this topic to learn before this one. Replaces the saved list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Vec<String>>,
 }
 
 impl SubskillEntry {
@@ -84,6 +91,8 @@ pub struct Subskill {
     pub id: u64,
     pub user_id: u64,
     pub skill_map_id: u64,
+    /// The subskill this one is a part of, on the same topic.
+    pub parent_id: Option<u64>,
     pub concept_id: Option<u64>,
     pub name: String,
     #[serde(skip)]
@@ -113,6 +122,17 @@ pub struct SubskillLevel {
     pub level: i16,
     #[default]
     pub source: LevelSource,
+    pub created_at: Timestamp,
+}
+
+/// A subskill to learn before another one of the same topic.
+#[model]
+pub struct SubskillPrerequisite {
+    pub id: u64,
+    pub user_id: u64,
+    pub skill_map_id: u64,
+    pub subskill_id: u64,
+    pub required_id: u64,
     pub created_at: Timestamp,
 }
 

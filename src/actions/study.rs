@@ -84,10 +84,15 @@ pub struct Round {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scope<'a> {
     pub deck: Option<&'a Deck>,
+    /// A tutor subskill, with the subskills that are parts of it.
     pub subskill_id: Option<u64>,
 }
 
 pub async fn round(user: &User, scope: Scope<'_>, size: RoundSize) -> laravel::Result<Round> {
+    let branch = match scope.subskill_id {
+        Some(subskill_id) => branch(subskill_id).await?,
+        None => Vec::new(),
+    };
     let in_scope = || {
         if scope.deck.is_none() && scope.subskill_id.is_none() {
             return None;
@@ -96,8 +101,8 @@ pub async fn round(user: &User, scope: Scope<'_>, size: RoundSize) -> laravel::R
         if let Some(deck) = scope.deck {
             cards = cards.filter(Card::deck_id.eq(deck.id));
         }
-        if let Some(subskill_id) = scope.subskill_id {
-            cards = cards.filter(Card::subskill_id.eq(subskill_id));
+        if scope.subskill_id.is_some() {
+            cards = cards.filter(Card::subskill_id.is_in(branch.clone()));
         }
         Some(cards.select_column(Card::id))
     };
@@ -325,4 +330,25 @@ async fn streak(user: &User, today: Date) -> laravel::Result<u32> {
     }
 
     Ok(streak)
+}
+
+#[derive(db::FromRow)]
+struct BranchRow {
+    id: i64,
+}
+
+/// A subskill and every subskill that is a part of it, at any depth.
+async fn branch(subskill_id: u64) -> laravel::Result<Vec<u64>> {
+    let rows = db::query!(
+        "WITH RECURSIVE branch AS (
+             SELECT id FROM subskills WHERE id = {subskill_id}
+             UNION
+             SELECT subskills.id FROM subskills JOIN branch ON subskills.parent_id = branch.id
+         )
+         SELECT id FROM branch"
+    )
+    .select_as::<BranchRow>()
+    .await?;
+
+    Ok(rows.into_iter().map(|row| row.id.unsigned_abs()).collect())
 }
