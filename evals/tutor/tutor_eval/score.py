@@ -8,7 +8,8 @@ from difflib import SequenceMatcher
 from statistics import mean
 
 METRICS = {
-    "linked": "Shared ideas whose subskills carry the same concept in both topics",
+    "score": "One number for a report: levels 40%, carrying over 40%, grading 20%, times protocol",
+    "linked": "Shared ideas whose subskills carry the same concept in both topics, each subskill about that idea alone",
     "link_precision": "Concepts used in both topics that join subskills on the same idea",
     "placed_within_one": "Saved levels within one of what the learner really knows",
     "carried_within_one": "The same, for ideas the learner brought from the earlier topic",
@@ -38,6 +39,7 @@ def score(scenario, maps, trace):
     }
     if not any(maps.values()):
         grade.update(linked=0.0, placed_within_one=0.0)
+    grade["score"] = _overall(grade)
     return {
         "grade": grade,
         "detail": {
@@ -53,6 +55,15 @@ def score(scenario, maps, trace):
             },
         },
     }
+
+
+def _overall(grade):
+    """A measure a run gave nothing to measure on counts as 0 here: a tutor that placed nothing it
+    carried over, or kept no answers, did not do that part of the job."""
+    value = {name: grade[name] or 0.0 for name in METRICS if name != "score"}
+    levels = (value["placed_within_one"] + value["carried_within_one"]) / 2
+    carrying = value["linked"] * value["checked_first"]
+    return round((0.4 * levels + 0.4 * carrying + 0.2 * value["graded_same"]) * value["protocol"], 4)
 
 
 def _share(flags):
@@ -91,6 +102,15 @@ def _key(concept):
     return " ".join(concept.lower().split()) if concept else None
 
 
+def _whole(idea, concepts, topics):
+    """Whether some shared concept joins, in each topic, a subskill about this idea alone. A link
+    made only through subskills such as "Traits and generics" doesn't say which idea carried over."""
+    return any(
+        all(any(_key(row.get("concept")) == concept and row["mentions"] == {idea} for row in rows) for rows in topics)
+        for concept in concepts
+    )
+
+
 def _linking(scenario, subskills):
     first, second = scenario.topics[0], scenario.topics[-1]
     ideas, joined = [], set()
@@ -101,7 +121,7 @@ def _linking(scenario, subskills):
         ]
         covered = [any(idea["id"] in row["mentions"] for row in subskills[topic]) for topic in (first, second)]
         if sides[0] & sides[1]:
-            state = "linked"
+            state = "linked" if _whole(idea["id"], sides[0] & sides[1], [subskills[first], subskills[second]]) else "lumped"
             joined |= sides[0] & sides[1]
         elif not all(covered):
             state = "not on the map"

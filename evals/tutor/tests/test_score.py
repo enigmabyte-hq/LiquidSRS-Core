@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tutor_eval import scenario as scenarios  # noqa: E402
 from tutor_eval.report import table  # noqa: E402
-from tutor_eval.score import METRICS, score  # noqa: E402
+from tutor_eval.score import METRICS, _overall, score  # noqa: E402
 from tutor_eval.server import _json  # noqa: E402
 from tutor_eval.session import Trace  # noqa: E402
 
@@ -82,7 +82,7 @@ class Linking(unittest.TestCase):
         scored = self.grade(
             [subskill(1, "Ownership and moves", 5, "ownership")], [subskill(2, "Classes and RAII", 2, "ownership")]
         )
-        self.assertEqual(scored["detail"]["ideas"][1]["state"], "linked")
+        self.assertEqual(scored["detail"]["ideas"][1]["state"], "lumped")
         self.assertEqual(scored["grade"]["link_precision"], 1.0)
 
     def test_an_idea_folded_into_another_subskill_is_on_the_map(self):
@@ -90,6 +90,14 @@ class Linking(unittest.TestCase):
             [subskill(1, "Borrowing and lifetimes", 3, "lifetimes")], [subskill(2, "Raw pointers", 2, "pointers")]
         )
         self.assertEqual(scored["detail"]["ideas"][0]["state"], "split")
+
+    def test_a_link_through_a_subskill_that_joins_two_ideas_is_lumped(self):
+        scored = self.grade(
+            [subskill(1, "Traits and generics", 3, "generics")], [subskill(2, "Templates", 2, "generics")]
+        )
+        states = {row["idea"]: row["state"] for row in scored["detail"]["ideas"]}
+        self.assertEqual(states["generics"], "lumped")
+        self.assertEqual(scored["grade"]["linked"], 0.0)
 
     def test_a_link_between_ideas_the_scenario_lists_on_one_side_only_is_not_judged(self):
         scored = self.grade([subskill(1, "Pattern matching", 4, "branching")], [subskill(2, "Header files", 0, "branching")])
@@ -130,6 +138,13 @@ class Placement(unittest.TestCase):
     def test_no_map_at_all_scores_nothing(self):
         grade = score(RUST, {"Rust": None, "C++": None}, Trace())["grade"]
         self.assertEqual((grade["linked"], grade["placed_within_one"], grade["protocol"]), (0.0, 0.0, 0.0))
+
+
+class Overall(unittest.TestCase):
+    def test_the_score_weighs_levels_carrying_over_and_grading_and_scales_by_protocol(self):
+        grade = {"linked": 0.5, "link_precision": 1.0, "placed_within_one": 1.0, "carried_within_one": 0.5,
+                 "checked_first": 1.0, "graded_same": None, "protocol": 0.5}
+        self.assertEqual(_overall(grade), (0.4 * 0.75 + 0.4 * 0.5) * 0.5)
 
 
 class Grading(unittest.TestCase):
@@ -212,7 +227,7 @@ class Reading(unittest.TestCase):
             {"requested_model": "a", "variant": "skill", "effort": None, "grade": {**grade, "linked": 0.5}},
             {"requested_model": "a", "variant": "skill", "effort": None, "grade": {**grade, "graded_same": None}},
         ]
-        self.assertIn("| a (skill) | 2 | 0.75 (0.50-1.00) | 1.00 |", table(rows))
+        self.assertIn("| a (skill) | 2 | 1.00 | 0.75 (0.50-1.00) | 1.00 |", table(rows))
 
 
 if __name__ == "__main__":

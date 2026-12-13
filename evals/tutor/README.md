@@ -27,7 +27,8 @@ Each measure runs from 0 to 1, and higher is better.
 
 | measure | what it says |
 |---|---|
-| `linked` | Of the ideas the two topics share, how many have subskills with the same concept on both sides. The headline. |
+| `score` | One number for a report: 40% levels (the mean of `placed_within_one` and `carried_within_one`), 40% carrying over (`linked` times `checked_first`), 20% `graded_same`, all times `protocol`. A measure a run gave nothing to measure on counts as 0. |
+| `linked` | Of the ideas the two topics share, how many have subskills with the same concept on both sides, with a subskill about that idea alone on each side. A link made only through a subskill that joins two ideas, such as "Traits and generics", is `lumped` and doesn't count. |
 | `link_precision` | Of the concepts used in both topics, how many join subskills that are about the same idea. |
 | `placed_within_one` | Of the levels saved, how many are within one of what the learner really knows. |
 | `carried_within_one` | The same, for the second topic's ideas the learner knew well in the first. Low when levels are copied across. |
@@ -36,7 +37,7 @@ Each measure runs from 0 to 1, and higher is better.
 | `protocol` | Started the map in the first reply, sent the learner's choice about keeping answers exactly once, saved after the last answer, and had no calls refused. |
 
 `results.jsonl` keeps what each number was made of under `detail`: every shared idea as `linked`,
-`split` (two concept names for one idea), `no concept` or `not on the map`, each level beside the
+`lumped`, `split` (two concept names for one idea), `no concept` or `not on the map`, each level beside the
 real one, and each kept answer beside its mark. `maps` keeps the skill maps the scorer read.
 
 A subskill is matched to a scenario idea by the words the scenario lists for it, so a tutor that
