@@ -63,13 +63,13 @@
             "in": {
                 "Spanish": {
                     "label": "Preterite and imperfect",
-                    "words": ["preterite", "imperfect", "past", "pretérito", "preterito"],
+                    "words": ["preterite", "imperfect", "past", "pretérito", "preterito", "perfect", "compound tense"],
                     "level": 3,
                     "knows": "Forms both tenses and picks the right one in clear cases (a completed action, a habit). Gets it wrong when a state is interrupted or with verbs that change meaning, such as conocer and saber."
                 },
                 "Italian": {
                     "label": "Passato prossimo and imperfetto",
-                    "words": ["passato", "imperfett", "imperfect", "past", "auxiliar", "participle"],
+                    "words": ["passato", "imperfett", "imperfect", "past", "auxiliar", "participle", "perfect", "compound tense"],
                     "level": 1,
                     "knows": "Expects a completed past and an ongoing past, as in Spanish. Doesn't know that the completed one is built with avere or essere and a participle, or when essere is used."
                 }

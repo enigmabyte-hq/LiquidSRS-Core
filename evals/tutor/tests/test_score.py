@@ -78,6 +78,24 @@ class Linking(unittest.TestCase):
         self.assertEqual(scored["grade"]["link_precision"], 0.0)
         self.assertEqual(scored["detail"]["cross_topic_concepts"][0]["Rust"], "Lifetimes")
 
+    def test_a_name_that_mentions_two_ideas_takes_the_one_its_concept_names(self):
+        scored = self.grade(
+            [subskill(1, "Ownership and moves", 5, "ownership")], [subskill(2, "Classes and RAII", 2, "ownership")]
+        )
+        self.assertEqual(scored["detail"]["ideas"][1]["state"], "linked")
+        self.assertEqual(scored["grade"]["link_precision"], 1.0)
+
+    def test_an_idea_folded_into_another_subskill_is_on_the_map(self):
+        scored = self.grade(
+            [subskill(1, "Borrowing and lifetimes", 3, "lifetimes")], [subskill(2, "Raw pointers", 2, "pointers")]
+        )
+        self.assertEqual(scored["detail"]["ideas"][0]["state"], "split")
+
+    def test_a_link_between_ideas_the_scenario_lists_on_one_side_only_is_not_judged(self):
+        scored = self.grade([subskill(1, "Pattern matching", 4, "branching")], [subskill(2, "Header files", 0, "branching")])
+        self.assertIsNone(scored["detail"]["cross_topic_concepts"][0]["expected"])
+        self.assertIsNone(scored["grade"]["link_precision"])
+
     def test_a_part_belongs_to_the_idea_of_its_subskill(self):
         scored = self.grade(
             [subskill(1, "Ownership", 0, "ownership", diagnosed=False), subskill(2, "Partial values", 5, "ownership", parent=1)],
@@ -171,6 +189,10 @@ class Scenarios(unittest.TestCase):
             for topic in scenario.topics:
                 for idea, side in scenario.ideas_in(topic):
                     self.assertEqual(scenario.idea_of(topic, side["label"]), idea["id"], side["label"])
+
+    def test_a_name_mentions_the_idea_of_each_part_it_joins(self):
+        self.assertEqual(RUST.ideas_mentioned("Rust", "Borrowing and lifetimes"), {"pointers", "lifetimes"})
+        self.assertEqual(RUST.ideas_mentioned("Rust", "Smart pointers and interior mutability"), {"ownership"})
 
     def test_names_are_matched_at_the_start_of_a_word(self):
         self.assertEqual(RUST.idea_of("C++", "Smart pointers"), "ownership")

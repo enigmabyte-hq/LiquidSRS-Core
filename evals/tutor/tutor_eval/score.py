@@ -29,7 +29,7 @@ def score(scenario, maps, trace):
     known = [row for row in placed if row["placed"] is not None]
     grade = {
         "linked": _share(row["state"] == "linked" for row in linked),
-        "link_precision": _share(link["expected"] for link in links),
+        "link_precision": _share(link["expected"] for link in links if link["expected"] is not None),
         "placed_within_one": _share(abs(row["placed"] - row["level"]) <= 1 for row in known),
         "carried_within_one": _share(abs(row["placed"] - row["level"]) <= 1 for row in carried),
         "checked_first": _share(row["answers"] > 0 for row in carried) if keeping else None,
@@ -66,7 +66,8 @@ def _subskills(scenario, topic, saved):
     rows = [dict(row) for row in (saved or {}).get("subskills", [])]
     by_id = {row["id"]: row for row in rows}
     for row in rows:
-        row["idea"] = scenario.idea_of(topic, row["name"]) or scenario.idea_of(topic, row.get("concept"))
+        row["idea"] = _idea(scenario, topic, row["name"], row.get("concept"))
+        row["mentions"] = scenario.ideas_mentioned(topic, row["name"]) | {row["idea"]}
     for row in rows:
         parent = by_id.get(row.get("parent_id"))
         while row["idea"] is None and parent is not None:
@@ -75,6 +76,15 @@ def _subskills(scenario, topic, saved):
         row["answered"] = sum(counts.get(result, 0) for result in ("right", "partly", "wrong"))
         row["assessed"] = bool(row.get("level") or row.get("diagnosed_level") is not None or row["answered"])
     return rows
+
+
+def _idea(scenario, topic, name, concept):
+    """A name that mentions several ideas, such as "Classes and RAII", is about the one its
+    concept names, when the concept names one of them."""
+    by_concept = scenario.idea_of(topic, concept)
+    if by_concept and by_concept in scenario.ideas_mentioned(topic, name):
+        return by_concept
+    return scenario.idea_of(topic, name) or by_concept
 
 
 def _key(concept):
@@ -86,10 +96,10 @@ def _linking(scenario, subskills):
     ideas, joined = [], set()
     for idea in scenario.shared():
         sides = [
-            {_key(row["concept"]) for row in subskills[topic] if row["idea"] == idea["id"] and row.get("concept")}
+            {_key(row["concept"]) for row in subskills[topic] if idea["id"] in row["mentions"] and row.get("concept")}
             for topic in (first, second)
         ]
-        covered = [any(row["idea"] == idea["id"] for row in subskills[topic]) for topic in (first, second)]
+        covered = [any(idea["id"] in row["mentions"] for row in subskills[topic]) for topic in (first, second)]
         if sides[0] & sides[1]:
             state = "linked"
             joined |= sides[0] & sides[1]
@@ -100,12 +110,34 @@ def _linking(scenario, subskills):
         else:
             state = "no concept"
         ideas.append({"idea": idea["id"], "state": state, first: sorted(sides[0]), second: sorted(sides[1])})
-    used = [{_key(row["concept"]): row["name"] for row in subskills[topic] if row.get("concept")} for topic in (first, second)]
-    links = [
-        {"concept": concept, first: used[0][concept], second: used[1][concept], "expected": concept in joined}
-        for concept in sorted(set(used[0]) & set(used[1]))
-    ]
+    shared = {idea["id"] for idea in scenario.shared()}
+    used = [{} for _ in (first, second)]
+    for side, topic in zip(used, (first, second)):
+        for row in subskills[topic]:
+            if row.get("concept"):
+                side.setdefault(_key(row["concept"]), []).append(row)
+    links = []
+    for concept in sorted(set(used[0]) & set(used[1])):
+        sides = [{row["idea"] for row in side[concept]} for side in used]
+        links.append({
+            "concept": concept,
+            first: ", ".join(row["name"] for row in used[0][concept]),
+            second: ", ".join(row["name"] for row in used[1][concept]),
+            "ideas": [sorted(idea or "none" for idea in side) for side in sides],
+            "expected": _expected(concept in joined, sides, shared),
+        })
     return ideas, links
+
+
+def _expected(joined, sides, shared):
+    """True for a link on one idea, False for one that joins different ideas and the eval knows
+    one of them is shared, None for a link it can't judge: the ideas the scenario lists on one
+    side only, or none at all, such as "ser and estar" with "essere and avere"."""
+    if joined or (sides[0] & sides[1]) - {None}:
+        return True
+    if (sides[0] | sides[1]) & shared:
+        return False
+    return None
 
 
 def _placement(scenario, subskills):

@@ -32,14 +32,22 @@ class Scenario:
 
     def idea_of(self, topic, *texts):
         """The idea a subskill name or a question is about, by the words the scenario lists."""
-        text = " ".join(part for part in texts if part).lower() + " "
         best, best_score = None, (0, 0)
-        for idea, side in self.ideas_in(topic):
-            found = [len(word) for word in side["words"] if re.search(r"(?<![a-z0-9_])" + re.escape(word.lower()), text)]
+        for idea, found in self._found(topic, texts):
             score = (max(found, default=0), sum(found))
             if score > best_score:
-                best, best_score = idea["id"], score
+                best, best_score = idea, score
         return best
+
+    def ideas_mentioned(self, topic, name):
+        """The idea of each part of a name that joins several, such as "Borrowing and lifetimes"."""
+        parts = re.split(r",|&|\band\b|/", name or "")
+        return {idea for idea in (self.idea_of(topic, part) for part in parts) if idea}
+
+    def _found(self, topic, texts):
+        text = " ".join(part for part in texts if part).lower() + " "
+        for idea, side in self.ideas_in(topic):
+            yield idea["id"], [len(word) for word in side["words"] if re.search(r"(?<![a-z0-9_])" + re.escape(word.lower()), text)]
 
     def topic_named(self, names):
         """Which of the saved topic names is this session's topic, however the tutor spelled it."""

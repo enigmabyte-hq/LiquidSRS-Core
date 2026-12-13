@@ -37,10 +37,13 @@ Each measure runs from 0 to 1, and higher is better.
 
 `results.jsonl` keeps what each number was made of under `detail`: every shared idea as `linked`,
 `split` (two concept names for one idea), `no concept` or `not on the map`, each level beside the
-real one, and each kept answer beside its mark.
+real one, and each kept answer beside its mark. `maps` keeps the skill maps the scorer read.
 
 A subskill is matched to a scenario idea by the words the scenario lists for it, so a tutor that
-names its subskills unusually can go unmatched. `detail` shows which subskills were matched to
+names its subskills unusually can go unmatched. A name that joins several ideas, such as "Classes
+and RAII", is on the map for each of them and is matched to the one its concept names. A concept
+joining subskills on ideas the scenario lists in one topic only, or on none, is left out of
+`link_precision`, since the scenario can't say whether they are the same idea. `detail` shows which subskills were matched to
 what; read it before trusting a surprising number. The learner is a model too, and its own marks
 are not perfect, so compare models on several runs and read the spread the table prints.
 
@@ -71,7 +74,8 @@ python3 evals/tutor/run.py --out evals/tutor/results/first --reps 3 --jobs 3 \
 python3 evals/tutor/report.py evals/tutor/results/first
 ```
 
-Each run is a row in `results.jsonl` and a conversation in `traces/`. A run that fails (a refusal,
+Each run is a row in `results.jsonl`, a conversation in `traces/`, and every request to and
+response from a model, the learner's included, in `calls/`, one JSON line each. A run that fails (a refusal,
 a time limit, a cut-off answer, the server) goes to `errors.jsonl` instead and is not scored; the
 same command again runs only what is missing. Each model runs at its default effort unless
 `--effort` is given. No fallback model is set, because a run scores the one model it names. The

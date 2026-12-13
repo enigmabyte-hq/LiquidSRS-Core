@@ -5,6 +5,8 @@ model answered would score the wrong one; a refusal ends the run and is recorded
 """
 
 import json
+import threading
+import time
 from dataclasses import dataclass, field
 
 MAX_TOKENS = 16000
@@ -38,20 +40,45 @@ def usage_of(response):
     }
 
 
+class Calls:
+    """Every request and response of a run, one JSON line each, so a run can be read in full later."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+
+    def write(self, role, request, response=None, error=None):
+        line = {"at": time.time(), "role": role, "request": request, "response": response, "error": error}
+        with self.lock, self.path.open("a") as file:
+            file.write(json.dumps(line, default=_plain) + "\n")
+
+
+def _plain(value):
+    return value.model_dump(mode="json") if hasattr(value, "model_dump") else str(value)
+
+
 class Claude:
-    def __init__(self, model, effort=None):
+    def __init__(self, model, effort=None, calls=None, role="tutor"):
         import anthropic  # Installed only where real models are run: pip install -r requirements.txt
 
         self.model = model
         self.effort = effort
+        self.calls = calls
+        self.role = role
         self.client = anthropic.Anthropic(max_retries=4, timeout=600.0)
 
     def _create(self, **request):
         if self.effort:
             request["output_config"] = {**request.get("output_config", {}), "effort": self.effort}
-        response = self.client.messages.create(
-            model=self.model, max_tokens=MAX_TOKENS, cache_control={"type": "ephemeral"}, **request
-        )
+        request = {"model": self.model, "max_tokens": MAX_TOKENS, "cache_control": {"type": "ephemeral"}, **request}
+        try:
+            response = self.client.messages.create(**request)
+        except Exception as error:
+            if self.calls:
+                self.calls.write(self.role, request, error=repr(error))
+            raise
+        if self.calls:
+            self.calls.write(self.role, request, response=response)
         if not response.model.startswith(self.model):
             raise WrongModel(f"asked {self.model}, answered by {response.model}")
         if response.stop_reason == "refusal":

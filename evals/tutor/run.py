@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tutor_eval import scenario as scenarios
-from tutor_eval.claude import Claude, Refused, Truncated, WrongModel
+from tutor_eval.claude import Calls, Claude, Refused, Truncated, WrongModel
 from tutor_eval.learner import ClaudeLearner, ScriptedLearner
 from tutor_eval.report import table
 from tutor_eval.score import score
@@ -32,7 +32,7 @@ def arguments():
                         help="a Claude model id such as claude-haiku-5-5, or scripted:" + "|".join(KINDS) + "; repeat to compare")
     parser.add_argument("--scenario", action="append", help="a scenario id or file; every scenario by default")
     parser.add_argument("--reps", type=int, default=1, help="runs of each scenario per model")
-    parser.add_argument("--out", required=True, help="folder for results.jsonl, errors.jsonl and traces/")
+    parser.add_argument("--out", required=True, help="folder for results.jsonl, errors.jsonl, traces/ and calls/")
     parser.add_argument("--mcp-url", default="http://127.0.0.1:8000/mcp")
     parser.add_argument("--new-learner", default="cargo run --quiet -- tokens:create {email}",
                         help="command, run at the repository root, that makes a learner and prints their token")
@@ -48,18 +48,21 @@ def arguments():
 def one(options, out, case):
     model, scenario, rep = case["requested_model"], scenarios.load(case["prompt_id"]), case["rep"]
     started = time.monotonic()
+    name = f"{scenario.id}_{model.replace(':', '-')}_{case['variant']}_rep{rep}"
     tutor = learner = None
     try:
         server = Server(options.mcp_url, new_learner(options.new_learner, REPOSITORY))
         if model.startswith("scripted:"):
             tutor, learner = ScriptedTutor(scenario, **KINDS[model.split(":", 1)[1]]), ScriptedLearner(scenario)
         else:
-            tutor = Claude(model, options.effort)
-            learner = ClaudeLearner(scenario, Claude(options.learner_model))
+            calls = Calls(out / "calls" / f"{name}.jsonl")
+            tutor = Claude(model, options.effort, calls, "tutor")
+            learner = ClaudeLearner(scenario, Claude(options.learner_model, calls=calls, role="learner"))
         skill = None if options.no_skill else SKILL.read_text()
         trace = run(scenario, tutor, learner, server, system_prompt(server.instructions(), skill),
                     deadline=started + options.timeout_s)
-        scored = score(scenario, final_maps(scenario, server), trace)
+        maps = final_maps(scenario, server)
+        scored = score(scenario, maps, trace)
     except tuple(FAILURES) as error:
         row = {**case, "class": FAILURES[type(error)], "message": str(error), "latency_s": round(time.monotonic() - started, 1)}
         with writing, (out / "errors.jsonl").open("a") as file:
@@ -73,16 +76,16 @@ def one(options, out, case):
         "model": trace.model,
         "grade": scored["grade"],
         "detail": scored["detail"],
+        "maps": maps,
         "usage": trace.usage,
         "learner_model": None if model.startswith("scripted:") else options.learner_model,
         "learner_usage": learner.usage,
         "tool_calls": trace.tool_calls,
         "latency_s": round(time.monotonic() - started, 1),
     }
-    name = f"{scenario.id}_{model.replace(':', '-')}_{case['variant']}_rep{rep}.json"
     events = [event for session in trace.sessions for event in session["events"]]
     with writing:
-        (out / "traces" / name).write_text(json.dumps(events, indent=1))
+        (out / "traces" / f"{name}.json").write_text(json.dumps(events, indent=1))
         with (out / "results.jsonl").open("a") as file:
             file.write(json.dumps(row) + "\n")
     return row
@@ -92,6 +95,7 @@ def main():
     options = arguments()
     out = Path(options.out)
     (out / "traces").mkdir(parents=True, exist_ok=True)
+    (out / "calls").mkdir(exist_ok=True)
     chosen = [scenarios.load(name) for name in options.scenario] if options.scenario else scenarios.every()
     variant = "no-skill" if options.no_skill else "skill"
     results = out / "results.jsonl"
