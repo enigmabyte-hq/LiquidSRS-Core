@@ -67,6 +67,13 @@ async fn the_server_initializes_and_lists_its_eight_tools(app: Application) -> l
     .await;
     assert_eq!(initialized["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(initialized["result"]["serverInfo"]["name"], "liquidsrs");
+    let icons = initialized["result"]["serverInfo"]["icons"].as_array().unwrap();
+    let themes: Vec<&str> = icons.iter().map(|icon| icon["theme"].as_str().unwrap()).collect();
+    assert_eq!(themes, ["light", "dark"]);
+    for icon in icons {
+        assert_eq!(icon["mimeType"], "image/svg+xml");
+        assert!(icon["src"].as_str().unwrap().starts_with("data:image/svg+xml,%3Csvg"));
+    }
 
     let listed = rpc(&app, &token, "tools/list", json!({})).await;
     let mut names: Vec<&str> = listed["result"]["tools"]
