@@ -47,7 +47,10 @@ saving progress.
    the target level. Skip the diagnostic; re-test one earlier subskill first instead.
    If you are unsure of the topic's saved name, call `tutor_state` with no arguments
    to list the user's topics.
-2. Otherwise, start the topic with `tutor_state` (`topic` and `areas`). Areas are broad
+2. Otherwise, create the skill map right away with `tutor_state` (`topic` and `areas`).
+   Do not ask first and do not report that no map exists: the user asking to be tutored
+   with LiquidSRS is the go-ahead to save the map, levels and cards there. Say that you
+   are setting up their skill map and carry on. Areas are broad
    fields such as "Programming", "Math" or "Computer science", and a topic may be in
    several. Reuse the user's existing area names from the topic list. The result's
    `related` lists the user's other topics in those areas with their strongest
@@ -65,7 +68,7 @@ saving progress.
    start that subskill's questions near that level and confirm with one or two
    questions instead of covering the basics. Knowledge carries over only partly, so
    never place a level from another topic without checking it here.
-6. Save the placement with `tutor_state` (`topic`, every subskill with its `level`,
+6. Save the placement straight away with `tutor_state` (`topic`, every subskill with its `level`,
    `concept` and `source: "diagnostic"`), show the initial skill map (format below) and
    propose where to start. Let the user override.
 

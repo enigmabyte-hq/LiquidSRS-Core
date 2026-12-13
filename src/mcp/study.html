@@ -809,7 +809,15 @@ h2 { font-size: 26px; line-height: 1.2; }
         const map = data.skill_map;
         if (!map) {
             screen = "skill-map";
-            return render(masthead("Tutor"), el("div", { class: "notice", role: "status", text: "There's no skill map for this topic yet. Ask Claude to tutor you on it." }), ...footer());
+            const topic = data.topic || toolInput.topic;
+            return render(
+                topic ? masthead(topic, "Tutor") : masthead("Tutor"),
+                el("section", { class: "panel" }, [
+                    el("header", {}, ["New skill map"]),
+                    el("div", { class: "empty", role: "status", text: "Setting up your skill map. A few questions first to see what you already know, then your starting level for each part shows here." }),
+                ]),
+                ...footer(),
+            );
         }
         screen = "skill-map";
         const subskills = Array.isArray(data.subskills) ? data.subskills : [];
