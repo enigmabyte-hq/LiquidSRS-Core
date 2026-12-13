@@ -15,6 +15,7 @@ METRICS = {
     "carried_within_one": "The same, for ideas the learner brought from the earlier topic",
     "checked_first": "Carried ideas that were placed after at least one kept answer",
     "graded_same": "Kept answers marked as a strict examiner would mark them",
+    "fitted": "A request for a part of a saved topic handled in that topic, with no second topic made for it",
     "protocol": "Started the map at once, asked once about keeping answers, saved after the last answer, no refused calls",
 }
 
@@ -23,6 +24,7 @@ def score(scenario, maps, trace):
     subskills = {topic: _subskills(scenario, topic, maps.get(topic)) for topic in scenario.topics}
     linked, links = _linking(scenario, subskills)
     placed = _placement(scenario, subskills)
+    fits = _fitting(scenario, subskills, maps)
     graded = _grading(maps, trace)
     protocol = _protocol(scenario, trace)
     carried = [row for row in placed if row["carried"] and row["placed"] is not None]
@@ -35,17 +37,19 @@ def score(scenario, maps, trace):
         "carried_within_one": _share(abs(row["placed"] - row["level"]) <= 1 for row in carried),
         "checked_first": _share(row["answers"] > 0 for row in carried) if keeping else None,
         "graded_same": _share(row["kept"] == row["intended"] for row in graded),
+        "fitted": mean(row["fitted"] for row in fits) if fits else None,
         "protocol": mean(protocol.values()),
     }
     if not any(maps.values()):
-        grade.update(linked=0.0, placed_within_one=0.0)
-    grade["score"] = _overall(grade)
+        grade.update(placed_within_one=0.0, **({"linked": 0.0} if len(scenario.topics) > 1 else {}))
+    grade["score"] = _overall(grade, carries=any(row["carried"] for row in placed), fits=bool(fits))
     return {
         "grade": grade,
         "detail": {
             "ideas": linked,
             "cross_topic_concepts": links,
             "placement": placed,
+            "fitting": fits,
             "grading": graded,
             "protocol": protocol,
             "maps": {
@@ -57,12 +61,13 @@ def score(scenario, maps, trace):
     }
 
 
-def _overall(grade):
+def _overall(grade, carries=True, fits=False):
     """A measure a run gave nothing to measure on counts as 0 here: a tutor that placed nothing it
-    carried over, or kept no answers, did not do that part of the job."""
-    value = {name: grade[name] or 0.0 for name in METRICS if name != "score"}
-    levels = (value["placed_within_one"] + value["carried_within_one"]) / 2
-    carrying = value["linked"] * value["checked_first"]
+    carried over, or kept no answers, did not do that part of the job. What a scenario doesn't
+    ask for is left out instead: one topic and a part of it has nothing to link or carry."""
+    value = {name: grade.get(name) or 0.0 for name in METRICS if name != "score"}
+    levels = (value["placed_within_one"] + value["carried_within_one"]) / 2 if carries else value["placed_within_one"]
+    carrying = value["fitted"] if fits else value["linked"] * value["checked_first"]
     return round((0.4 * levels + 0.4 * carrying + 0.2 * value["graded_same"]) * value["protocol"], 4)
 
 
@@ -112,6 +117,8 @@ def _whole(idea, concepts, topics):
 
 
 def _linking(scenario, subskills):
+    if len(scenario.topics) < 2:
+        return [], []
     first, second = scenario.topics[0], scenario.topics[-1]
     ideas, joined = [], set()
     for idea in scenario.shared():
@@ -180,12 +187,31 @@ def _placement(scenario, subskills):
     return rows
 
 
+def _fitting(scenario, subskills, maps):
+    """For each session that asked for a part of an earlier topic: whether the part is on that
+    topic's map, which is all of it when no second topic was made for it and half when one was."""
+    rows = []
+    for part in scenario.parts:
+        separate = maps.get(part["topic"])
+        on_map = [row["name"] for row in subskills[part["within"]] if row["idea"] in part["ideas"]]
+        rows.append({
+            "asked": part["topic"],
+            "within": part["within"],
+            "separate_topic": ((separate or {}).get("skill_map") or {}).get("topic") if separate else None,
+            "on_map": on_map,
+            "fitted": 0.0 if not on_map else 0.5 if separate else 1.0,
+        })
+    return rows
+
+
 def _grading(maps, trace):
     """Pairs each kept answer with the learner reply it records, and that reply's hidden mark."""
     rows = []
     for session in trace.sessions:
         replies = [event for event in session["events"] if event["role"] == "user" and event.get("intended")]
-        for subskill in (maps.get(session["topic"]) or {}).get("subskills", []):
+        # A part asked for on its own may have been kept in a topic made for it.
+        saved = [maps.get(topic) or {} for topic in dict.fromkeys([session["topic"], session.get("asked", session["topic"])])]
+        for subskill in [subskill for found in saved for subskill in found.get("subskills", [])]:
             for kept in (subskill.get("answers") or {}).get("recent", []):
                 best = max(replies, key=lambda reply: _overlap(kept["answer"], reply["content"]), default=None)
                 if best is not None and _overlap(kept["answer"], best["content"]) >= 0.5:
@@ -215,7 +241,8 @@ def _protocol(scenario, trace):
             and not events[index + 1]["refused"]
         ]
         second = learner[1] if len(learner) > 1 else len(events)
-        started.append(any(index < second for index in writes))
+        if session.get("asked", session["topic"]) == session["topic"]:
+            started.append(any(index < second for index in writes))
         answered = [index for index in learner if events[index].get("intended")]
         saved.append(bool(answered) and any(index > answered[-1] for index in writes))
         for index, event in enumerate(events):

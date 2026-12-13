@@ -114,7 +114,7 @@ def main():
     failed = len(todo) - len(new)
     if failed:
         print(f"\n{failed} run(s) failed and are in {out / 'errors.jsonl'}; run the same command again to retry them.")
-    perfect = all(value == 1 for row in new for value in row["grade"].values())
+    perfect = all(value == 1 for row in new for value in row["grade"].values() if value is not None)
     if failed or (options.check and not (new and perfect)):
         sys.exit(1)
 

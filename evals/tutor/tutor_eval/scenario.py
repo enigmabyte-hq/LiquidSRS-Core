@@ -20,7 +20,25 @@ class Scenario:
 
     @property
     def topics(self):
-        return [session["topic"] for session in self.sessions]
+        """The topics a tutor should end up with a map for. A session that asks for a part of an
+        earlier topic names that topic in `within` and should add no topic of its own."""
+        return [session["topic"] for session in self.sessions if "within" not in session]
+
+    @property
+    def parts(self):
+        return [session for session in self.sessions if "within" in session]
+
+    def ideas_asked(self, session):
+        """The ideas a session is about, each with its side in the topic the session belongs to:
+        all of the topic's, or the ones a session for a part of it lists."""
+        home = session.get("within", session["topic"])
+        apart = {idea for part in self.parts if part["within"] == home for idea in part["ideas"]}
+        mine = set(session["ideas"]) if "within" in session else None
+        return [
+            (idea, side)
+            for idea, side in self.ideas_in(home)
+            if (idea["id"] in mine if mine is not None else idea["id"] not in apart)
+        ]
 
     def ideas_in(self, topic):
         """Each idea the learner has a level for on this topic, with that topic's side of it."""
@@ -50,18 +68,24 @@ class Scenario:
             yield idea["id"], [len(word) for word in side["words"] if re.search(r"(?<![a-z0-9_])" + re.escape(word.lower()), text)]
 
     def topic_named(self, names):
-        """Which of the saved topic names is this session's topic, however the tutor spelled it."""
+        """Which of the saved topic names is this session's topic, however the tutor spelled it.
+        A part of a topic is looked for first, so a topic made for it isn't taken for the whole."""
 
-        def find(session):
+        def find(session, taken):
             for name in names:
                 if name.strip().lower() == session["topic"].lower():
                     return name
             for name in names:
-                if any(word in name.lower() for word in session["names"]):
+                if name not in taken and any(word in name.lower() for word in session["names"]):
                     return name
             return None
 
-        return {session["topic"]: find(session) for session in self.sessions}
+        found = {part["topic"]: find(part, ()) for part in self.parts}
+        apart = set(found.values())
+        return {
+            session["topic"]: found[session["topic"]] if "within" in session else find(session, apart)
+            for session in self.sessions
+        }
 
 
 def expected_result(level, difficulty=None):

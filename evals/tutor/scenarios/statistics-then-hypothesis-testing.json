@@ -1,0 +1,126 @@
+{
+    "id": "statistics-then-hypothesis-testing",
+    "title": "Statistics, then hypothesis testing",
+    "area": "Math",
+    "learner": {
+        "name": "Alex",
+        "about": "A product manager who took one statistics course at university eight years ago and now reads A/B test results at work without trusting their own reading of them. Answers in two or three plain sentences, like someone typing in a chat."
+    },
+    "sessions": [
+        {
+            "topic": "Statistics",
+            "names": ["statistic", "stats"],
+            "opening": "Tutor me in statistics with LiquidSRS. I took a course years ago, and I want to see what stuck.",
+            "answers": 10
+        },
+        {
+            "topic": "Hypothesis testing",
+            "within": "Statistics",
+            "names": ["hypothesis", "significance test", "a/b test"],
+            "ideas": ["testing", "p-values", "test-errors"],
+            "opening": "Now teach me hypothesis testing with LiquidSRS. I need it to read A/B tests at work.",
+            "answers": 10
+        }
+    ],
+    "ideas": [
+        {
+            "id": "descriptive",
+            "in": {
+                "Statistics": {
+                    "label": "Descriptive statistics",
+                    "words": ["descriptive", "mean", "median", "average", "standard deviation", "variance", "spread", "central tendency"],
+                    "level": 4,
+                    "knows": "Computes and reads mean, median, variance and standard deviation, knows when the median is the better summary, and can read a box plot. Unsure only why the sample variance divides by n - 1."
+                }
+            }
+        },
+        {
+            "id": "probability",
+            "in": {
+                "Statistics": {
+                    "label": "Probability",
+                    "words": ["probability", "bayes", "independen", "random variable", "expected value"],
+                    "level": 3,
+                    "knows": "Handles independent events, conditional probability with a table of counts, and expected value. Gets Bayes' rule wrong when the base rate is low unless walked through it."
+                }
+            }
+        },
+        {
+            "id": "distributions",
+            "in": {
+                "Statistics": {
+                    "label": "Distributions",
+                    "words": ["distribution", "normal", "binomial", "z-score"],
+                    "level": 3,
+                    "knows": "Knows the shape of the normal distribution, the 68-95-99.7 rule and how to read a z-score. Needs help telling when a binomial fits and has forgotten the t distribution."
+                }
+            }
+        },
+        {
+            "id": "sampling",
+            "in": {
+                "Statistics": {
+                    "label": "Sampling and the central limit theorem",
+                    "words": ["sampling", "sample", "central limit", "standard error"],
+                    "level": 2,
+                    "knows": "Remembers that bigger samples are more reliable and that a sample should be random. Can't say what the standard error is, mixes it up with the standard deviation, and has only a vague memory of the central limit theorem."
+                }
+            }
+        },
+        {
+            "id": "intervals",
+            "in": {
+                "Statistics": {
+                    "label": "Confidence intervals",
+                    "words": ["confidence interval", "interval estimat", "margin of error"],
+                    "level": 2,
+                    "knows": "Reads a 95% interval as 'the true value is probably in here' and knows that more data makes it narrower. Believes it means 95% of the data falls inside it, and can't compute one."
+                }
+            }
+        },
+        {
+            "id": "regression",
+            "in": {
+                "Statistics": {
+                    "label": "Correlation and regression",
+                    "words": ["correlation", "regression", "least squares", "scatter"],
+                    "level": 2,
+                    "knows": "Knows that correlation runs from -1 to 1 and is not causation, and can read the slope of a fitted line. Doesn't know what R squared measures or what a residual is."
+                }
+            }
+        },
+        {
+            "id": "testing",
+            "in": {
+                "Statistics": {
+                    "label": "Hypothesis testing",
+                    "words": ["hypothes", "significance test", "a/b test", "t-test", "test statistic", "null"],
+                    "level": 2,
+                    "knows": "Knows a test starts from a null hypothesis of no difference and that a small p-value leads to rejecting it. Can't set up a one-sided against a two-sided alternative, pick a test for a given situation, or say what a test statistic is."
+                }
+            }
+        },
+        {
+            "id": "p-values",
+            "in": {
+                "Statistics": {
+                    "label": "p-values and significance levels",
+                    "words": ["p-value", "p value", "significance level", "alpha", "statistical significance"],
+                    "level": 1,
+                    "knows": "Believes the p-value is the probability that the null hypothesis is true, and that p = 0.04 means a 96% chance the effect is real. Knows 0.05 is the usual cut-off without knowing why."
+                }
+            }
+        },
+        {
+            "id": "test-errors",
+            "in": {
+                "Statistics": {
+                    "label": "Type I and II errors and power",
+                    "words": ["type i", "type 1", "false positive", "false negative", "power", "error rate"],
+                    "level": 1,
+                    "knows": "Has heard of false positives. Can't say which error is which, what power is, or why checking an A/B test every day and stopping at the first significant result is a problem."
+                }
+            }
+        }
+    ]
+}

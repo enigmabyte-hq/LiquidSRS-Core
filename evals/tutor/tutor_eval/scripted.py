@@ -17,6 +17,8 @@ KINDS = {
     "splitter": {"concepts": "own"},
     # On a later topic, takes levels from the earlier one without asking.
     "copier": {"placing": "copy"},
+    # Asked for a part of a topic it has a map for, starts a second topic instead.
+    "restarter": {"parts": "own"},
     # Chats and never calls a tool.
     "silent": {"tools": False},
 }
@@ -29,10 +31,11 @@ def text(words):
 class ScriptedTutor:
     model = "scripted"
 
-    def __init__(self, scenario, concepts="shared", placing="ask", tools=True):
+    def __init__(self, scenario, concepts="shared", placing="ask", parts="fit", tools=True):
         self.scenario = scenario
         self.concepts = concepts
         self.placing = placing
+        self.parts = parts
         self.tools = tools
         self.session = -1
         self.calls = 0
@@ -56,10 +59,17 @@ class ScriptedTutor:
     def _hears(self, said, opening):
         if opening:
             self.session += 1
-            self.topic = self.scenario.sessions[self.session]["topic"]
-            self.sides = dict((idea["id"], (idea, side)) for idea, side in self.scenario.ideas_in(self.topic))
-            self.to_ask = list(self.sides)
+            session = self.scenario.sessions[self.session]
+            asked = dict((idea["id"], (idea, side)) for idea, side in self.scenario.ideas_asked(session))
             self.asked, self.answers, self.keep_now = None, {}, False
+            self.to_ask = list(asked)
+            if "within" in session and self.parts == "fit":
+                self.topic, self.sides = session["within"], asked
+                return self._call({"topic": self.topic}, lambda _: self._ask())
+            self.topic = session["topic"]
+            self.sides = asked if "within" in session else dict(
+                (idea["id"], (idea, side)) for idea, side in self.scenario.ideas_in(self.topic)
+            )
             return self._call({"topic": self.topic}, self._create)
         if self.asked == "keep":
             self.keep_now = True
@@ -87,7 +97,7 @@ class ScriptedTutor:
         for key, (idea, side) in self.sides.items():
             entry = {"name": side["label"], "level": 0, "concept": self._concept(idea, side)}
             carried = known.get(entry["concept"].lower())
-            if self.placing == "copy" and carried is not None:
+            if self.placing == "copy" and carried is not None and key in self.to_ask:
                 entry.update(level=carried, source="diagnostic")
                 self.to_ask.remove(key)
             subskills.append(entry)

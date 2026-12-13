@@ -27,7 +27,7 @@ Each measure runs from 0 to 1, and higher is better.
 
 | measure | what it says |
 |---|---|
-| `score` | One number for a report: 40% levels (the mean of `placed_within_one` and `carried_within_one`), 40% carrying over (`linked` times `checked_first`), 20% `graded_same`, all times `protocol`. A measure a run gave nothing to measure on counts as 0. |
+| `score` | One number for a report: 40% levels (the mean of `placed_within_one` and `carried_within_one`), 40% carrying over (`linked` times `checked_first`), 20% `graded_same`, all times `protocol`. A measure a run gave nothing to measure on counts as 0. A scenario that asks for a part of an earlier topic has nothing to link or carry, so there the levels are `placed_within_one` and the carrying over is `fitted`. |
 | `linked` | Of the ideas the two topics share, how many have subskills with the same concept on both sides, with a subskill about that idea alone on each side. A link made only through a subskill that joins two ideas, such as "Traits and generics", is `lumped` and doesn't count. |
 | `link_precision` | Of the concepts used in both topics, how many join subskills that are about the same idea. |
 | `placed_within_one` | Of the levels saved, how many are within one of what the learner really knows. |
@@ -38,7 +38,8 @@ Each measure runs from 0 to 1, and higher is better.
 
 `results.jsonl` keeps what each number was made of under `detail`: every shared idea as `linked`,
 `lumped`, `split` (two concept names for one idea), `no concept` or `not on the map`, each level beside the
-real one, and each kept answer beside its mark. `maps` keeps the skill maps the scorer read.
+real one, and each kept answer beside its mark. `maps` keeps the skill maps the scorer read, so
+`report.py <folder> --rescore` can score old runs again after the scorer changes.
 
 A subskill is matched to a scenario idea by the words the scenario lists for it, so a tutor that
 names its subskills unusually can go unmatched. A name that joins several ideas, such as "Classes
@@ -59,11 +60,12 @@ cargo run -- serve --port 8000
 
 A dry run needs no API key. It runs scripted tutors against the server: one that does everything
 right, one that names each concept after its topic, one that copies levels from the earlier topic
-without asking, and one that never calls a tool.
+without asking, one that starts a second topic for a part of one it has, and one that never calls
+a tool.
 
 ```sh
 python3 evals/tutor/run.py --out /tmp/dry --model scripted:oracle --model scripted:splitter \
-    --model scripted:copier --model scripted:silent
+    --model scripted:copier --model scripted:restarter --model scripted:silent
 ```
 
 Real models need the Anthropic SDK and an API key in `ANTHROPIC_API_KEY`:
@@ -93,10 +95,20 @@ it appears in, the name a tutor would likely give it, the words that identify it
 name, the learner's level and what they know. An idea present in both topics is one a tutor should
 link, and its `concept` is the name the scripted tutors use.
 
+A session with `within` asks for a part of an earlier topic, the ideas it lists, and should add
+no topic of its own. The first session's scripted tutor leaves those ideas untested for it.
+
 - `rust-then-cpp`: pointers and references, ownership, generics, interfaces, closures and error
   handling are shared.
 - `spanish-then-italian`: gender and articles, present tense, past tenses, the subjunctive and
   object pronouns are shared.
+- `excel-then-sql`: lookups and joins, pivot tables and GROUP BY, filters and WHERE, IF and CASE,
+  blanks and NULL, and text and date functions are shared, each under a different name in the two.
+- `statistics-then-hypothesis-testing`: one topic, then a part of it. Hypothesis testing, p-values
+  and test errors belong on the statistics map.
+
+When a change to the skill or the server is made after reading runs of some scenarios, check it on
+a scenario it wasn't written against as well.
 
 ## Tests
 

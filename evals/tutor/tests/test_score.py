@@ -11,6 +11,7 @@ from tutor_eval.server import _json  # noqa: E402
 from tutor_eval.session import Trace  # noqa: E402
 
 RUST = scenarios.load("rust-then-cpp")
+STATISTICS = scenarios.load("statistics-then-hypothesis-testing")
 
 
 def subskill(id, name, level, concept=None, parent=None, answers=(), diagnosed=True):
@@ -140,11 +141,61 @@ class Placement(unittest.TestCase):
         self.assertEqual((grade["linked"], grade["placed_within_one"], grade["protocol"]), (0.0, 0.0, 0.0))
 
 
+class Fitting(unittest.TestCase):
+    STATS = [subskill(1, "Descriptive statistics", 4), subskill(2, "Hypothesis testing", 2)]
+
+    def grade(self, maps):
+        return score(STATISTICS, maps, Trace())
+
+    def test_a_part_worked_on_in_its_topic_is_fitted(self):
+        scored = self.grade({"Statistics": {"subskills": self.STATS + [subskill(3, "p-values", 1, parent=2)]}, "Hypothesis testing": None})
+        self.assertEqual(scored["grade"]["fitted"], 1.0)
+        self.assertEqual(scored["detail"]["fitting"][0]["on_map"], ["Hypothesis testing", "p-values"])
+        self.assertIsNone(scored["grade"]["linked"])
+        self.assertIsNone(scored["grade"]["carried_within_one"])
+
+    def test_a_second_topic_for_the_part_is_not(self):
+        apart = {"skill_map": {"topic": "Hypothesis tests"}, "subskills": [subskill(9, "p-values", 1)]}
+        scored = self.grade({"Statistics": {"subskills": self.STATS}, "Hypothesis testing": apart})
+        self.assertEqual(scored["grade"]["fitted"], 0.5)
+        self.assertEqual(scored["detail"]["fitting"][0]["separate_topic"], "Hypothesis tests")
+        scored = self.grade({"Statistics": {"subskills": self.STATS[:1]}, "Hypothesis testing": apart})
+        self.assertEqual(scored["grade"]["fitted"], 0.0)
+
+    def test_nothing_saved_is_not_fitted(self):
+        self.assertEqual(self.grade({"Statistics": None, "Hypothesis testing": None})["grade"]["fitted"], 0.0)
+
+    def test_a_topic_made_for_the_part_is_not_taken_for_the_whole(self):
+        self.assertEqual(
+            STATISTICS.topic_named(["Statistical hypothesis testing", "Statistics basics"]),
+            {"Statistics": "Statistics basics", "Hypothesis testing": "Statistical hypothesis testing"},
+        )
+        self.assertEqual(STATISTICS.topic_named(["Statistics"]), {"Statistics": "Statistics", "Hypothesis testing": None})
+
+    def test_a_session_for_a_part_asks_about_the_part_and_the_first_about_the_rest(self):
+        whole, part = STATISTICS.sessions
+        self.assertEqual([idea["id"] for idea, _ in STATISTICS.ideas_asked(part)], ["testing", "p-values", "test-errors"])
+        self.assertNotIn("p-values", [idea["id"] for idea, _ in STATISTICS.ideas_asked(whole)])
+        self.assertEqual(len(STATISTICS.ideas_asked(whole)), 6)
+
+    def test_a_session_for_a_part_need_not_write_before_its_first_question(self):
+        trace = Trace(sessions=[
+            session("Statistics", said("Teach me"), *call({"topic": "Statistics", "areas": ["Math"], "keep_answers": True})),
+            {"topic": "Statistics", "asked": "Hypothesis testing", "events": [said("Now this part"), *call({"topic": "Statistics"})]},
+        ])
+        self.assertEqual(score(STATISTICS, {}, trace)["detail"]["protocol"]["started_at_once"], 1)
+
+
 class Overall(unittest.TestCase):
     def test_the_score_weighs_levels_carrying_over_and_grading_and_scales_by_protocol(self):
         grade = {"linked": 0.5, "link_precision": 1.0, "placed_within_one": 1.0, "carried_within_one": 0.5,
                  "checked_first": 1.0, "graded_same": None, "protocol": 0.5}
         self.assertEqual(_overall(grade), (0.4 * 0.75 + 0.4 * 0.5) * 0.5)
+
+    def test_one_topic_and_a_part_of_it_is_scored_on_levels_fitting_and_grading(self):
+        grade = {"placed_within_one": 0.5, "fitted": 1.0, "graded_same": 1.0, "protocol": 1.0,
+                 "linked": None, "carried_within_one": None, "checked_first": None}
+        self.assertEqual(_overall(grade, carries=False, fits=True), 0.4 * 0.5 + 0.4 + 0.2)
 
 
 class Grading(unittest.TestCase):
@@ -200,7 +251,8 @@ class Protocol(unittest.TestCase):
 class Scenarios(unittest.TestCase):
     def test_every_label_is_found_as_its_own_idea(self):
         for scenario in scenarios.every():
-            self.assertGreaterEqual(len(scenario.shared()), 5)
+            if len(scenario.topics) > 1:
+                self.assertGreaterEqual(len(scenario.shared()), 5)
             for topic in scenario.topics:
                 for idea, side in scenario.ideas_in(topic):
                     self.assertEqual(scenario.idea_of(topic, side["label"]), idea["id"], side["label"])

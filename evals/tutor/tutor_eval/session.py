@@ -71,9 +71,9 @@ def run(scenario, tutor, learner, server, system, deadline=None, clock=time.mono
         return "\n\n".join(said) or "(The tutor said nothing.)"
 
     for session in scenario.sessions:
-        topic, answers = session["topic"], session["answers"]
+        topic, answers = session.get("within", session["topic"]), session["answers"]
         events = [{"role": "system", "content": system}, {"role": "user", "content": session["opening"]}]
-        trace.sessions.append({"topic": topic, "events": events})
+        trace.sessions.append({"topic": topic, "asked": session["topic"], "events": events})
         messages = [{"role": "user", "content": session["opening"]}]
         said = [("learner", session["opening"])]
         for step in range(answers + 1):
