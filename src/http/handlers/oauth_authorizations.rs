@@ -216,7 +216,8 @@ fn hidden_fields(params: &AuthorizationParams) -> String {
 }
 
 /// A page under its own policy: its one style block, and forms that post here and go on to the
-/// assistant, which a browser checks along the redirect.
+/// assistant, which a browser checks along the redirect. The `email_off` markers keep a proxy
+/// such as Cloudflare from swapping the learner's address for a script this policy blocks.
 fn document(title: &str, body: &str, redirect_origin: Option<&str>) -> Response {
     let style_hash = oauth::base64_standard(&Sha256::digest(STYLE));
     let form_action = match redirect_origin {
@@ -227,7 +228,7 @@ fn document(title: &str, body: &str, redirect_origin: Option<&str>) -> Response 
         "default-src 'none'; style-src 'sha256-{style_hash}'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'"
     );
     let html = format!(
-        r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>{title} · LiquidSRS</title><style>{STYLE}</style></head><body>{body}</body></html>"#,
+        r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>{title} · LiquidSRS</title><style>{STYLE}</style></head><body><!--email_off-->{body}<!--/email_off--></body></html>"#,
         title = escape(title),
     );
 

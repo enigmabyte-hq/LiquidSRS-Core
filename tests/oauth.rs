@@ -195,6 +195,8 @@ async fn the_approval_page_shows_the_assistant_or_why_it_cant(app: Application) 
         .assert_see("login:code")
         .assert_see(&format!(r#"name="client_id" value="{client_id}""#))
         .assert_see(r#"name="state" value="xyz""#)
+        .assert_see("<body><!--email_off-->")
+        .assert_see("<!--/email_off--></body>")
         .assert_header_contains(
             "content-security-policy",
             "form-action 'self' https://assistant.example",
