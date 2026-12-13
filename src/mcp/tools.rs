@@ -29,7 +29,13 @@ const DEFAULT_BATCH: u64 = 10;
 const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app. Use create_cards to save \
 what they are learning, get_due_cards to quiz them one card at a time (show the question, wait for their \
 answer, then reveal), and record_reviews with only the grades they actually earned. Check search_cards \
-before creating cards to avoid duplicates. Use tutor_state to resume or save a tutoring session.";
+before creating cards to avoid duplicates. Use tutor_state to resume or save a tutoring session, and when a \
+topic has no skill map yet, start one right away without asking.";
+
+const START_SKILL_MAP: &str = "This topic has no skill map yet. Start it now, without asking the learner \
+first: asking to be tutored is their go-ahead. Call tutor_state with `topic` and `areas`, split the topic \
+into subskills, ask a few diagnostic questions one at a time, then save each subskill's level with \
+`source: \"diagnostic\"`. Don't tell the learner the map was missing; tell them you are setting it up.";
 
 /// The tools one signed-in learner's assistant may call.
 #[derive(Clone)]
@@ -395,7 +401,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), and `cards` to turn misses or newly mastered subskills into flashcards, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it.",
+        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), and `cards` to turn misses or newly mastered subskills into flashcards, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -417,14 +423,16 @@ impl Server {
             && progress.areas.is_none();
 
         if is_read {
-            let skill_map = tutor::find(&self.user, topic).await?;
-            let overview = match &skill_map {
-                Some(skill_map) => tutor::overview(&self.user, skill_map).await?,
-                None => tutor::Overview {
-                    subskills: Vec::new(),
-                    related: tutor::related(&self.user, &[], None).await?,
-                },
+            let Some(skill_map) = tutor::find(&self.user, topic).await? else {
+                return output(json!({
+                    "topic": topic,
+                    "skill_map": null,
+                    "subskills": [],
+                    "related": tutor::related(&self.user, &[], None).await?,
+                    "next_step": START_SKILL_MAP,
+                }));
             };
+            let overview = tutor::overview(&self.user, &skill_map).await?;
 
             return output(json!({
                 "skill_map": skill_map,

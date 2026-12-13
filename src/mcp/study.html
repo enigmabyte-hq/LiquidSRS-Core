@@ -221,13 +221,17 @@ h2 { font-size: 26px; line-height: 1.2; }
 .tag.concept { background: var(--liquid-soft); color: var(--liquid); }
 .skills li { flex-wrap: wrap; align-items: flex-start; row-gap: 8px; }
 .skills .grow { display: grid; gap: 3px; min-width: 180px; }
-.skills .title { white-space: normal; font-weight: var(--font-weight-medium, 500); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.skills .meta { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.skills .title { white-space: normal; font-weight: var(--font-weight-medium, 500); }
+.skills .meta { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.skills .meta.concept { display: block; }
+.skills .concept b { font-weight: var(--font-weight-medium, 500); color: var(--text-soft); }
 .skills .elsewhere { color: var(--easy); }
 .skills .act { width: 84px; display: flex; justify-content: flex-end; }
-.gauge { display: grid; justify-items: end; gap: 5px; padding-top: 3px; }
-.gauge .value { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; display: flex; gap: 8px; align-items: center; }
-.gauge .value b { color: var(--text); font-weight: var(--font-weight-semibold, 600); font-size: 13px; }
+.gauge { display: flex; align-items: center; gap: 10px; }
+.gauge b { width: 28px; text-align: right; color: var(--text); font-weight: var(--font-weight-semibold, 600); font-size: 13px; font-variant-numeric: tabular-nums; }
+.key { display: grid; gap: 6px; font-size: 12px; color: var(--text-faint); padding: 0 4px; }
+.key p { margin: 0; }
+.key .legend { padding: 0; }
 .levels { display: flex; gap: 3px; width: 118px; }
 .levels i { position: relative; flex: 1; height: 8px; border-radius: 3px; background: var(--line); }
 .levels i.on { background: var(--liquid); }
@@ -809,7 +813,15 @@ h2 { font-size: 26px; line-height: 1.2; }
         const map = data.skill_map;
         if (!map) {
             screen = "skill-map";
-            return render(masthead("Tutor"), el("div", { class: "notice", role: "status", text: "There's no skill map for this topic yet. Ask Claude to tutor you on it." }), ...footer());
+            const topic = data.topic || toolInput.topic;
+            return render(
+                topic ? masthead(topic, "Tutor") : masthead("Tutor"),
+                el("section", { class: "panel" }, [
+                    el("header", {}, ["New skill map"]),
+                    el("div", { class: "empty", role: "status", text: "Setting up your skill map. A few questions first to see what you already know, then your starting level for each part shows here." }),
+                ]),
+                ...footer(),
+            );
         }
         screen = "skill-map";
         const subskills = Array.isArray(data.subskills) ? data.subskills : [];
@@ -824,21 +836,23 @@ h2 { font-size: 26px; line-height: 1.2; }
             el("span", { class: "big" }, [String(overall), el("small", { text: "%" })]),
             el("div", { class: "meter", "aria-hidden": "true" }, el("i", { style: `width:${overall}%` })),
             el("div", { class: "meta" }, [
-                el("span", { text: `${mastered} of ${plural(subskills.length, "subskill")} at ${target}/5` }),
-                areas.length ? el("span", { class: "tags" }, areas.map((area) => el("span", { class: "tag", text: area }))) : null,
+                el("span", { text: `${mastered} of ${plural(subskills.length, "subskill")} at your target, ${target}/5` }),
+                areas.length ? el("span", { text: `Part of ${areas.join(", ")}` }) : null,
                 data.complete || (subskills.length && mastered === subskills.length) ? el("span", { class: "pill", text: "Complete" }) : null,
             ]),
         ]);
 
+        const anyStudyable = subskills.some((s) => s.cards && (s.cards.due + s.cards.new) > 0);
         const list = el("section", { class: "panel" }, [
-            el("header", {}, ["Skill map", el("span", { class: "count", text: "levels 0–5" })]),
+            el("header", {}, ["Subskills", el("span", { class: "count", text: "level 0–5" })]),
             subskills.length
                 ? el("ul", { class: "list skills" }, subskills.map((s) => {
                     const known = Array.isArray(s.known_elsewhere) ? s.known_elsewhere : [];
                     const studyable = s.cards && (s.cards.due + s.cards.new) > 0;
                     return el("li", {}, [
                         el("div", { class: "grow" }, [
-                            el("div", { class: "title" }, [s.name, s.concept && s.concept.toLowerCase() !== s.name.toLowerCase() ? el("span", { class: "tag concept", text: s.concept }) : null]),
+                            el("div", { class: "title", text: s.name }),
+                            s.concept ? el("div", { class: "meta concept" }, ["General concept: ", el("b", { text: s.concept })]) : null,
                             el("div", { class: "meta" }, [
                                 el("span", { text: cardsLine(s.cards) }),
                                 typeof s.diagnosed_level === "number" ? el("span", { text: `placed at ${s.diagnosed_level}` }) : null,
@@ -846,20 +860,24 @@ h2 { font-size: 26px; line-height: 1.2; }
                             ]),
                         ]),
                         el("div", { class: "gauge" }, [
+                            sparkline(s.history),
                             levelGauge(s.level, target, s.diagnosed_level),
-                            el("span", { class: "value" }, [sparkline(s.history), el("b", { text: `${s.level}/5` })]),
+                            el("b", { text: `${s.level}/5` }),
                         ]),
-                        el("div", { class: "act" }, studyable
+                        anyStudyable ? el("div", { class: "act" }, studyable
                             ? el("button", { class: "btn", type: "button", text: "Review", onclick: () => switchTo("get_due_cards", { subskill_id: s.id }, { label: s.name, back }) })
-                            : null),
+                            : null) : null,
                     ]);
                 }))
                 : el("div", { class: "empty", text: "No subskills yet. The tutor adds them after the first few questions." }),
         ]);
 
-        const legend = el("div", { class: "legend" }, [
-            el("span", {}, [el("i", { class: "dot" }), "Diagnostic placement"]),
-            el("span", {}, [el("i", { class: "bar" }), `Target ${target}/5`]),
+        const legend = el("div", { class: "key" }, [
+            el("p", { text: `Subskills are the parts of ${map.topic} you are learning, each rated from 0 (new to you) to 5 (you could teach it). A general concept is the idea behind a subskill, shared with your other topics, so what you know there counts here.` }),
+            el("div", { class: "legend" }, [
+                el("span", {}, [el("i", { class: "dot" }), "Where the first questions placed you"]),
+                el("span", {}, [el("i", { class: "bar" }), `Your target, ${target}/5`]),
+            ]),
         ]);
 
         const relatedPanel = related.length

@@ -255,6 +255,11 @@ async fn skill_maps_agree_with_the_model(app: Application) {
                     let expected = maps.get(topic).map_or(Value::Null, |map| map.json(topic));
 
                     assert_eq!(comparable(&got["skill_map"]), expected, "{step:?} in {steps:#?}");
+                    assert_eq!(
+                        got["next_step"].is_string(),
+                        expected.is_null(),
+                        "a missing map, and only a missing map, says to start one: {step:?}"
+                    );
                 }
                 Step::List => {
                     let got = call(&app, &token, "tutor_state", json!({})).await;

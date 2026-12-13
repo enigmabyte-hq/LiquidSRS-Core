@@ -313,6 +313,8 @@ async fn concepts_and_areas_link_what_the_learner_knows_across_topics(app: Appli
 
     let read = call(&app, &token, "tutor_state", json!({ "topic": "Go" })).await;
     assert!(read["skill_map"].is_null());
+    assert_eq!(read["topic"], "Go");
+    assert!(read["next_step"].as_str().unwrap().contains("without asking"));
     assert_eq!(read["related"]["concepts"][0]["name"], "Closures");
 }
 
