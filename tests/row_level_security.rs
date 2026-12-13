@@ -1,6 +1,8 @@
 mod common;
 
-use app::models::{ApiToken, Card, Deck, Feedback, PublicDeck, SkillMap, Subskill, SubskillLevel, User};
+use app::models::{
+    ApiToken, Card, Deck, Feedback, PublicDeck, SkillMap, Subskill, SubskillLevel, SubskillPrerequisite, User,
+};
 use app::support::{accounts, database_scope};
 use laravel::db;
 use laravel::http::StatusCode;
@@ -179,6 +181,96 @@ async fn subskills_and_their_levels_stay_with_their_learner(_app: Application) -
     })
     .await;
     assert!(linked_to_theirs.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn parts_and_prerequisites_stay_with_their_learner_and_topic(_app: Application) -> laravel::Result<()> {
+    let ada = User::factory().create().await?;
+    let grace = User::factory().create().await?;
+    let subskill_on = async |user: &User, topic: &'static str, name: &'static str| {
+        database_scope::within(Some(user), async || {
+            let skill_map = SkillMap::first_or_create(
+                SkillMap::user_id.eq(user.id) & SkillMap::topic.eq(topic),
+                create!(SkillMap { .. }),
+            )
+            .await?;
+
+            create!(Subskill {
+                user_id: user.id,
+                skill_map_id: skill_map.id,
+                name,
+                key: name
+            })
+            .await
+        })
+        .await
+    };
+    let graces = subskill_on(&grace, "Rust", "traits").await?;
+    let moves = subskill_on(&ada, "Rust", "moves").await?;
+    let borrowing = subskill_on(&ada, "Rust", "borrowing").await?;
+    let closures = subskill_on(&ada, "PHP", "closures").await?;
+
+    let part_of = async |parent_id: u64| {
+        database_scope::within(Some(&ada), async || {
+            create!(Subskill {
+                user_id: ada.id,
+                skill_map_id: moves.skill_map_id,
+                parent_id,
+                name: "part",
+                key: "part"
+            })
+            .await
+        })
+        .await
+    };
+    assert!(part_of(graces.id).await.is_err(), "under another learner's subskill");
+    assert!(part_of(closures.id).await.is_err(), "under another topic's subskill");
+
+    let needing = async |subskill_id: u64, required_id: u64| {
+        database_scope::within(Some(&ada), async || {
+            create!(SubskillPrerequisite {
+                user_id: ada.id,
+                skill_map_id: moves.skill_map_id,
+                subskill_id,
+                required_id,
+                created_at: laravel::now().timestamp()
+            })
+            .await
+        })
+        .await
+    };
+    assert!(
+        needing(borrowing.id, graces.id).await.is_err(),
+        "another learner's subskill first"
+    );
+    assert!(
+        needing(graces.id, borrowing.id).await.is_err(),
+        "before another learner's subskill"
+    );
+    assert!(
+        needing(borrowing.id, closures.id).await.is_err(),
+        "another topic's subskill first"
+    );
+    assert!(needing(borrowing.id, borrowing.id).await.is_err(), "itself first");
+    needing(borrowing.id, moves.id).await?;
+
+    let seen = database_scope::within(Some(&grace), async || SubskillPrerequisite::all().await).await?;
+    assert!(seen.is_empty());
+
+    let for_another = database_scope::within(Some(&grace), async || {
+        create!(SubskillPrerequisite {
+            user_id: ada.id,
+            skill_map_id: moves.skill_map_id,
+            subskill_id: moves.id,
+            required_id: borrowing.id,
+            created_at: laravel::now().timestamp()
+        })
+        .await
+    })
+    .await;
+    assert!(for_another.is_err());
 
     Ok(())
 }
