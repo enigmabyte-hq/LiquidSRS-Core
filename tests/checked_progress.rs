@@ -132,6 +132,7 @@ proptest! {
                     .collect(),
             ),
             cards: vec![card(text(at(7, front), letter))],
+            keep_answers: None,
         };
 
         let taken = tutor::checked(&text(at(0, topic), letter), progress).is_ok();

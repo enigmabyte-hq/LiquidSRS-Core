@@ -229,6 +229,14 @@ h2 { font-size: 26px; line-height: 1.2; }
 .skills .act { width: 84px; display: flex; justify-content: flex-end; }
 .gauge { display: flex; align-items: center; gap: 10px; }
 .gauge b { width: 28px; text-align: right; color: var(--text); font-weight: var(--font-weight-semibold, 600); font-size: 13px; font-variant-numeric: tabular-nums; }
+.answers .choice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; }
+.answers .choice p { flex: 1 1 260px; margin: 0; font-size: 13px; color: var(--text-soft); }
+.answers .choice .btn { min-height: 36px; padding: 6px 14px; font-size: 13px; }
+.answers .list + .choice { border-top: 1px solid var(--line); }
+.answers .list li { align-items: flex-start; }
+.answers .list .title { white-space: normal; }
+.answers .said { font-size: 13px; color: var(--text-soft); overflow-wrap: anywhere; }
+.pill.partly { background: var(--hard-soft); color: var(--hard); }
 .key { display: grid; gap: 6px; font-size: 12px; color: var(--text-faint); padding: 0 4px; }
 .key p { margin: 0; }
 .key .legend { padding: 0; }
@@ -970,6 +978,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                         hasParts ? el("span", { text: tree.standing(s) }) : null,
                         el("span", { text: cardsLine(s.cards) }),
                         moved(s),
+                        answersLine(s.answers) ? el("span", { text: answersLine(s.answers) }) : null,
                         known.length ? el("span", { class: "elsewhere", text: `Known from ${known[0].topic} · ${known[0].level}/5` }) : null,
                     ]),
                     needs.length ? el("div", { class: "meta needs" + (waiting.length ? " waiting" : ""), text: `${waiting.length ? "Learn first" : "Built on"}: ${needs.map((other) => other.name).join(", ")}` }) : null,
@@ -1160,6 +1169,67 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         return el("div", { class: "graph" }, picture);
     };
 
+    const answersLine = (answers) => {
+        if (!answers) return null;
+        const parts = [[answers.right, "right"], [answers.partly, "partly"], [answers.wrong, "wrong"]].filter(([count]) => count > 0);
+        return parts.length ? `Answers: ${parts.map(([count, word]) => `${count} ${word}`).join(", ")}` : null;
+    };
+
+    // The learner's choice about keeping their answers, and what to go over again.
+    let removing = false;
+    const answersPanel = (data, topic) => {
+        const keeping = data.keep_answers;
+        if (!keeping || !topic) return null;
+        const choose = (keep) => () => { removing = false; switchTo("tutor_state", { topic, keep_answers: keep }); };
+        const subskills = Array.isArray(data.subskills) ? data.subskills : [];
+        const missed = subskills
+            .flatMap((s) => ((s.answers && s.answers.recent) || []).map((answer) => ({ ...answer, subskill: s.name })))
+            .filter((answer) => answer.result !== "right")
+            .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+            .slice(0, 5);
+        const total = subskills.filter((s) => !s.parent_id).reduce((sum, s) => ({
+            right: sum.right + ((s.answers && s.answers.right) || 0),
+            partly: sum.partly + ((s.answers && s.answers.partly) || 0),
+            wrong: sum.wrong + ((s.answers && s.answers.wrong) || 0),
+        }), { right: 0, partly: 0, wrong: 0 });
+        const counted = total.right + total.partly + total.wrong;
+
+        const choice = keeping === "ask"
+            ? el("div", { class: "choice" }, [
+                el("p", { text: "Keep what you answer? Your answers are saved with each subskill, so you can see what you got right and wrong, and your map can be rearranged later without testing you again. They stay with your account on this server and are used only for your own skill map." }),
+                el("button", { class: "btn primary", type: "button", text: "Keep my answers", onclick: choose(true) }),
+                el("button", { class: "btn", type: "button", text: "Don't keep them", onclick: choose(false) }),
+            ])
+            : keeping === "on"
+                ? el("div", { class: "choice" }, removing
+                    ? [
+                        el("p", { role: "status", text: "This removes the answers kept on all of your topics. Your levels and notes stay." }),
+                        el("button", { class: "btn", type: "button", text: "Remove them", onclick: choose(false) }),
+                        el("button", { class: "btn quiet", type: "button", text: "Cancel", onclick: () => { removing = false; showSkillMap(data); } }),
+                    ]
+                    : [
+                        el("p", { text: counted ? "Your answers are kept with each subskill." : "Your answers will be kept with each subskill as you go." }),
+                        el("button", { class: "btn quiet", type: "button", text: "Stop keeping them", onclick: () => { removing = true; showSkillMap(data); } }),
+                    ])
+                : el("div", { class: "choice" }, [
+                    el("p", { text: "Your answers aren't kept." }),
+                    el("button", { class: "btn quiet", type: "button", text: "Keep my answers", onclick: choose(true) }),
+                ]);
+
+        return el("section", { class: "panel answers" }, [
+            el("header", {}, ["Your answers", counted ? el("span", { class: "count", text: answersLine(total).replace("Answers: ", "") }) : null]),
+            missed.length ? el("ul", { class: "list" }, missed.map((answer) => el("li", {}, [
+                el("div", { class: "grow" }, [
+                    el("div", { class: "title", text: answer.question }),
+                    answer.answer ? el("div", { class: "said", text: `You said: ${answer.answer}` }) : null,
+                    el("div", { class: "meta", text: answer.subskill }),
+                ]),
+                el("span", { class: `pill ${answer.result === "wrong" ? "warn" : "partly"}`, text: answer.result === "wrong" ? "Wrong" : "Partly" }),
+            ]))) : null,
+            choice,
+        ]);
+    };
+
     const showSkillMap = (data) => {
         const map = data.skill_map;
         if (!map) {
@@ -1171,6 +1241,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                     el("header", {}, ["New skill map"]),
                     el("div", { class: "empty", role: "status", text: "Setting up your skill map. A few questions first to see what you already know, then your starting level for each part shows here." }),
                 ]),
+                answersPanel(data, topic),
                 ...footer(),
             );
         }
@@ -1243,8 +1314,10 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         render(
             masthead(map.topic, "Tutor"),
             overview,
+            data.keep_answers === "ask" ? answersPanel(data, map.topic) : null,
             list,
             subskills.length ? legend : null,
+            data.keep_answers === "ask" ? null : answersPanel(data, map.topic),
             relatedPanel,
             el("div", { class: "row" }, el("button", { class: "btn quiet", type: "button", text: "All topics", onclick: () => switchTo("tutor_state", {}) })),
             ...footer(),

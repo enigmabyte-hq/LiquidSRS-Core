@@ -15,7 +15,7 @@ instead of a pasted "save state" block, misses become flashcards, and subskills 
 mastery are handed to spaced repetition. Topics are grouped into areas, subskills name shared
 concepts so what the user knows carries across topics, each level records how it was found, and
 cards carry their subskill and difficulty so easier ones are credited when the user moves past
-them.
+them. The user chooses once whether their answers are kept with each subskill.
 -->
 
 # LiquidSRS Tutor
@@ -67,7 +67,9 @@ saving progress.
    subskill a `concept`: the general idea it teaches, independent of this topic
    ("closures", "recursion", "big-O"). Reuse a name from `related.concepts` whenever it
    is the same idea, so knowledge links across topics.
-4. Tell the user that you will start by asking a few questions, one at a time, to see
+4. If the result's `keep_answers` is `ask`, ask the user once, before the first
+   question, whether to keep what they answer (see "Keeping the user's answers").
+   Then tell them that you will start by asking a few questions, one at a time, to see
    what they already know.
 5. Run a short diagnostic: 3-5 probing questions spanning easy to hard, to place the
    user's starting level per subskill. Do not teach anything until the diagnostic is
@@ -108,6 +110,34 @@ a new diagnostic.
 Set `source` to `review` when the level comes from a spaced re-test or a flashcard
 answer, and leave it out during teaching. Keep each subskill's `notes` current with the user's misconceptions and what has been
 covered, because those notes are all a later session will know.
+
+## Keeping the user's answers
+
+Every `tutor_state` result carries `keep_answers`: `ask`, `on` or `off`. It is the
+user's choice and holds for all of their topics.
+
+- `ask`: the user hasn't chosen. Ask once, in one short message, also when resuming a
+  saved topic: "Should I keep what you answer? Your answers are saved with each
+  subskill in LiquidSRS, so you can see what you got right and wrong, and your skill
+  map can be rearranged later without testing you again. Either is fine." Send their
+  choice as `keep_answers: true` or `false` with your next `tutor_state` call. If they
+  don't answer the question, keep nothing and ask again next session.
+- `on`: with every save, send what the user answered on a subskill since the last save
+  in that subskill's `answers`: the `question` as you asked it, the `answer` in their
+  words (shortened to what matters), and a `result` of `right`, `partly` or `wrong`.
+  Include diagnostic and re-test questions. Record what they actually said, also when
+  you later led them to the right answer. `answers_saved` says how many were kept.
+- `off`: send no answers.
+
+If the user changes their mind, send the new choice. `keep_answers: false` also
+removes the answers kept so far, on every topic, so say so before sending it. The
+user can make the same choice on the skill map card.
+
+A saved map returns each subskill's `answers`: how many went each way (for a subskill
+with parts, including its parts') and its latest ones. Use them when the user asks
+what they got right and wrong, to pick what to re-test, and when splitting or
+regrouping subskills: an answer stays with the subskill it was asked on, so read the
+old answers to place the new parts instead of asking again.
 
 ## Teaching loop (repeat per subskill)
 
