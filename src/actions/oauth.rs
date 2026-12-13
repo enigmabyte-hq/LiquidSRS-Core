@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::actions::refusals::refuse;
 use crate::actions::tokens;
 use crate::models::{ApiToken, OAuthClient, OAuthCode, OAuthRefreshToken, User};
-use crate::support::agents::{self, MCP_PATH};
+use crate::support::agents::{self, MCP_PATH, MCP_V1_PATH};
 use crate::support::names::Name;
 use crate::support::{accounts, database_scope};
 
@@ -217,14 +217,15 @@ pub async fn authorization_request(
     }))
 }
 
-/// The MCP server a token is for: this one, named by any of the addresses it answers at.
+/// The MCP server a token is for: this one, named by any of the addresses it answers at. Tokens
+/// already issued name version 1, so every token keeps naming it.
 fn canonical_resource(requested: Option<&str>) -> Option<String> {
     let base = agents::base_url();
-    let ours = format!("{base}{MCP_PATH}");
+    let ours = format!("{base}{MCP_V1_PATH}");
 
     match requested.map(|resource| resource.trim_end_matches('/')) {
         None => Some(ours),
-        Some(resource) if resource == ours || resource == format!("{base}/mcp") || resource == base => Some(ours),
+        Some(resource) if resource == ours || resource == format!("{base}{MCP_PATH}") || resource == base => Some(ours),
         Some(_) => None,
     }
 }

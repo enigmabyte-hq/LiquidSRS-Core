@@ -4,7 +4,11 @@
 use laravel::http::header;
 use laravel::prelude::*;
 
-pub const MCP_PATH: &str = "/mcp/v1";
+/// The MCP address to give assistants. It always answers as the current version.
+pub const MCP_PATH: &str = "/mcp";
+/// Version 1 of the MCP server, kept for assistants set up with it.
+pub const MCP_V1_PATH: &str = "/mcp/v1";
+pub(crate) const PROTECTED_RESOURCE: &str = "/.well-known/oauth-protected-resource";
 
 pub fn base_url() -> String {
     laravel::config().app.url.trim_end_matches('/').to_owned()
@@ -40,7 +44,7 @@ inside the AI assistant they already use, through MCP.
 
 ## For AI agents
 
-- [MCP server]({base}{MCP_PATH}): streamable HTTP, version 1. Send a personal access token as a bearer token.
+- [MCP server]({base}{MCP_PATH}): streamable HTTP, always the current version. Send a personal access token as a bearer token.
 - [MCP server card]({base}/.well-known/mcp/server-card.json): the server's tools and how to authenticate.
 - [Agent skills]({base}/.well-known/agent-skills/index.json): a Socratic tutor skill that saves progress \
 with the `tutor_state` tool.

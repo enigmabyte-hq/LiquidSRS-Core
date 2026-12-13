@@ -28,7 +28,7 @@ cargo run -- migrate
 cargo run -- serve                 # http://127.0.0.1:8000
 ```
 
-Add `http://127.0.0.1:8000/mcp/v1` to your assistant as a remote MCP server, with a bearer token
+Add `http://127.0.0.1:8000/mcp` to your assistant as a remote MCP server, with a bearer token
 from `cargo run -- tokens:create you@example.com`.
 
 An assistant that only signs in with OAuth needs the `oauth` feature: run the server with

@@ -61,13 +61,19 @@ pub fn not_for_assistants() -> Response {
 
 /// The answer to a request without a token this server knows.
 pub fn unauthorized() -> Response {
+    unauthorized_at("")
+}
+
+/// The same answer for the MCP server at `path`, pointing at the metadata that names that address.
+pub fn unauthorized_at(path: &str) -> Response {
     Json(json!({ "error": "unauthorized", "message": "Send a LiquidSRS token as a bearer token." }))
         .with_status(StatusCode::UNAUTHORIZED)
         .with_header(
             "www-authenticate",
             format!(
-                r#"Bearer realm="LiquidSRS", resource_metadata="{}/.well-known/oauth-protected-resource""#,
-                agents::base_url()
+                r#"Bearer realm="LiquidSRS", resource_metadata="{}{}{path}""#,
+                agents::base_url(),
+                agents::PROTECTED_RESOURCE
             ),
         )
 }

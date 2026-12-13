@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::support::agents::{self, MCP_PATH, base_url};
+use crate::support::agents::{self, MCP_PATH, PROTECTED_RESOURCE, base_url};
 
 const TUTOR_SKILL: &str = include_str!("../../../skills/liquidsrs-tutor/SKILL.md");
 
@@ -85,11 +85,16 @@ pub async fn api_catalog() -> Response {
 }
 
 /// Assistants send a token made with `tokens:create`, or with the `oauth` feature sign in with
-/// this server's own OAuth.
-pub async fn protected_resource() -> Response {
+/// this server's own OAuth. The resource is the MCP address the metadata's own address names,
+/// because clients check it against the address they dialed.
+pub async fn protected_resource(request: Request) -> Response {
     let base = base_url();
+    let path = match request.path().strip_prefix(PROTECTED_RESOURCE) {
+        Some("") | None => MCP_PATH,
+        Some(path) => path,
+    };
     let mut resource = serde_json::Map::new();
-    resource.insert("resource".into(), json!(format!("{base}{MCP_PATH}")));
+    resource.insert("resource".into(), json!(format!("{base}{path}")));
     resource.insert("resource_name".into(), json!("LiquidSRS"));
     if cfg!(feature = "oauth") {
         resource.insert("authorization_servers".into(), json!([base]));

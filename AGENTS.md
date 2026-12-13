@@ -34,7 +34,7 @@ This is a headless Laravel for Rust application: models, scheduling, the MCP ser
 
 ## Versions and rollbacks
 
-- MCP is served at `/mcp/v1` and the HTTP API under `/api/v1`. Within a version, only add optional tool arguments, output fields, and routes. A breaking change goes into a new version beside the old one.
+- MCP is served at `/mcp/v1` and the HTTP API under `/api/v1`. `/mcp` answers as the newest MCP version and is the address everything suggests. Within a version, only add optional tool arguments, output fields, and routes. A breaking change goes into a new version beside the old one.
 - Other crates build on `configure`, `actions`, `models`, `config`, `seeders` and `support` (`accounts`, `agents`, `cloze`, `credentials`, `database_scope`, `limits`, `names`, `scheduling`). Changing or removing a public item there is a breaking change and takes a new minor version while the version is 0.x. Types the actions return are `#[non_exhaustive]`, so adding a field isn't one. Everything else stays private.
 - Every migration must leave the previous release working: add columns as nullable or with a default, and drop or rename only in the release after the code stopped using it.
 - A migration that adds a table grants `app_liquidsrs` what it needs, and gives a learner-owned table a row-level security policy like the existing ones.

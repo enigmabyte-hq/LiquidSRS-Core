@@ -46,7 +46,7 @@ done
 curl -fsS "$base/up" >/dev/null || fail "the server did not come up"
 
 call() { # token, tool, arguments
-    curl -fsS "$base/mcp/v1" \
+    curl -fsS "$base/mcp" \
         -H "authorization: Bearer $1" \
         -H "content-type: application/json" \
         -H "accept: application/json, text/event-stream" \
