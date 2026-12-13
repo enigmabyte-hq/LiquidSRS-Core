@@ -22,6 +22,10 @@ pub fn routes(route: &mut Router) {
         "/.well-known/oauth-protected-resource/mcp",
         agent_discovery::protected_resource,
     );
+    route.get(
+        "/.well-known/oauth-protected-resource/mcp/v1",
+        agent_discovery::protected_resource,
+    );
 
     #[cfg(feature = "oauth")]
     crate::routes::oauth::approval_routes(route);

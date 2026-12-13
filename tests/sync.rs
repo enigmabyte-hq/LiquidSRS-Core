@@ -438,7 +438,7 @@ async fn a_learner_links_another_server_and_syncs(app: Application) {
         .with("not-liquidsrs.example/*", json!({ "hello": "world" }))
         .with(
             "sync.example/api/v1/version",
-            json!({ "api": "v1", "app": "0.2.0", "mcp": "/mcp/v1", "archive": "/api/v1/archive" }),
+            json!({ "api": "v1", "app": "0.2.0", "mcp": "/mcp", "archive": "/api/v1/archive" }),
         )
         .with(
             "sync.example/api/v1/archive",
