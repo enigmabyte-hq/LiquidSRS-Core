@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -817,16 +818,20 @@ async fn roll_up(shape: &Shape, rows: &mut HashMap<String, Subskill>) -> laravel
     let mut raised = Vec::new();
 
     for row in rows.values_mut() {
-        let Some(&level) = rolled.get(&row.id).filter(|&&level| level != row.level) else {
+        let Some(&level) = rolled.get(&row.id) else {
             continue;
         };
-        let earlier = row.level;
+        let rose = match level.cmp(&row.level) {
+            Ordering::Equal => continue,
+            Ordering::Greater => true,
+            Ordering::Less => false,
+        };
         let mastered_at =
             (level >= i16::from(MASTERY_LEVEL)).then(|| row.mastered_at.unwrap_or_else(|| laravel::now().timestamp()));
 
         update!(row { level, mastered_at }).await?;
 
-        if level > earlier {
+        if rose {
             raised.push((row.id, level, row.name.clone()));
         }
     }
