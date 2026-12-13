@@ -26,13 +26,14 @@ fn around(limit: usize) -> impl Strategy<Value = (usize, bool)> {
     ]
 }
 
+/// How many subskills one may need first.
+const MOST_REQUIRED: usize = 10;
+
 fn subskill(name: String) -> SubskillEntry {
     SubskillEntry {
         name,
         level: 2,
-        notes: None,
-        concept: None,
-        source: None,
+        ..SubskillEntry::default()
     }
 }
 
@@ -98,15 +99,27 @@ proptest! {
         (notes, notes_fit) in around(LONGEST_TEXT),
         (subskill_notes, subskill_notes_fit) in around(LONGEST_TEXT),
         (front, front_fits) in around(LONGEST_TEXT),
-        pushed in 0usize..8,
+        (parent, parent_fits) in around(Name::LONGEST),
+        (required, required_fits) in around(Name::LONGEST),
+        (requires, requires_fit) in around(MOST_REQUIRED),
+        pushed in 0usize..11,
     ) {
         // One input at a time sits at its drawn length; the rest stay short.
         let at = |index: usize, length: usize| if pushed == index { length } else { 3 };
-        let fits = [topic_fits, area_fits, areas_fit, name_fits, concept_fits, notes_fit, subskill_notes_fit, front_fits];
+        let fits = [
+            topic_fits, area_fits, areas_fit, name_fits, concept_fits, notes_fit, subskill_notes_fit, front_fits,
+            parent_fits, required_fits, requires_fit,
+        ];
 
         let mut entry = subskill(text(at(3, name), letter));
         entry.concept = Some(text(at(4, concept), letter));
         entry.notes = Some(text(at(6, subskill_notes), letter));
+        entry.parent = Some(text(at(8, parent), letter));
+        entry.requires = Some(
+            std::iter::once(text(at(9, required), letter))
+                .chain((1..if pushed == 10 { requires } else { 2 }).map(|index| format!("part {index}")))
+                .collect(),
+        );
 
         let area_count = if pushed == 2 { areas } else { 2 };
         let progress = Progress {

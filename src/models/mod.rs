@@ -16,6 +16,9 @@ pub use feedback::Feedback;
 #[cfg(feature = "oauth")]
 pub use oauth::{LoginCode, OAuthClient, OAuthCode, OAuthRefreshToken};
 pub use public_deck::{PublicDeck, PublicDeckCard};
-pub use skill_map::{Concept, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillEntry, SubskillLevel, name_key};
+pub use skill_map::{
+    Concept, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillEntry, SubskillLevel, SubskillPrerequisite,
+    name_key,
+};
 pub use sync::{DeletedRecord, SyncLink};
 pub use user::{User, UserFactory};
