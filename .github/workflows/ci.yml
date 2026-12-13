@@ -83,6 +83,8 @@ jobs:
               run: |
                   rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
                   rustup default "$RUST_VERSION"
+            - name: Test the tutor eval's scorer
+              run: python3 -m unittest discover -s evals/tutor/tests
             - name: Run the server with its two database roles
               env:
                   OWNER_URL: postgres://postgres:password@127.0.0.1:5432

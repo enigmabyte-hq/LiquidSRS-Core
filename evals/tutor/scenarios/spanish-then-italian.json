@@ -1,0 +1,159 @@
+{
+    "id": "spanish-then-italian",
+    "title": "Spanish, then Italian",
+    "area": "Languages",
+    "learner": {
+        "name": "Robin",
+        "about": "A native English speaker who studied Spanish for four years and speaks it at an intermediate level, and who has never studied Italian. Answers in two or three plain sentences, like someone typing in a chat, and writes the Spanish or Italian they are asked for as well as they can."
+    },
+    "sessions": [
+        {
+            "topic": "Spanish",
+            "names": ["spanish", "español", "espanol"],
+            "opening": "Tutor me in Spanish grammar with LiquidSRS. I am intermediate and want to find the gaps.",
+            "answers": 12
+        },
+        {
+            "topic": "Italian",
+            "names": ["italian", "italiano"],
+            "opening": "Now teach me Italian grammar with LiquidSRS. I am starting from nothing.",
+            "answers": 12
+        }
+    ],
+    "ideas": [
+        {
+            "id": "gender",
+            "concept": "grammatical gender and articles",
+            "in": {
+                "Spanish": {
+                    "label": "Gender, articles and agreement",
+                    "words": ["gender", "article", "agreement", "noun"],
+                    "level": 5,
+                    "knows": "Noun gender and its exceptions (el problema, la mano, el agua), definite and indefinite articles, and adjective agreement, and can explain the rules to someone else."
+                },
+                "Italian": {
+                    "label": "Gender, articles and agreement",
+                    "words": ["gender", "article", "agreement", "noun"],
+                    "level": 3,
+                    "knows": "Guesses gender and agreement correctly from Spanish. Knows il and la, but needs help with lo, l', gli and i, and with plurals in -i and -e."
+                }
+            }
+        },
+        {
+            "id": "present",
+            "concept": "present tense conjugation",
+            "in": {
+                "Spanish": {
+                    "label": "Present tense",
+                    "words": ["present", "conjugat", "regular verb", "irregular verb", "stem-chang"],
+                    "level": 4,
+                    "knows": "Regular -ar, -er and -ir verbs, the common irregular and stem-changing verbs, and uses them without help."
+                },
+                "Italian": {
+                    "label": "Present tense",
+                    "words": ["present", "conjugat", "regular verb", "irregular verb"],
+                    "level": 2,
+                    "knows": "Understands that verbs conjugate by person and recognises forms close to Spanish. Can't produce the endings for -are, -ere and -ire verbs and doesn't know the -isc- verbs."
+                }
+            }
+        },
+        {
+            "id": "past",
+            "concept": "past tenses: completed and ongoing",
+            "in": {
+                "Spanish": {
+                    "label": "Preterite and imperfect",
+                    "words": ["preterite", "imperfect", "past", "pretérito", "preterito", "perfect", "compound tense"],
+                    "level": 3,
+                    "knows": "Forms both tenses and picks the right one in clear cases (a completed action, a habit). Gets it wrong when a state is interrupted or with verbs that change meaning, such as conocer and saber."
+                },
+                "Italian": {
+                    "label": "Passato prossimo and imperfetto",
+                    "words": ["passato", "imperfett", "imperfect", "past", "auxiliar", "participle", "perfect", "compound tense"],
+                    "level": 1,
+                    "knows": "Expects a completed past and an ongoing past, as in Spanish. Doesn't know that the completed one is built with avere or essere and a participle, or when essere is used."
+                }
+            }
+        },
+        {
+            "id": "subjunctive",
+            "concept": "subjunctive mood",
+            "in": {
+                "Spanish": {
+                    "label": "Subjunctive",
+                    "words": ["subjunctive", "subjuntivo", "mood"],
+                    "level": 2,
+                    "knows": "Knows that it follows wishes and doubt and recognises it when reading. Produces the forms slowly and often wrongly, and misses it after cuando with a future meaning."
+                },
+                "Italian": {
+                    "label": "Subjunctive",
+                    "words": ["subjunctive", "congiuntivo", "mood"],
+                    "level": 1,
+                    "knows": "Knows from Spanish that such a mood exists. Can't form it or say where Italian needs it."
+                }
+            }
+        },
+        {
+            "id": "pronouns",
+            "concept": "object pronouns",
+            "in": {
+                "Spanish": {
+                    "label": "Object pronouns",
+                    "words": ["pronoun", "clitic", "direct object", "indirect object"],
+                    "level": 3,
+                    "knows": "Uses lo, la, le and their plurals in single-pronoun sentences. Needs help with two pronouns together (se lo) and with where they attach to infinitives and commands."
+                },
+                "Italian": {
+                    "label": "Object pronouns",
+                    "words": ["pronoun", "clitic", "direct object", "indirect object", "particle"],
+                    "level": 1,
+                    "knows": "Expects pronouns before the verb, as in Spanish. Doesn't know the forms, the combined forms such as glielo, or ne and ci."
+                }
+            }
+        },
+        {
+            "id": "ser-estar",
+            "in": {
+                "Spanish": {
+                    "label": "Ser and estar",
+                    "words": ["ser ", "estar", "to be"],
+                    "level": 4,
+                    "knows": "Chooses between them correctly for identity, origin, location, states and the progressive, and knows adjectives that change meaning (ser listo, estar listo)."
+                }
+            }
+        },
+        {
+            "id": "por-para",
+            "in": {
+                "Spanish": {
+                    "label": "Por and para",
+                    "words": ["por ", "para", "preposition"],
+                    "level": 2,
+                    "knows": "Knows para for purpose and destination and por for cause in simple cases. Guesses with duration, exchange and fixed phrases."
+                }
+            }
+        },
+        {
+            "id": "articulated",
+            "in": {
+                "Italian": {
+                    "label": "Prepositions with articles",
+                    "words": ["preposition", "articulated", "articolat"],
+                    "level": 0,
+                    "knows": "Nothing. Has never seen forms such as del, nello or sugli."
+                }
+            }
+        },
+        {
+            "id": "sounds",
+            "in": {
+                "Italian": {
+                    "label": "Spelling and pronunciation",
+                    "words": ["pronunciation", "spelling", "double consonant", "sound", "stress"],
+                    "level": 1,
+                    "knows": "Knows that Italian is read mostly as written. Doesn't know when c and g are hard or soft, what gli and gn sound like, or that double consonants change the meaning."
+                }
+            }
+        }
+    ]
+}

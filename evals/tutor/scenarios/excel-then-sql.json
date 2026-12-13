@@ -1,0 +1,188 @@
+{
+    "id": "excel-then-sql",
+    "title": "Excel, then SQL",
+    "area": "Data analysis",
+    "learner": {
+        "name": "Dana",
+        "about": "An operations analyst who has built reports in Excel every working day for six years and has never written a SQL query, only seen a colleague run them. Answers in two or three plain sentences, like someone typing in a chat, and writes the formula or query they are asked for as well as they can."
+    },
+    "sessions": [
+        {
+            "topic": "Excel",
+            "names": ["excel", "spreadsheet"],
+            "opening": "Tutor me in Excel with LiquidSRS. I use it every day at work, and I want to find the gaps.",
+            "answers": 12
+        },
+        {
+            "topic": "SQL",
+            "names": ["sql"],
+            "opening": "Now teach me SQL with LiquidSRS. I have never written a query.",
+            "answers": 12
+        }
+    ],
+    "ideas": [
+        {
+            "id": "joining",
+            "concept": "joining tables",
+            "in": {
+                "Excel": {
+                    "label": "Lookups with XLOOKUP and INDEX/MATCH",
+                    "words": ["lookup", "xlookup", "vlookup", "index/match", "index and match", "index-match"],
+                    "level": 4,
+                    "knows": "Uses XLOOKUP and INDEX/MATCH daily, knows exact from approximate match, why VLOOKUP breaks when a column is inserted, and that a lookup returns only the first match. Has never brought two whole tables together row by row, and is unsure what to do when a key appears twice."
+                },
+                "SQL": {
+                    "label": "Joins",
+                    "words": ["join", "combining tables", "relating tables", "foreign key"],
+                    "level": 2,
+                    "knows": "Guesses that a join is a lookup done for every row, matched on a shared key. Doesn't know inner from left joins, that a join multiplies rows when the key repeats, or how to join more than two tables."
+                }
+            }
+        },
+        {
+            "id": "grouping",
+            "concept": "grouping and aggregation",
+            "in": {
+                "Excel": {
+                    "label": "Pivot tables and SUMIFS",
+                    "words": ["pivot", "sumif", "countif", "averageif", "aggregat", "summar", "subtotal"],
+                    "level": 5,
+                    "knows": "Builds pivot tables with several row and column fields, calculated fields and grouping by month, writes SUMIFS and COUNTIFS with several criteria, and can explain when each is the better tool."
+                },
+                "SQL": {
+                    "label": "GROUP BY and aggregate functions",
+                    "words": ["group by", "grouping", "aggregat", "having", "count and sum"],
+                    "level": 2,
+                    "knows": "Sees that GROUP BY is like the rows area of a pivot table and SUM like its values. Doesn't know that every selected column must be grouped or aggregated, what COUNT(*) counts against COUNT(column), or WHERE from HAVING."
+                }
+            }
+        },
+        {
+            "id": "filtering",
+            "concept": "filtering rows",
+            "in": {
+                "Excel": {
+                    "label": "Filters and the FILTER function",
+                    "words": ["filter", "slicer"],
+                    "level": 4,
+                    "knows": "Uses AutoFilter, slicers and the FILTER function with several conditions, and knows that filtered rows are hidden and still counted by SUM but not by SUBTOTAL. Shaky only on FILTER with OR conditions."
+                },
+                "SQL": {
+                    "label": "WHERE conditions",
+                    "words": ["where", "filter", "condition", "predicate"],
+                    "level": 3,
+                    "knows": "Can write WHERE with =, > and AND by analogy with filter criteria. Unsure how AND and OR combine without brackets, and has not seen IN, BETWEEN or LIKE patterns."
+                }
+            }
+        },
+        {
+            "id": "branching",
+            "concept": "conditional expressions",
+            "in": {
+                "Excel": {
+                    "label": "IF, IFS and nested logic",
+                    "words": ["if function", "ifs", "nested if", "logical", "conditional logic", "conditional formula"],
+                    "level": 4,
+                    "knows": "Writes nested IF and IFS with AND and OR, knows that IFS stops at the first true test, and can untangle someone else's nested formula."
+                },
+                "SQL": {
+                    "label": "CASE expressions",
+                    "words": ["case", "conditional expression", "conditional logic"],
+                    "level": 1,
+                    "knows": "Has never seen CASE and would look for an IF function. Doesn't know that CASE stops at the first true branch or that a CASE with no ELSE gives NULL."
+                }
+            }
+        },
+        {
+            "id": "missing",
+            "concept": "missing values",
+            "in": {
+                "Excel": {
+                    "label": "Blanks and errors",
+                    "words": ["blank", "#n/a", "iferror", "ifna", "error", "empty cell", "missing"],
+                    "level": 3,
+                    "knows": "Wraps lookups in IFERROR, knows #N/A from #DIV/0!, and that a blank cell counts as 0 in arithmetic. Can't say how a blank differs from an empty string, or why AVERAGE skips blanks and not zeros."
+                },
+                "SQL": {
+                    "label": "NULL handling",
+                    "words": ["null", "coalesce", "missing"],
+                    "level": 1,
+                    "knows": "Assumes NULL is the same as a blank or a zero. Doesn't know that NULL = NULL is not true, that IS NULL is needed, that aggregates skip NULL, or what COALESCE does."
+                }
+            }
+        },
+        {
+            "id": "text-dates",
+            "concept": "text and date functions",
+            "in": {
+                "Excel": {
+                    "label": "Text and date functions",
+                    "words": ["text function", "text and date", "date", "string", "textjoin", "concat"],
+                    "level": 4,
+                    "knows": "Splits and joins text with LEFT, MID, TEXTJOIN and TEXTSPLIT, knows that dates are serial numbers, and uses EOMONTH, NETWORKDAYS and TEXT for formats. Has not used regular expressions."
+                },
+                "SQL": {
+                    "label": "String and date functions",
+                    "words": ["string", "date", "text function", "cast", "data type"],
+                    "level": 2,
+                    "knows": "Expects functions like LEFT and CONCAT to exist and guesses their names. Doesn't know that a date and a text that looks like a date compare differently, or how to cast between types."
+                }
+            }
+        },
+        {
+            "id": "references",
+            "in": {
+                "Excel": {
+                    "label": "Relative, absolute and structured references",
+                    "words": ["reference", "absolute", "relative", "structured", "named range"],
+                    "level": 5,
+                    "knows": "Mixes relative and absolute references on purpose, uses structured references in tables and named ranges, and can explain why a formula changes when it is filled down."
+                }
+            }
+        },
+        {
+            "id": "charts",
+            "in": {
+                "Excel": {
+                    "label": "Charts",
+                    "words": ["chart", "graph", "visuali", "dashboard"],
+                    "level": 3,
+                    "knows": "Makes column, line and combo charts and picks a secondary axis when needed. Needs help with dynamic chart ranges and has never built a dashboard."
+                }
+            }
+        },
+        {
+            "id": "select",
+            "in": {
+                "SQL": {
+                    "label": "SELECT, tables and columns",
+                    "words": ["select", "schema", "primary key", "tables and columns", "basics", "query structure", "order by"],
+                    "level": 1,
+                    "knows": "Knows a table has rows and columns like a sheet and that SELECT picks columns. Doesn't know the order the clauses are written in, what a primary key is for, or that rows have no order without ORDER BY."
+                }
+            }
+        },
+        {
+            "id": "subqueries",
+            "in": {
+                "SQL": {
+                    "label": "Subqueries and CTEs",
+                    "words": ["subquer", "cte", "common table", "nested quer", "with clause"],
+                    "level": 0,
+                    "knows": "Has never heard of either."
+                }
+            }
+        },
+        {
+            "id": "windows",
+            "in": {
+                "SQL": {
+                    "label": "Window functions",
+                    "words": ["window", "partition", "row_number", "rank", "running total"],
+                    "level": 0,
+                    "knows": "Has never heard of them. Would do a running total with a helper column in Excel."
+                }
+            }
+        }
+    ]
+}

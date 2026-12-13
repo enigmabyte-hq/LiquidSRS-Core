@@ -1,0 +1,188 @@
+{
+    "id": "rust-then-cpp",
+    "title": "Rust, then C++",
+    "area": "Programming",
+    "learner": {
+        "name": "Sam",
+        "about": "A backend developer who has written Rust at work for two years and has never written C++, only read snippets of it. Answers in two or three plain sentences, like someone typing in a chat."
+    },
+    "sessions": [
+        {
+            "topic": "Rust",
+            "names": ["rust"],
+            "opening": "Tutor me in Rust with LiquidSRS. I use it at work, and I want to find the gaps.",
+            "answers": 12
+        },
+        {
+            "topic": "C++",
+            "names": ["c++", "cpp", "c plus plus"],
+            "opening": "Now teach me C++ with LiquidSRS. I have never written any.",
+            "answers": 12
+        }
+    ],
+    "ideas": [
+        {
+            "id": "pointers",
+            "concept": "pointers and references",
+            "in": {
+                "Rust": {
+                    "label": "References and borrowing",
+                    "words": ["reference", "borrow", "pointer"],
+                    "level": 4,
+                    "knows": "Shared and mutable references, the rule of one mutable or many shared borrows, why a reference can't outlive its value, and how to restructure code to satisfy the borrow checker. Has never used raw pointers or unsafe."
+                },
+                "C++": {
+                    "label": "Pointers and references",
+                    "words": ["pointer", "reference", "address", "dereferenc"],
+                    "level": 2,
+                    "knows": "That a pointer holds an address, that * dereferences and & takes an address or declares a reference, and that nothing checks whether a pointer is still valid. Mixes up pointer arithmetic, can't say what a dangling reference to a local does, and doesn't know that a reference can't be reseated."
+                }
+            }
+        },
+        {
+            "id": "ownership",
+            "concept": "ownership and resource lifetime",
+            "in": {
+                "Rust": {
+                    "label": "Ownership and moves",
+                    "words": ["ownership", "owner", "move", "drop", "smart pointer", "raii", "box", "rc"],
+                    "level": 5,
+                    "knows": "Moves and copies, Drop order, Box, Rc and Arc and when each fits, reference cycles and Weak, and can explain why a use after move is rejected. Handles edge cases such as partial moves out of a struct."
+                },
+                "C++": {
+                    "label": "RAII, move semantics and smart pointers",
+                    "words": ["ownership", "owner", "raii", "move", "destructor", "smart pointer", "unique_ptr", "shared_ptr", "resource", "new and delete", "new/delete", "manual memory"],
+                    "level": 2,
+                    "knows": "Expects destructors to run at the end of a scope, like Drop, and guesses that unique_ptr is like Box and shared_ptr like Rc. Doesn't know that a moved-from object is still usable in C++, what std::move actually does, the rule of five, or how new and delete go wrong."
+                }
+            }
+        },
+        {
+            "id": "generics",
+            "concept": "generic programming",
+            "in": {
+                "Rust": {
+                    "label": "Generics",
+                    "words": ["generic", "monomorph", "type parameter"],
+                    "level": 3,
+                    "knows": "Writes generic functions and structs with trait bounds when the compiler guides them. Is unsure about associated types versus type parameters and has never written a where clause without help."
+                },
+                "C++": {
+                    "label": "Templates",
+                    "words": ["template", "generic", "concepts and constraints", "type parameter"],
+                    "level": 2,
+                    "knows": "That a template is like a generic and is compiled per type used. Has never written one, doesn't know that templates are checked when used rather than when declared, and has not heard of specialization or concepts."
+                }
+            }
+        },
+        {
+            "id": "interfaces",
+            "concept": "interfaces and polymorphism",
+            "in": {
+                "Rust": {
+                    "label": "Traits",
+                    "words": ["trait", "polymorph", "dyn", "interface", "dispatch"],
+                    "level": 4,
+                    "knows": "Defines and implements traits, default methods, trait objects with dyn and when dynamic dispatch is needed, and the common standard traits. Shaky only on object safety rules."
+                },
+                "C++": {
+                    "label": "Classes, virtual functions and inheritance",
+                    "words": ["virtual", "inherit", "polymorph", "abstract class", "interface", "class", "dispatch", "object-oriented", "oop"],
+                    "level": 1,
+                    "knows": "Has heard of virtual functions and inheritance. Can't say what virtual changes, what a pure virtual function is, why a base class wants a virtual destructor, or what slicing is."
+                }
+            }
+        },
+        {
+            "id": "closures",
+            "concept": "closures",
+            "in": {
+                "Rust": {
+                    "label": "Closures and iterators",
+                    "words": ["closure", "lambda", "iterator", "fn trait"],
+                    "level": 3,
+                    "knows": "Uses closures with iterator adapters every day and knows that move captures by value. Can't explain the difference between Fn, FnMut and FnOnce without help."
+                },
+                "C++": {
+                    "label": "Lambdas",
+                    "words": ["lambda", "closure", "capture", "function object", "functor"],
+                    "level": 3,
+                    "knows": "Reads a lambda and its capture list correctly once shown the syntax, and reasons well about capture by value versus by reference from Rust. Doesn't know what happens when a lambda that captured a local by reference outlives it, and needs help with the syntax."
+                }
+            }
+        },
+        {
+            "id": "errors",
+            "concept": "error handling",
+            "in": {
+                "Rust": {
+                    "label": "Error handling",
+                    "words": ["error", "result", "option", "panic", "question mark"],
+                    "level": 4,
+                    "knows": "Result and Option, the ? operator and how it converts errors with From, when to panic, and writes custom error types."
+                },
+                "C++": {
+                    "label": "Exceptions and error handling",
+                    "words": ["exception", "error", "noexcept", "try", "throw", "optional", "expected"],
+                    "level": 1,
+                    "knows": "Knows try and catch from other languages only. Doesn't know what stack unwinding does to local objects, what noexcept means, or what exception safety is."
+                }
+            }
+        },
+        {
+            "id": "lifetimes",
+            "in": {
+                "Rust": {
+                    "label": "Lifetimes",
+                    "words": ["lifetime"],
+                    "level": 2,
+                    "knows": "Adds lifetime annotations when the compiler asks and can follow an explanation. Can't predict when elision applies and doesn't understand what 'static means on a bound."
+                }
+            }
+        },
+        {
+            "id": "matching",
+            "in": {
+                "Rust": {
+                    "label": "Enums and pattern matching",
+                    "words": ["pattern", "match", "enum"],
+                    "level": 4,
+                    "knows": "Enums with data, exhaustive match, if let, destructuring, guards and bindings."
+                }
+            }
+        },
+        {
+            "id": "async",
+            "in": {
+                "Rust": {
+                    "label": "Async and concurrency",
+                    "words": ["async", "await", "future", "concurren", "thread", "send and sync"],
+                    "level": 1,
+                    "knows": "Has called async functions with .await in a web handler. Can't say what a future is, what an executor does, or what Send and Sync mean."
+                }
+            }
+        },
+        {
+            "id": "build",
+            "in": {
+                "C++": {
+                    "label": "Headers, compiling and linking",
+                    "words": ["header", "compil", "link", "translation unit", "include", "build", "preprocessor"],
+                    "level": 0,
+                    "knows": "Nothing. Has never compiled a C++ program and doesn't know what a header is for or what the one-definition rule is."
+                }
+            }
+        },
+        {
+            "id": "undefined",
+            "in": {
+                "C++": {
+                    "label": "Undefined behaviour",
+                    "words": ["undefined", "memory safety", "sanitizer"],
+                    "level": 1,
+                    "knows": "Has heard the term. Assumes that a bad access crashes at once and doesn't know that the compiler may assume it never happens."
+                }
+            }
+        }
+    ]
+}

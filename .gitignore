@@ -5,3 +5,7 @@
 .env
 .env.testing
 /.cargo/config.local.toml
+
+# Tutor eval runs
+/evals/tutor/results/
+__pycache__/
