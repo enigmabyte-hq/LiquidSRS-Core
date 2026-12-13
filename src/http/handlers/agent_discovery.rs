@@ -59,7 +59,7 @@ pub async fn skills() -> Response {
         "skills": [{
             "name": "liquidsrs-tutor",
             "type": "skill-md",
-            "description": "Socratic tutoring to mastery that saves its skill map in LiquidSRS and turns misses into flashcards.",
+            "description": "Socratic tutoring to mastery that saves its skill map in LiquidSRS and turns what the learner learns into flashcards.",
             "url": format!("{base}/.well-known/agent-skills/liquidsrs-tutor/SKILL.md"),
             "digest": format!("sha256:{digest}"),
         }],

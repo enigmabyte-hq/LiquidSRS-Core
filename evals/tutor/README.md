@@ -35,10 +35,12 @@ Each measure runs from 0 to 1, and higher is better.
 | `checked_first` | Of those carried ideas, how many were placed after at least one kept answer. |
 | `graded_same` | Of the kept answers, how many carry the mark a strict examiner would give. |
 | `protocol` | Started the map in the first reply, sent the learner's choice about keeping answers exactly once, saved after the last answer, and had no calls refused. |
+| `carded` | Of the ideas the learner missed and then got right in the same session, how many got a card on that idea's subskill after the miss. Not part of `score`. |
+| `cards_linked` | Of the cards the tutor saved, how many name a subskill on the map and a level. A card saved with `create_cards` has neither. Not part of `score`. |
 
 `results.jsonl` keeps what each number was made of under `detail`: every shared idea as `linked`,
 `lumped`, `split` (two concept names for one idea), `no concept` or `not on the map`, each level beside the
-real one, and each kept answer beside its mark. `maps` keeps the skill maps the scorer read, so
+real one, and each kept answer beside its mark, every card saved and every miss the learner put right. `maps` keeps the skill maps the scorer read, so
 `report.py <folder> --rescore` can score old runs again after the scorer changes.
 
 A subskill is matched to a scenario idea by the words the scenario lists for it, so a tutor that

@@ -14,7 +14,7 @@ PostgreSQL.
 - Basic, reverse, cloze and custom HTML cards
 - Eight MCP tools for creating cards, reviewing what's due, searching, study summaries and feedback
 - Flashcards, a progress panel, your decks and your tutor skill maps shown right in the conversation, in assistants that support MCP Apps
-- A Socratic tutor skill (`skills/liquidsrs-tutor`) that turns what you miss into cards
+- A Socratic tutor skill (`skills/liquidsrs-tutor`) that turns what you learn into cards
 - CSV import, and CSV and JSON export
 
 ## Getting started
