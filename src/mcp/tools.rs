@@ -3,9 +3,9 @@ use laravel::http::StatusCode;
 use rmcp::handler::server::tool::{IntoCallToolResult, ToolCallContext};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ExtensionCapabilities, Implementation,
-    ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities,
-    ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ExtensionCapabilities, Icon, IconTheme,
+    Implementation, ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
@@ -72,7 +72,14 @@ impl ServerHandler for Server {
             .build();
 
         ServerConfig::new(capabilities)
-            .with_server_info(Implementation::new("liquidsrs", env!("CARGO_PKG_VERSION")).with_title("LiquidSRS"))
+            .with_server_info(
+                Implementation::new("liquidsrs", env!("CARGO_PKG_VERSION"))
+                    .with_title("LiquidSRS")
+                    .with_icons(vec![
+                        drop_icon("#0e7490", IconTheme::Light),
+                        drop_icon("#5cc8dd", IconTheme::Dark),
+                    ]),
+            )
             .with_instructions(INSTRUCTIONS)
     }
 
@@ -462,4 +469,26 @@ async fn find_deck(user: &User, name: &str) -> Result<Deck, ToolError> {
             "The user has no deck named `{name}`. Call list_decks to see their decks."
         ))
     })
+}
+
+fn drop_icon(fill: &str, theme: IconTheme) -> Icon {
+    let svg = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>\
+         <path fill='{fill}' d='M12 1.2c4 4.7 7.3 8.7 7.3 12.8a7.3 7.3 0 0 1-14.6 0c0-4.1 3.3-8.1 7.3-12.8Z'/>\
+         <path fill='none' stroke='#fff' stroke-width='1.8' stroke-linecap='round' d='M8.6 14.6a3.4 3.4 0 0 0 3.4 3.4'/>\
+         </svg>"
+    );
+    let encoded: String = svg
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'/' | b':' | b'=' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    Icon::new(format!("data:image/svg+xml,{encoded}"))
+        .with_mime_type("image/svg+xml")
+        .with_sizes(vec!["any".to_owned()])
+        .with_theme(theme)
 }
