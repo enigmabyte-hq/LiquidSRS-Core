@@ -17,8 +17,8 @@ pub use feedback::Feedback;
 pub use oauth::{LoginCode, OAuthClient, OAuthCode, OAuthRefreshToken};
 pub use public_deck::{PublicDeck, PublicDeckCard};
 pub use skill_map::{
-    Concept, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillEntry, SubskillLevel, SubskillPrerequisite,
-    name_key,
+    AnswerEntry, AnswerResult, Concept, LearnerChoice, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillAnswer,
+    SubskillEntry, SubskillLevel, SubskillPrerequisite, name_key,
 };
 pub use sync::{DeletedRecord, SyncLink};
 pub use user::{User, UserFactory};

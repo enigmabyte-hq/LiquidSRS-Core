@@ -408,7 +408,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 3 levels; a subskill with parts takes the lowest level among them), `requires` for subskills of the topic to learn first, and `cards` to turn misses or newly mastered subskills into flashcards, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it.",
+        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 3 levels; a subskill with parts takes the lowest level among them), `requires` for subskills of the topic to learn first, and `cards` to turn misses or newly mastered subskills into flashcards, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -427,7 +427,8 @@ impl Server {
             && progress.cards.is_empty()
             && progress.notes.is_none()
             && progress.target_level.is_none()
-            && progress.areas.is_none();
+            && progress.areas.is_none()
+            && progress.keep_answers.is_none();
 
         if is_read {
             let Some(skill_map) = tutor::find(&self.user, topic).await? else {
@@ -437,6 +438,7 @@ impl Server {
                     "subskills": [],
                     "related": tutor::related(&self.user, &[], None).await?,
                     "next_step": START_SKILL_MAP,
+                    "keep_answers": tutor::answer_keeping(&self.user).await?,
                 }));
             };
             let overview = tutor::overview(&self.user, &skill_map).await?;
@@ -446,6 +448,7 @@ impl Server {
                 "subskills": overview.subskills,
                 "related": overview.related,
                 "next": overview.next,
+                "keep_answers": overview.keep_answers,
             }));
         }
         if progress.cards.len() > MOST_CARDS_PER_CALL || progress.subskills.len() > MOST_CARDS_PER_CALL {

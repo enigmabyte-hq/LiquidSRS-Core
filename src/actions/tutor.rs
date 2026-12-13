@@ -18,8 +18,10 @@ use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
 use crate::support::{counts, limits};
 
+mod answers;
 mod tree;
 
+pub use answers::{AnswerKeeping, AnswerSummary, AnswerView, keeping as answer_keeping};
 use tree::{DEEPEST, Problem, Shape};
 
 const HIGHEST_LEVEL: u8 = 5;
@@ -71,6 +73,10 @@ pub struct Progress {
     /// Cards for what the learner missed, or for a subskill that just reached mastery.
     #[serde(default)]
     pub cards: Vec<TutorCard>,
+    /// The learner's choice, once they have been asked, of whether their answers are kept with
+    /// their subskills. It holds for every topic. `false` also removes the answers kept so far.
+    #[serde(default)]
+    pub keep_answers: Option<bool>,
 }
 
 /// A topic and its progress that passed [`checked`]. Only `checked` makes one, and [`save`]
@@ -145,6 +151,9 @@ pub fn checked(topic: &str, progress: Progress) -> Result<CheckedProgress, Strin
     }) {
         return Err(format!("A subskill may need up to {MOST_REQUIRED} others first."));
     }
+    if let Some(problem) = answers::problem(&progress.subskills) {
+        return Err(problem);
+    }
 
     let notes = cards::checked(progress.cards.iter().map(|card| card.card.clone()).collect())?;
 
@@ -162,6 +171,8 @@ pub struct Saved {
     /// Existing cards at or below a subskill's new level that were new or due, now reviewed as
     /// known instead of asked.
     pub cards_credited: usize,
+    /// How many of the answers sent were kept. None are unless the learner chose to keep them.
+    pub answers_saved: usize,
     #[serde(flatten)]
     pub overview: Overview,
 }
@@ -175,6 +186,8 @@ pub struct Overview {
     /// The subskill to work on next: the lowest part below the target whose prerequisites are
     /// at the target.
     pub next: Option<u64>,
+    /// `ask` until the learner has said whether their answers are kept.
+    pub keep_answers: AnswerKeeping,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -204,6 +217,8 @@ pub struct SubskillView {
     pub cards: CardStats,
     /// The same concept in the learner's other topics.
     pub known_elsewhere: Vec<KnownElsewhere>,
+    /// What the learner answered here, when they keep answers.
+    pub answers: AnswerSummary,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -374,8 +389,8 @@ async fn check_room(user: &User) -> laravel::Result<()> {
         return Err(over(
             Limit::TutorBytes,
             format!(
-                "This account's tutoring topics may hold up to {most} bytes of notes and subskill names, and with \
-these they would hold {kept}. Shorten the notes."
+                "This account's tutoring topics may hold up to {most} bytes of notes, subskill names and kept answers, \
+and with these they would hold {kept}. Shorten the notes, or send fewer answers."
             ),
         ));
     }
@@ -387,7 +402,9 @@ async fn bytes_kept(user_id: u64) -> laravel::Result<u64> {
     let bytes = db::query!(
         "SELECT (COALESCE((SELECT SUM(octet_length(notes)) FROM skill_maps WHERE user_id = {user_id}), 0)
                + COALESCE((SELECT SUM(octet_length(name) + COALESCE(octet_length(notes), 0))
-                           FROM subskills WHERE user_id = {user_id}), 0))::int8"
+                           FROM subskills WHERE user_id = {user_id}), 0)
+               + COALESCE((SELECT SUM(octet_length(question) + octet_length(answer))
+                           FROM subskill_answers WHERE user_id = {user_id}), 0))::int8"
     )
     .scalar::<i64>()
     .await?;
@@ -541,6 +558,10 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
     }
 
     let cards_credited = credit(user, &raised, &created).await?;
+    let answers_saved = match answers::choose(user, progress.keep_answers).await? {
+        AnswerKeeping::On => answers::keep(user, &skill_map, &rows, &reported_entries).await?,
+        _ => 0,
+    };
     let overview = overview(user, &skill_map).await?;
 
     Ok(Saved {
@@ -549,6 +570,7 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
         newly_mastered,
         complete,
         cards_credited,
+        answers_saved,
         overview,
     })
 }
@@ -949,8 +971,14 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
     let mut history: HashMap<u64, Vec<LevelChange>> = HashMap::new();
     let mut tallies = HashMap::new();
     let mut elsewhere: HashMap<u64, Vec<KnownElsewhere>> = HashMap::new();
+    let keep_answers = answers::keeping(user).await?;
+    let mut answered = HashMap::new();
 
     if !rows.is_empty() {
+        if keep_answers == AnswerKeeping::On {
+            answered = answers::of_topic(skill_map.id).await?;
+        }
+
         history = recent_changes(skill_map.id).await?;
 
         tallies = card_tallies(skill_map.id).await?;
@@ -977,6 +1005,14 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
                 .filter_map(|id| tallies.get(id))
                 .fold(Tally::default(), |sum, tally| sum.plus(tally))
                 .stats();
+            let answers = branch
+                .iter()
+                .filter(|id| **id != row.id)
+                .filter_map(|id| answered.get(id))
+                .fold(
+                    answered.get(&row.id).cloned().unwrap_or_default(),
+                    AnswerSummary::counting,
+                );
 
             SubskillView {
                 id: row.id,
@@ -996,6 +1032,7 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
                     .concept_id
                     .and_then(|concept_id| elsewhere.get(&concept_id).cloned())
                     .unwrap_or_default(),
+                answers,
                 name: row.name,
             }
         })
@@ -1005,6 +1042,7 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
         subskills,
         related: related(user, &skill_map.areas.0, Some(skill_map.id)).await?,
         next,
+        keep_answers,
     })
 }
 
