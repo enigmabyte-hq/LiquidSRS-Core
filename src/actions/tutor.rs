@@ -41,6 +41,9 @@ pub const RELATED_TOPICS_SHOWN: usize = 20;
 /// How many other places a concept is known are shown for a subskill, the highest levels first.
 pub const KNOWN_ELSEWHERE_SHOWN: usize = 3;
 const CONCEPTS_SHOWN: i64 = 300;
+/// How many of a learner's topics are named beside one that has no map yet, the latest first.
+const OTHER_TOPICS_NAMED: usize = 50;
+const SIMILAR_TOPICS_NAMED: usize = 5;
 const STRONGEST_SHOWN: usize = 10;
 const MOST_CREDITED_PER_SAVE: usize = 1_000;
 const MOST_REQUIRED: usize = 10;
@@ -290,7 +293,60 @@ pub struct Strongest {
 pub struct ConceptSummary {
     pub name: String,
     pub level: i64,
+    /// Whether any subskill with this concept was placed by a diagnostic or raised above zero.
+    /// An untested concept still links topics, but its level says nothing about the learner.
+    pub tested: bool,
     pub topics: Vec<String>,
+}
+
+/// The topics a learner already has, read against a topic that has no map yet so the same
+/// subject isn't started twice.
+pub(crate) struct OtherTopics {
+    /// Topics named like the one asked for: the same words in other letter case or order, or
+    /// every word of the shorter name in the longer, as "C++" is in "C++ pointers".
+    pub similar: Vec<String>,
+    /// The learner's topics by name, the latest first, up to a number.
+    pub names: Vec<String>,
+}
+
+#[derive(db::FromRow)]
+struct TopicName {
+    topic: String,
+}
+
+pub(crate) async fn other_topics(user: &User, topic: &str) -> laravel::Result<OtherTopics> {
+    let user_id = user.id;
+    let names: Vec<String> =
+        db::query!("SELECT topic FROM skill_maps WHERE user_id = {user_id} ORDER BY updated_at DESC, id DESC")
+            .select_as::<TopicName>()
+            .await?
+            .into_iter()
+            .map(|row| row.topic)
+            .collect();
+    let asked = words(topic);
+    let similar = names
+        .iter()
+        .filter(|name| resembles(&asked, &words(name)))
+        .take(SIMILAR_TOPICS_NAMED)
+        .cloned()
+        .collect();
+
+    Ok(OtherTopics {
+        similar,
+        names: names.into_iter().take(OTHER_TOPICS_NAMED).collect(),
+    })
+}
+
+/// A name's words in lower case. `+` and `#` stay in a word, so "C++" and "C#" aren't "C".
+fn words(name: &str) -> HashSet<String> {
+    name.split(|letter: char| !(letter.is_alphanumeric() || letter == '+' || letter == '#'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn resembles(asked: &HashSet<String>, saved: &HashSet<String>) -> bool {
+    !asked.is_empty() && !saved.is_empty() && (asked.is_subset(saved) || saved.is_subset(asked))
 }
 
 pub async fn find(user: &User, topic: &str) -> laravel::Result<Option<SkillMap>> {
@@ -1186,6 +1242,7 @@ async fn known_elsewhere(user: &User, skill_map_id: u64) -> laravel::Result<Hash
 struct ConceptRow {
     name: String,
     level: i64,
+    tested: bool,
     topics: String,
 }
 
@@ -1193,6 +1250,7 @@ async fn concepts(user: &User) -> laravel::Result<Vec<ConceptSummary>> {
     let user_id = user.id;
     let rows = db::query!(
         "SELECT concepts.name AS name, MAX(subskills.level)::int8 AS level,
+                bool_or(subskills.level > 0 OR subskills.diagnosed_level IS NOT NULL) AS tested,
                 jsonb_agg(DISTINCT skill_maps.topic)::text AS topics
          FROM concepts
          JOIN subskills ON subskills.concept_id = concepts.id
@@ -1210,6 +1268,7 @@ async fn concepts(user: &User) -> laravel::Result<Vec<ConceptSummary>> {
         .map(|row| ConceptSummary {
             name: row.name,
             level: row.level,
+            tested: row.tested,
             topics: serde_json::from_str(&row.topics).unwrap_or_default(),
         })
         .collect())

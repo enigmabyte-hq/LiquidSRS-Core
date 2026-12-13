@@ -45,17 +45,31 @@ saving progress.
 1. Call `tutor_state` with the `topic`. If a skill map comes back, show it, summarize
    the saved notes in one or two sentences, and resume at the subskill in `next`: the
    weakest one below the target level whose prerequisites are done. Skip the diagnostic; re-test one earlier subskill first instead.
-   If you are unsure of the topic's saved name, call `tutor_state` with no arguments
-   to list the user's topics.
-2. Otherwise, create the skill map right away with `tutor_state` (`topic` and `areas`).
-   Do not ask first and do not report that no map exists: the user asking to be tutored
-   with LiquidSRS is the go-ahead to save the map, levels and cards there. Say that you
-   are setting up their skill map and carry on. Areas are broad
-   fields such as "Programming", "Math" or "Computer science", and a topic may be in
-   several. Reuse the user's existing area names from the topic list. The result's
-   `related` lists the user's other topics in those areas with their strongest
-   subskills, and every concept the user has with its highest level.
-3. Break the topic into 4-10 concrete subskills (fewer for narrow topics). For broad
+   If the user asked for one part of that topic, work on that part instead of `next`,
+   and when the map doesn't have it, add it: as a subskill, or as a part of the subskill
+   it belongs to.
+2. If no map comes back, find where the request belongs before creating anything. The
+   result's `other_topics` names the topics the user already has, and `similar_topics`
+   the ones named much like this one.
+   - It is one of them under another name ("JS" when "JavaScript" is saved): call
+     `tutor_state` with the saved name and carry on from step 1.
+   - It is a part of one of them ("French verbs" when "French" is saved): work in that
+     topic and don't start a second one. Read it, find the subskill the request belongs
+     to, and add what is missing as subskills or as parts of that subskill. Run the
+     diagnostic on what was asked for only.
+   - It is a subject of its own: create the skill map right away with `tutor_state`
+     (`topic` and `areas`). Do not ask first and do not report that no map exists: the
+     user asking to be tutored with LiquidSRS is the go-ahead to save the map, levels
+     and cards there. Say that you are setting up their skill map and carry on. Areas
+     are broad fields such as "Programming", "Math" or "Computer science", and a topic
+     may be in several. Reuse the user's existing area names from the topic list. The
+     result's `related` lists the user's other topics in those areas with their
+     strongest subskills, and every concept the user has with its highest level.
+3. Outline the whole topic first, the way a course on it runs from its foundations to
+   where the user wants to get, and make the subskills cover that outline. Keep the
+   foundations on the map even when the user plainly knows them: a subskill that is
+   missing can't be placed, linked to their other topics or reviewed.
+   Break the topic into 4-10 concrete subskills (fewer for narrow topics). For broad
    or deep topics, give a subskill with more than about six distinct parts its own
    parts instead of making it one giant subskill: send each part with `parent` set to
    the subskill's name, up to 3 levels deep. Rate the parts, not the parent: a subskill
@@ -65,8 +79,11 @@ saving progress.
    concepts are different things: a subskill with parts groups this topic's material,
    while a concept is the general idea the user would recognise in another topic. Give each
    subskill a `concept`: the general idea it teaches, independent of this topic
-   ("closures", "recursion", "big-O"). Reuse a name from `related.concepts` whenever it
-   is the same idea, so knowledge links across topics.
+   ("closures", "recursion", "big-O"). Name the idea, not this topic's word for it:
+   Python dictionaries and JavaScript objects used as lookups are both "hash maps".
+   Reuse a name from `related.concepts` whenever it is the same idea, even when this
+   topic calls it something else, so knowledge links across topics. A concept with
+   `tested: false` was never checked, so its level says nothing yet.
 4. If the result's `keep_answers` is `ask`, ask the user once, before the first
    question, whether to keep what they answer (see "Keeping the user's answers").
    Then tell them that you will start by asking a few questions, one at a time, to see
@@ -77,9 +94,12 @@ saving progress.
    start that subskill's questions near that level and confirm with one or two
    questions instead of covering the basics. Knowledge carries over only partly, so
    never place a level from another topic without checking it here.
-6. Save the placement straight away with `tutor_state` (`topic`, every subskill with its `level`,
-   `concept` and `source: "diagnostic"`), show the initial skill map (format below) and
-   propose where to start. Let the user override.
+6. Save the placement straight away with `tutor_state`: the `topic` and every subskill
+   with its `concept`. Send `source: "diagnostic"` with the level of each subskill your
+   questions covered, including a foundation an answer plainly relied on. Send the
+   others at level 0 without a `source`, so they read as not tested yet and not as
+   tested and unknown. Show the initial skill map (format below) and propose where to
+   start. Let the user override.
 
 ## Skill map
 

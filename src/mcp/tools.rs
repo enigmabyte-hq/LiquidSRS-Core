@@ -16,7 +16,7 @@ use serde_json::json;
 use super::study_app;
 use crate::actions::cards::{self, NewCard};
 use crate::actions::reviews::{self, RequestId};
-use crate::actions::tutor::{self, Progress};
+use crate::actions::tutor::{self, OtherTopics, Progress, Related};
 use crate::actions::{decks, feedback, study};
 use crate::models::{CardSource, Deck, User};
 use crate::support::database_scope::{self, Outcome};
@@ -30,12 +30,54 @@ const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app.
 what they are learning, get_due_cards to quiz them one card at a time (show the question, wait for their \
 answer, then reveal), and record_reviews with only the grades they actually earned. Check search_cards \
 before creating cards to avoid duplicates. Use tutor_state to resume or save a tutoring session, and when a \
-topic has no skill map yet, start one right away without asking.";
+topic has no skill map yet, start one right away without asking, unless it belongs in a topic they already \
+have.";
 
-const START_SKILL_MAP: &str = "This topic has no skill map yet. Start it now, without asking the learner \
-first: asking to be tutored is their go-ahead. Call tutor_state with `topic` and `areas`, split the topic \
-into subskills, ask a few diagnostic questions one at a time, then save each subskill's level with \
-`source: \"diagnostic\"`. Don't tell the learner the map was missing; tell them you are setting it up.";
+const NO_SKILL_MAP: &str = "This topic has no skill map yet.";
+
+const START_NOW: &str = "Start it now, without asking the learner first: asking to be tutored is their go-ahead.";
+
+const SAME_SUBJECT: &str = "If this is one of them under another name, or a part of one, don't start a new \
+topic: call tutor_state with that topic's saved name and work there, adding what is missing as subskills, or \
+as parts of the subskill it belongs to. If it is a subject of its own, start it now, without asking the \
+learner first: asking to be tutored is their go-ahead.";
+
+const HOW_TO_START: &str = "Call tutor_state with `topic` and `areas`, split the topic into subskills that \
+cover all of it, foundations included, and ask a few diagnostic questions one at a time. Then save the level \
+of each subskill the questions covered with `source: \"diagnostic\"`, and the others at level 0 without a \
+source. Don't tell the learner the map was missing; tell them you are setting it up.";
+
+const CARRY_OVER: &str = "`related.concepts` holds the general ideas the learner already has from other topics. \
+Where a subskill here teaches the same idea under another name, give it that concept, even when this topic \
+calls the idea something else, so what they know carries over. A concept with `tested: false` was never \
+checked, so its level says nothing. Before teaching a subskill whose concept they have at level 3 or \
+above, ask about it first: knowledge carries over only partly.";
+
+/// What to do about a topic that has no map: first whether it belongs in a topic the learner
+/// already has, then how to start it, then what carries over from their other topics.
+fn start_of(others: &OtherTopics, related: &Related) -> String {
+    let mut steps = vec![NO_SKILL_MAP.to_owned()];
+
+    if others.names.is_empty() {
+        steps.push(START_NOW.to_owned());
+    } else if others.similar.is_empty() {
+        steps.push(format!(
+            "`other_topics` names the topics the learner already has. {SAME_SUBJECT}"
+        ));
+    } else {
+        let named: Vec<String> = others.similar.iter().map(|topic| format!("\"{topic}\"")).collect();
+        steps.push(format!(
+            "The learner already has {}, named much like it, and `other_topics` names the rest. {SAME_SUBJECT}",
+            named.join(", ")
+        ));
+    }
+    steps.push(HOW_TO_START.to_owned());
+    if !related.concepts.is_empty() {
+        steps.push(CARRY_OVER.to_owned());
+    }
+
+    steps.join(" ")
+}
 
 /// The tools one signed-in learner's assistant may call.
 #[derive(Clone)]
@@ -408,7 +450,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 3 levels; a subskill with parts takes the lowest level among them), `requires` for subskills of the topic to learn first, and `cards` to turn misses or newly mastered subskills into flashcards, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far.",
+        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, the result names the learner's other topics: if the request is one of them under another name, or a part of one, work in that topic, and otherwise start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 3 levels; a subskill with parts takes the lowest level among them), `requires` for subskills of the topic to learn first, and `cards` to turn misses or newly mastered subskills into flashcards, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -432,12 +474,17 @@ impl Server {
 
         if is_read {
             let Some(skill_map) = tutor::find(&self.user, topic).await? else {
+                let related = tutor::related(&self.user, &[], None).await?;
+                let others = tutor::other_topics(&self.user, topic).await?;
+
                 return output(json!({
                     "topic": topic,
                     "skill_map": null,
                     "subskills": [],
-                    "related": tutor::related(&self.user, &[], None).await?,
-                    "next_step": START_SKILL_MAP,
+                    "next_step": start_of(&others, &related),
+                    "similar_topics": others.similar,
+                    "other_topics": others.names,
+                    "related": related,
                     "keep_answers": tutor::answer_keeping(&self.user).await?,
                 }));
             };
