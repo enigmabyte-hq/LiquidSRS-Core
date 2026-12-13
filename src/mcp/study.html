@@ -1049,7 +1049,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         const x = (s) => LEFT + ((s.depth || 1) - 1) * STEP;
         const y = (s) => TOP + rows.get(s.id) * ROW + TALL / 2;
         const deepest = Math.max(...subskills.map((s) => s.depth || 1));
-        const width = LEFT + (deepest - 1) * STEP + WIDE + 30;
+        const width = LEFT + (deepest - 1) * STEP + WIDE + 36;
         const height = TOP * 2 + Math.max(row, 1) * ROW - (ROW - TALL);
         const rootY = tops.length ? (y(tops[0]) + y(tops[tops.length - 1])) / 2 : TOP;
         // Out to a shared upright, along it, then in: links from one subskill overlap into a single trunk.
@@ -1069,7 +1069,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         };
         // Uprights keep to their own side of the trunk the links share, 18 before a column.
         const route = (first, then) => {
-            const HEAD = 5, AFTER = 9, BEFORE_RIGHT_SIDE = 14;
+            const HEAD = 5, AFTER = 9, BEFORE_RIGHT_SIDE = 27;
             const [x1, y1, x2, y2, c1, c2] = [x(first), y(first), x(then), y(then), column(first), column(then)];
             const leftOf = (c) => LEFT + c * STEP;
             if (c1 === c2) {
