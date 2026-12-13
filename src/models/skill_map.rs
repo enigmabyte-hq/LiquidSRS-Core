@@ -32,6 +32,29 @@ pub struct SubskillEntry {
     /// Subskills on this topic to learn before this one. Replaces the saved list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<Vec<String>>,
+    /// What the learner answered on this subskill since the last save, oldest first. Kept only
+    /// for a learner who chose to keep answers.
+    #[serde(default, skip_serializing)]
+    pub answers: Vec<AnswerEntry>,
+}
+
+/// One question of a session and what the learner answered.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+pub struct AnswerEntry {
+    /// The question as it was asked.
+    pub question: String,
+    /// What the learner answered, in their words.
+    #[serde(default)]
+    pub answer: String,
+    pub result: AnswerResult,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerResult {
+    Right,
+    Partly,
+    Wrong,
 }
 
 impl SubskillEntry {
@@ -134,6 +157,29 @@ pub struct SubskillPrerequisite {
     pub subskill_id: u64,
     pub required_id: u64,
     pub created_at: Timestamp,
+}
+
+/// A question a learner answered in a session, kept with its subskill.
+#[model]
+pub struct SubskillAnswer {
+    pub id: u64,
+    pub user_id: u64,
+    pub skill_map_id: u64,
+    pub subskill_id: u64,
+    pub question: String,
+    pub answer: String,
+    pub result: AnswerResult,
+    pub created_at: Timestamp,
+}
+
+/// What a learner chose when asked. A choice is empty until they answer.
+#[model]
+pub struct LearnerChoice {
+    pub id: u64,
+    pub user_id: u64,
+    pub keeps_answers: Option<bool>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// Matches names the way the tutor always has: trimmed, ignoring ASCII case.
