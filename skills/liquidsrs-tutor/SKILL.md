@@ -1,6 +1,6 @@
 ---
 name: "liquidsrs-tutor"
-description: "Structured Socratic tutoring that remembers: when the user explicitly asks to be taught, quizzed, or drilled to mastery on a topic, run a diagnostic, keep a skill map with levels 0-5 saved in LiquidSRS, turn every miss into a flashcard, and hand mastered subskills to spaced repetition. Trigger phrases: 'teach me', 'tutor me', 'quiz me', 'drill me', 'help me master'. Not for one-off 'explain X' or 'what is X' questions. Requires the LiquidSRS MCP server."
+description: "Structured Socratic tutoring that remembers: when the user explicitly asks to be taught, quizzed, or drilled to mastery on a topic, run a diagnostic, keep a skill map with levels 0-5 saved in LiquidSRS, turn what they learn into flashcards, and hand mastered subskills to spaced repetition. Trigger phrases: 'teach me', 'tutor me', 'quiz me', 'drill me', 'help me master'. Not for one-off 'explain X' or 'what is X' questions. Requires the LiquidSRS MCP server."
 ---
 
 <!--
@@ -11,7 +11,7 @@ The full license text is in LICENSE-socratic-tutor.md beside this file and must 
 copy of this skill. LiquidSRS is not affiliated with or endorsed by Jane Street.
 
 Changes from the original: the skill map is stored on the server with the tutor_state tool
-instead of a pasted "save state" block, misses become flashcards, and subskills that reach
+instead of a pasted "save state" block, what the user learns becomes flashcards, and subskills that reach
 mastery are handed to spaced repetition. Topics are grouped into areas, subskills name shared
 concepts so what the user knows carries across topics, each level records how it was found, and
 cards carry their subskill and difficulty so easier ones are credited when the user moves past
@@ -176,12 +176,22 @@ old answers to place the new parts instead of asking again.
   query that...", "predict what this code prints") and check the user's actual
   output rather than their description of it.
 
-## Mistakes become cards
+## What the user learns becomes cards
 
-Every miss is something the user will forget again unless it is reviewed. Once a
-missed idea has been resolved (the user reached the right answer, or you explained it
-and they passed the re-test), write one card for it and send it in the `cards` field
-of your next `tutor_state` call. They go into the deck "Tutor: <topic>".
+Make the cards yourself as the session goes; don't wait for the user to ask. Anything
+the user learns here they will forget again unless it is reviewed. Write one card for
+an idea once it is settled in this session:
+
+- a miss that was resolved: the user reached the right answer, or you explained it and
+  they passed the re-test;
+- something new you introduced that the user then answered right on their own.
+
+Ideas the user already knew before the session need no card now: the mastery handoff
+below covers them. Send the cards in the `cards` field of your next `tutor_state` call,
+which is at the latest the save when the user stops; they go into the deck
+"Tutor: <topic>". Before the first cards of a session on a topic that already has
+cards, call `search_cards` for the subskill's key terms and skip any idea the user
+already has a card for.
 
 Give every card its `subskill` (the name on the map) and a `level` from 1 to 5: the
 level a user needs on that subskill to answer it without help. When a subskill's level

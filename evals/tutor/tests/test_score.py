@@ -34,6 +34,10 @@ def said(text, intended=None):
     return {"role": "user", "content": text, "idea": None, "intended": intended}
 
 
+def answered(idea, intended):
+    return {"role": "user", "content": "An answer", "idea": idea, "intended": intended}
+
+
 def call(arguments, refused=False):
     return [
         {"role": "tool_call", "name": "tutor_state", "input": arguments, "content": ""},
@@ -246,6 +250,44 @@ class Protocol(unittest.TestCase):
             said("An answer", "partly"),
         ))
         self.assertEqual(found, {"started_at_once": 0, "asked_once": 0.0, "saved_last_answer": 0, "calls_accepted": 0.75})
+
+
+class Cards(unittest.TestCase):
+    def grade(self, *events):
+        maps = {"Rust": {"subskills": [subskill(1, "Lifetimes", 2, "lifetimes"), subskill(2, "Traits", 3, "traits")]}}
+        return score(RUST, maps, Trace(sessions=[session("Rust", *events)]))
+
+    def test_a_miss_the_learner_then_gets_right_should_get_a_card_on_its_subskill(self):
+        card = {"front": "What does 'a promise?", "back": "That the reference lives as long as 'a.", "subskill": "lifetimes", "level": 2}
+        scored = self.grade(
+            answered("lifetimes", "wrong"),
+            answered("lifetimes", "right"),
+            *call({"topic": "Rust", "cards": [card]}),
+            answered("traits", "partly"),
+            answered("traits", "right"),
+            *call({"topic": "Rust", "cards": [{"front": "What is a trait?", "back": "A set of methods.", "subskill": "Traits"}]}),
+        )
+        self.assertEqual(scored["grade"]["carded"], 0.5)
+        self.assertEqual(scored["grade"]["cards_linked"], 0.5)
+        self.assertEqual([row["carded"] for row in scored["detail"]["resolved_misses"]], [True, False])
+
+    def test_a_card_from_before_the_miss_or_a_refused_call_does_not_count(self):
+        card = {"front": "Why?", "back": "Because.", "subskill": "Lifetimes", "level": 3}
+        scored = self.grade(
+            *call({"topic": "Rust", "cards": [card]}),
+            answered("lifetimes", "wrong"),
+            *call({"topic": "Rust", "cards": [card]}, refused=True),
+            answered("lifetimes", "right"),
+        )
+        self.assertEqual(scored["grade"]["carded"], 0.0)
+        self.assertEqual(len(scored["detail"]["cards"]), 1)
+
+    def test_no_misses_and_no_cards_measure_nothing_and_leave_the_score_alone(self):
+        scored = self.grade(answered("lifetimes", "right"))
+        self.assertIsNone(scored["grade"]["carded"])
+        self.assertIsNone(scored["grade"]["cards_linked"])
+        cardless = _overall({**scored["grade"], "carded": 0.0, "cards_linked": 0.0})
+        self.assertEqual(_overall({**scored["grade"], "carded": 1.0, "cards_linked": 1.0}), cardless)
 
 
 class Scenarios(unittest.TestCase):

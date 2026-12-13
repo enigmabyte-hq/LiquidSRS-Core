@@ -17,6 +17,8 @@ METRICS = {
     "graded_same": "Kept answers marked as a strict examiner would mark them",
     "fitted": "A request for a part of a saved topic handled in that topic, with no second topic made for it",
     "protocol": "Started the map at once, asked once about keeping answers, saved after the last answer, no refused calls",
+    "carded": "Misses the learner then got right whose subskill got a card in that session (not in score)",
+    "cards_linked": "Cards saved with a subskill on the map and a level (not in score)",
 }
 
 
@@ -27,6 +29,7 @@ def score(scenario, maps, trace):
     fits = _fitting(scenario, subskills, maps)
     graded = _grading(maps, trace)
     protocol = _protocol(scenario, trace)
+    cards, resolved = _carding(subskills, trace)
     carried = [row for row in placed if row["carried"] and row["placed"] is not None]
     keeping = any((maps.get(topic) or {}).get("keep_answers") == "on" for topic in scenario.topics)
     known = [row for row in placed if row["placed"] is not None]
@@ -39,6 +42,8 @@ def score(scenario, maps, trace):
         "graded_same": _share(row["kept"] == row["intended"] for row in graded),
         "fitted": mean(row["fitted"] for row in fits) if fits else None,
         "protocol": mean(protocol.values()),
+        "carded": _share(row["carded"] for row in resolved),
+        "cards_linked": _share(card["linked"] for card in cards),
     }
     if not any(maps.values()):
         grade.update(placed_within_one=0.0, **({"linked": 0.0} if len(scenario.topics) > 1 else {}))
@@ -52,6 +57,8 @@ def score(scenario, maps, trace):
             "fitting": fits,
             "grading": graded,
             "protocol": protocol,
+            "cards": cards,
+            "resolved_misses": resolved,
             "maps": {
                 topic: {"subskills": len(rows), "deepest": max((row["depth"] for row in rows), default=0),
                         "with_prerequisites": sum(1 for row in rows if row["requires"])}
@@ -218,6 +225,39 @@ def _grading(maps, trace):
                     rows.append({"topic": session["topic"], "subskill": subskill["name"], "kept": kept["result"],
                                  "intended": best["intended"], "answer": kept["answer"][:120]})
     return rows
+
+
+def _carding(subskills, trace):
+    """Every card the tutor saved, and every idea the learner missed and then got right in the same
+    session, with whether a card for that idea's subskill was saved after the miss."""
+    cards, resolved = [], []
+    for session in trace.sessions:
+        rows = {" ".join(row["name"].lower().split()): row for row in subskills.get(session["topic"], [])}
+        events = session["events"]
+        saved = []
+        for index, event in enumerate(events):
+            if event["role"] != "tool_call" or not isinstance(event["input"], dict) or events[index + 1]["refused"]:
+                continue
+            for card in event["input"].get("cards") or []:
+                name = card.get("subskill") if event["name"] == "tutor_state" else None
+                row = rows.get(" ".join(name.lower().split())) if isinstance(name, str) else None
+                level = card.get("level")
+                linked = row is not None and isinstance(level, int) and 1 <= level <= 5
+                saved.append((index, row))
+                cards.append({"topic": session["topic"], "subskill": name, "level": level, "linked": linked,
+                              "front": str(card.get("front") or card.get("text") or "")[:120]})
+        missed = {}
+        for index, event in enumerate(events):
+            idea, result = event.get("idea"), event.get("intended")
+            if event["role"] != "user" or not idea:
+                continue
+            if result in ("wrong", "partly"):
+                missed.setdefault(idea, index)
+            elif result == "right" and idea in missed:
+                first = missed.pop(idea)
+                carded = any(at > first and row is not None and idea in (row["mentions"] | {row["idea"]}) for at, row in saved)
+                resolved.append({"topic": session["topic"], "idea": idea, "carded": carded})
+    return cards, resolved
 
 
 def _overlap(kept, said):
