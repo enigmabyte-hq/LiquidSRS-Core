@@ -1,5 +1,6 @@
 pub mod archives;
 pub mod cards;
+pub mod deck_review;
 pub mod decks;
 pub mod feedback;
 #[cfg(feature = "oauth")]
