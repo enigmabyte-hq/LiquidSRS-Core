@@ -3,9 +3,9 @@ use laravel::http::StatusCode;
 use rmcp::handler::server::tool::{IntoCallToolResult, ToolCallContext};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ExtensionCapabilities, Icon, IconTheme,
-    Implementation, ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
-    ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ExtensionCapabilities,
+    GetPromptRequestParams, GetPromptResponse, Icon, IconTheme, Implementation, ListPromptsResult, ListResourcesResult,
+    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
@@ -13,11 +13,12 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::study_app;
+use super::{prompts, study_app};
 use crate::actions::cards::{self, NewCard};
 use crate::actions::deck_review::{self, MadeBy};
 use crate::actions::origins::{self, Maker};
 use crate::actions::reviews::{self, RequestId};
+use crate::actions::revisions::{self, Change};
 use crate::actions::tutor::{self, OtherTopics, Progress, Related};
 use crate::actions::{decks, feedback, study};
 use crate::models::{ApiToken, CardSource, Deck, User};
@@ -137,6 +138,7 @@ impl ServerHandler for Server {
         let capabilities = ServerCapabilities::builder()
             .enable_tools()
             .enable_resources()
+            .enable_prompts()
             .enable_extensions_with(extensions)
             .build();
 
@@ -150,6 +152,22 @@ impl ServerHandler for Server {
                     ]),
             )
             .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, ErrorData> {
+        Ok(ListPromptsResult::with_all_items(prompts::list()))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, ErrorData> {
+        Ok(prompts::get(&request.name, request.arguments.as_ref())?.into())
     }
 
     async fn list_resources(
@@ -347,6 +365,15 @@ struct ReviewDecks {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ReviseDecks {
+    /// Up to 100 changes, made in order. If one can't be made, none are.
+    changes: Vec<Change>,
+    #[serde(default)]
+    #[schemars(description = MODEL)]
+    model: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct TutorState {
     #[serde(default)]
     topic: Option<String>,
@@ -519,6 +546,22 @@ impl Server {
             "next_after": next_after,
             "instructions": "A card's `made` says what wrote its sides; an empty `model` means none was recorded. Review cards made by older or unknown models first. Follow the upgrade guide, group what you would change, and ask the learner before deleting or merging anything.",
         }))
+    }
+
+    #[tool(
+        description = "Clean up the learner's decks after review_decks: `edit` a card's sides, `move` cards to a deck, `delete` cards, `keep` cards you checked and left as they are, `rename_deck`, or `merge_decks`. Edited and moved cards keep their schedule and history, so prefer editing a card to deleting and recreating it. Show the learner the plan first, and only delete or merge with their yes. Send `keep` for cards you reviewed and left alone, so the next review can skip them.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn revise_decks(&self, Parameters(input): Parameters<ReviseDecks>) -> ToolResult {
+        revisions::check(&input.changes).map_err(invalid)?;
+        let maker = self.maker(input.model.as_deref()).await?;
+
+        output(revisions::apply(&self.user, input.changes, &maker).await?)
     }
 
     // TODO: bring back add_public_deck, pulling decks from the liquidsrs.com library. One learner
