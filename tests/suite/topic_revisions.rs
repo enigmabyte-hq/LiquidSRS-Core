@@ -88,7 +88,7 @@ async fn a_renamed_topic_keeps_its_map_and_its_deck(app: Application) {
 
     assert_eq!(
         result["structuredContent"],
-        json!({ "topics_renamed": 1, "topics_deleted": 0, "subskills_renamed": 0, "subskills_deleted": 0 })
+        json!({ "topics_renamed": 1, "topics_deleted": 0, "subskills_renamed": 0, "subskills_deleted": 0, "topics_moved": 0, "subskills_moved": 0 })
     );
     assert_eq!(read(&app, &token, "Rust").await["skill_map"], Value::Null);
     let renamed = read(&app, &token, "Rust language").await;
@@ -465,7 +465,7 @@ async fn renames_and_deletes_agree_with_a_model_of_the_tree(app: Application) {
         for (index, parent, level) in &shape {
             let parent = parent
                 .map(|parent| NAMES[parent].to_owned())
-                .filter(|parent| model.depth(parent) < 3);
+                .filter(|parent| model.depth(parent) < 4);
             model
                 .subskills
                 .insert(NAMES[*index].to_owned(), (parent.clone(), i16::from(*level)));

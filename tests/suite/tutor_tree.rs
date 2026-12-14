@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::common::{call, learner, refused, samples, try_call};
 
 const TARGET: u8 = 4;
-const DEEPEST: usize = 3;
+const DEEPEST: usize = 4;
 const NAMES: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
 
 fn subskill<'a>(map: &'a Value, name: &str) -> &'a Value {
@@ -206,6 +206,7 @@ async fn shapes_a_topic_cannot_take_are_refused_and_nothing_is_saved(app: Applic
             { "name": "One", "level": 1 },
             { "name": "Two", "level": 1, "parent": "One" },
             { "name": "Three", "level": 1, "parent": "Two" },
+            { "name": "Four", "level": 1, "parent": "Three" },
             { "name": "Other", "level": 1, "requires": ["Three"] },
         ]),
     )
@@ -214,8 +215,8 @@ async fn shapes_a_topic_cannot_take_are_refused_and_nothing_is_saved(app: Applic
 
     let cases = [
         (
-            json!([{ "name": "Four", "level": 1, "parent": "Three" }]),
-            "\"Four\" would be more than 3 levels deep",
+            json!([{ "name": "Five", "level": 1, "parent": "Four" }]),
+            "\"Five\" would be more than 4 levels deep",
         ),
         (
             json!([{ "name": "One", "level": 1, "parent": "One" }]),
@@ -254,8 +255,8 @@ async fn shapes_a_topic_cannot_take_are_refused_and_nothing_is_saved(app: Applic
             "need itself first",
         ),
         (
-            json!([{ "name": "New", "level": 5 }, { "name": "Other", "level": 5, "parent": "Three" }]),
-            "more than 3 levels deep",
+            json!([{ "name": "New", "level": 5 }, { "name": "Other", "level": 5, "parent": "Four" }]),
+            "more than 4 levels deep",
         ),
     ];
 

@@ -1,4 +1,4 @@
-//! Renaming and deleting a learner's topics and subskills over MCP, by name.
+//! Renaming, moving and deleting a learner's topics and subskills over MCP, by name.
 
 use laravel::db;
 use schemars::JsonSchema;
@@ -28,6 +28,18 @@ pub(crate) enum TopicChange {
     /// Deletes a subskill with its parts and their history. Its cards stay, unlinked. It
     /// can't be undone.
     DeleteSubskill { topic: String, subskill: String },
+    /// Moves a subskill with its parts, or with no `subskill` the whole topic as a subskill of its
+    /// name, under `under` in `to_topic` or to its top level. `to_topic` may be the same topic, or
+    /// a new one, which starts with this topic's areas and deck. Levels, history, answers and
+    /// cards move with it; prerequisites between topics are dropped.
+    Move {
+        topic: String,
+        #[serde(default)]
+        subskill: Option<String>,
+        to_topic: String,
+        #[serde(default)]
+        under: Option<String>,
+    },
 }
 
 /// How many topics and subskills the changes touched.
@@ -38,6 +50,9 @@ pub(crate) struct RevisedTopics {
     pub subskills_renamed: usize,
     /// Counting the parts that went with them.
     pub subskills_deleted: usize,
+    pub topics_moved: usize,
+    /// Counting the parts that went with them.
+    pub subskills_moved: usize,
 }
 
 /// Says what is wrong with the first change that can't be made, before anything is read.
@@ -56,6 +71,16 @@ pub(crate) fn check(changes: &[TopicChange]) -> Result<(), String> {
                 name: new,
             } => name(topic).and(name(subskill)).and(name(new)).err(),
             TopicChange::DeleteSubskill { topic, subskill } => name(topic).and(name(subskill)).err(),
+            TopicChange::Move {
+                topic,
+                subskill,
+                to_topic,
+                under,
+            } => name(topic)
+                .and(subskill.as_deref().map_or(Ok(()), |subskill| name(subskill).map(drop)))
+                .and(name(to_topic))
+                .and(under.as_deref().map_or(Ok(()), |under| name(under).map(drop)))
+                .err(),
         };
         if let Some(problem) = problem {
             return Err(format!("Change {number} must {problem}."));
@@ -112,6 +137,32 @@ pub(crate) async fn apply(user: &User, changes: Vec<TopicChange>) -> laravel::Re
                     let row = existing_subskill(user, &topic, &subskill).await?.map_err(at)?;
                     let deleted = tutor::delete_subskill(user, row.id).await?.unwrap_or_default();
                     revised.subskills_deleted = revised.subskills_deleted.saturating_add(deleted);
+                }
+                TopicChange::Move {
+                    topic,
+                    subskill,
+                    to_topic,
+                    under,
+                } => {
+                    let to = name(&to_topic).map_err(at)?;
+                    let under = under.as_deref().map(name).transpose().map_err(at)?;
+                    match subskill {
+                        Some(subskill) => {
+                            let row = existing_subskill(user, &topic, &subskill).await?.map_err(at)?;
+                            let moved = tutor::move_subskill(user, row.id, &to, under.as_ref())
+                                .await
+                                .map_err(named)?
+                                .unwrap_or_default();
+                            revised.subskills_moved = revised.subskills_moved.saturating_add(moved);
+                        }
+                        None => {
+                            let skill_map = existing(user, &topic).await?.map_err(at)?;
+                            tutor::move_topic(user, skill_map.id, &to, under.as_ref())
+                                .await
+                                .map_err(named)?;
+                            revised.topics_moved = revised.topics_moved.saturating_add(1);
+                        }
+                    }
                 }
             }
         }

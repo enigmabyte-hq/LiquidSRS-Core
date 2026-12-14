@@ -115,14 +115,15 @@ pub async fn choose(user: &User, keep: bool) -> laravel::Result<AnswerKeeping> {
     Ok(AnswerKeeping::Off)
 }
 
-/// Keeps the answers a save sent, and of each subskill only the latest.
+/// Keeps the answers a save sent, and of each subskill only the latest. Returns how many were
+/// kept on each subskill.
 pub(super) async fn keep(
     user: &User,
     skill_map: &SkillMap,
     rows: &HashMap<String, Subskill>,
     reported: &[SubskillEntry],
-) -> laravel::Result<usize> {
-    let mut kept: usize = 0;
+) -> laravel::Result<HashMap<u64, usize>> {
+    let mut kept: HashMap<u64, usize> = HashMap::new();
 
     for entry in reported {
         let Some(row) = rows.get(&name_key(&entry.name)) else {
@@ -141,7 +142,8 @@ pub(super) async fn keep(
             })
             .await?;
 
-            kept = kept.saturating_add(1);
+            let count = kept.entry(row.id).or_default();
+            *count = count.saturating_add(1);
         }
 
         if !entry.answers.is_empty() {

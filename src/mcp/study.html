@@ -265,12 +265,14 @@ h2 { font-size: 26px; line-height: 1.2; }
 .ring.full .fg { stroke: var(--easy); }
 .tree li { position: relative; }
 .tree li:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 8px; }
-.tree li.d2, .tree li.d3 { border-top: 0; padding-top: 8px; }
+.tree li.d2, .tree li.d3, .tree li.d4 { border-top: 0; padding-top: 8px; }
 .tree li.d2 { padding-left: 44px; }
 .tree li.d3 { padding-left: 72px; }
+.tree li.d4 { padding-left: 100px; }
 .tree li.parent { padding-bottom: 8px; }
 .rail { position: absolute; top: 0; bottom: 0; left: 25px; width: 0; border-left: 1.5px solid var(--line-strong); pointer-events: none; }
 .rail.r2 { left: 53px; }
+.rail.r3 { left: 81px; }
 .rail.tick::after { content: ""; position: absolute; left: 0; top: 18px; width: 13px; border-top: 1.5px solid var(--line-strong); }
 .rail.end { bottom: auto; width: 13px; height: 19.5px; border-bottom: 1.5px solid var(--line-strong); border-bottom-left-radius: 8px; }
 .rail.down { top: 36px; }
@@ -862,7 +864,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
     // ---- Skill tree ------------------------------------------------------------------------
 
     let lastMap = null;
-    const mapView = { topic: null, mode: "tree", closed: new Set(), at: null, picked: null, refocus: null };
+    const mapView = { topic: null, mode: "tree", closed: new Set(), at: null, picked: null, refocus: null, full: false };
 
     const svgEl = (tag, attrs, children) => {
         const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -955,12 +957,15 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             const isLast = (other) => { const among = tree.partsOf(byId.get(other.parent_id) || {}); return among[among.length - 1] === other; };
             const parent = byId.get(s.parent_id);
             const open = hasParts && !mapView.closed.has(s.id);
-            const depth = Math.min(s.depth || 1, 3);
+            const depth = Math.min(s.depth || 1, 4);
+            const above = [];
+            for (let at = parent; at; at = byId.get(at.parent_id)) above.unshift(at);
+            const column = (n) => (n > 1 ? `r${n} ` : "");
             const rails = [
-                // The line of the subskill two levels up carries on past this row while it has more parts below.
-                depth === 3 && parent && !isLast(parent) ? el("i", { class: "rail", "aria-hidden": "true" }) : null,
-                depth > 1 ? el("i", { class: `rail ${depth === 3 ? "r2 " : ""}${isLast(s) ? "end" : "tick"}`, "aria-hidden": "true" }) : null,
-                open && depth < 3 ? el("i", { class: `rail down${depth === 2 ? " r2" : ""}`, "aria-hidden": "true" }) : null,
+                // The line of each subskill further up carries on past this row while it has more parts below.
+                ...above.slice(1).map((at, index) => (isLast(at) ? null : el("i", { class: `rail ${column(index + 1)}`.trim(), "aria-hidden": "true" }))),
+                depth > 1 ? el("i", { class: `rail ${column(depth - 1)}${isLast(s) ? "end" : "tick"}`, "aria-hidden": "true" }) : null,
+                open && depth < 4 ? el("i", { class: `rail down${depth > 1 ? ` r${depth}` : ""}`, "aria-hidden": "true" }) : null,
             ];
             return el("li", {
                 class: `d${depth}${open ? " parent" : ""}`,
@@ -1280,6 +1285,52 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         ]);
     };
 
+    // What a save changed, one row per subskill, with the rest of the map left out.
+    const MOST_CHANGES_SHOWN = 5;
+    const changesPanel = (data, tree) => {
+        // A subskill with parts moves because one of its parts did, and that part's row says how.
+        const above = new Set();
+        for (const change of data.changed) {
+            for (let at = tree.byId.get((tree.byId.get(change.id) || {}).parent_id); at; at = tree.byId.get(at.parent_id)) above.add(at.id);
+        }
+        const changed = data.changed.filter((change) => !above.has(change.id));
+        const mastered = new Set(Array.isArray(data.newly_mastered) ? data.newly_mastered : []);
+        const words = (change) => [
+            change.from === null || change.from === undefined
+                ? `Added at level ${change.level}`
+                : change.from !== change.level ? `Level ${change.level}, ${change.level > change.from ? "up" : "down"} from ${change.from}` : null,
+            change.cards_created ? `${plural(change.cards_created, "new card")}` : null,
+            change.answers_saved ? `${plural(change.answers_saved, "answer")} kept` : null,
+        ].filter(Boolean);
+        const row = (change) => {
+            const s = tree.byId.get(change.id) || { level: change.level };
+            const hasParts = tree.partsOf(s).length > 0;
+            return el("li", { "data-changed": change.id }, [
+                levelRing(tree.share(s), change.level >= tree.target),
+                el("div", { class: "grow" }, [
+                    el("div", { class: "title" }, [
+                        el("span", { text: change.name }),
+                        mastered.has(change.name) ? el("span", { class: "pill", text: "At your target" }) : null,
+                    ]),
+                    el("div", { class: "meta" }, words(change).map((text) => el("span", { text }))),
+                ]),
+                hasParts
+                    ? el("div", { class: "gauge" }, el("b", { text: `${Math.round(tree.share(s) * 100)}%` }))
+                    : el("div", { class: "gauge" }, [levelGauge(change.level, tree.target, s.diagnosed_level), el("b", { text: `${change.level}/5` })]),
+            ]);
+        };
+        const more = changed.length - MOST_CHANGES_SHOWN;
+        return el("section", { class: "panel changes" }, [
+            el("header", {}, ["Just saved", changed.length ? el("span", { class: "count", text: plural(changed.length, "subskill") }) : null]),
+            changed.length
+                ? el("ul", { class: "list skills" }, [
+                    ...changed.slice(0, MOST_CHANGES_SHOWN).map(row),
+                    more > 0 ? el("li", { class: "more" }, el("div", { class: "meta", text: `and ${more} more, in the full map` })) : null,
+                ])
+                : el("div", { class: "empty", text: "Saved. No levels changed." }),
+        ]);
+    };
+
     const showSkillMap = (data) => {
         const map = data.skill_map;
         if (!map) {
@@ -1296,6 +1347,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             );
         }
         screen = "skill-map";
+        if (lastMap !== data) mapView.full = false;
         lastMap = data;
         if (mapView.topic !== map.topic) Object.assign(mapView, { topic: map.topic, mode: "tree", closed: new Set(), at: null });
         const subskills = Array.isArray(data.subskills) ? data.subskills : [];
@@ -1308,13 +1360,18 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         const back = { name: "tutor_state", args: { topic: map.topic } };
         const tree = skillTreeOf(subskills, target, data.next);
         const mode = subskills.length > 1 ? mapView.mode : "tree";
+        // A save leads with what it changed; the whole map is a click away. A read shows it all.
+        const saved = Array.isArray(data.changed);
+        const full = !saved || mapView.full;
+        const nextUp = tree.byId.get(data.next);
 
         const overview = el("section", { class: "panel overview" }, [
             el("span", { class: "big" }, [String(overall), el("small", { text: "%" })]),
             el("div", { class: "meter", "aria-hidden": "true" }, el("i", { style: `width:${overall}%` })),
             el("div", { class: "meta" }, [
                 el("span", { text: `${mastered} of ${plural(rated.length, "subskill")} at your target, ${target}/5` }),
-                areas.length ? el("span", { text: `Part of ${areas.join(", ")}` }) : null,
+                areas.length && full ? el("span", { text: `Part of ${areas.join(", ")}` }) : null,
+                nextUp && !full ? el("span", { text: `Next: ${nextUp.name}` }) : null,
                 data.complete || (rated.length && mastered === rated.length) ? el("span", { class: "pill", text: "Complete" }) : null,
             ]),
         ]);
@@ -1361,20 +1418,28 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             ])
             : null;
 
+        const allTopics = el("button", { class: "btn quiet", type: "button", text: "All topics", onclick: () => switchTo("tutor_state", {}) });
+        const showAll = (open) => () => { mapView.full = open; mapView.refocus = "full"; showSkillMap(lastMap); };
+        const disclosure = saved && subskills.length
+            ? el("button", { class: "btn quiet", type: "button", "data-full": "", "aria-expanded": String(full), text: full ? "Show less" : "Show full map", onclick: showAll(!full) })
+            : null;
+
         render(
             masthead(map.topic, "Tutor"),
             overview,
             data.keep_answers === "ask" ? answersPanel(data, map.topic) : null,
-            list,
-            subskills.length ? legend : null,
-            data.keep_answers === "ask" ? null : answersPanel(data, map.topic),
-            relatedPanel,
-            el("div", { class: "row" }, el("button", { class: "btn quiet", type: "button", text: "All topics", onclick: () => switchTo("tutor_state", {}) })),
+            saved ? changesPanel(data, tree) : null,
+            disclosure ? el("div", { class: "row" }, [disclosure, full ? null : allTopics]) : null,
+            full ? list : null,
+            full && subskills.length ? legend : null,
+            full && data.keep_answers !== "ask" ? answersPanel(data, map.topic) : null,
+            full ? relatedPanel : null,
+            full || !disclosure ? el("div", { class: "row" }, allTopics) : null,
             ...footer(),
         );
 
         if (mapView.refocus) {
-            const selector = mapView.refocus === "mode" ? `.seg [data-mode="${mode}"]` : `[data-subskill="${mapView.at}"]`;
+            const selector = mapView.refocus === "mode" ? `.seg [data-mode="${mode}"]` : mapView.refocus === "full" ? "[data-full]" : `[data-subskill="${mapView.at}"]`;
             const focused = root.querySelector(selector);
             mapView.refocus = null;
             if (focused) focused.focus();
