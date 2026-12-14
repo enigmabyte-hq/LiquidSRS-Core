@@ -162,6 +162,28 @@ async fn the_longest_streak_outlasts_a_break(app: Application) {
     assert_eq!(got["studied_today"], true);
 }
 
+/// A review dated after today, from an archive or a clock that was ahead, doesn't hide the streak
+/// that runs up to today.
+#[laravel::test]
+async fn reviews_after_today_leave_the_current_streak_alone(app: Application) {
+    let (user, token) = learner().await;
+    let card_id = card(&app, &token).await;
+
+    for day in ["2030-03-02", "2030-03-03", "2030-03-05"] {
+        app.travel_to(at(&format!("{day}T12:00:00Z")));
+        review(&app, &token, card_id).await;
+    }
+    app.travel_to(at("2030-03-03T18:00:00Z"));
+
+    let got = database_scope::within(Some(&user), async || study::summary(&user, None).await)
+        .await
+        .unwrap();
+
+    assert_eq!(got.streak_days, 2);
+    assert!(got.studied_today);
+    assert_eq!(got.longest_streak_days, 2);
+}
+
 #[laravel::test]
 async fn an_unknown_time_zone_is_refused(app: Application) {
     let (user, token) = learner().await;
