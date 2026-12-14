@@ -6,7 +6,7 @@ use crate::config::feedback::Feedback;
 use crate::http::middleware::{add_security_headers, restrict_database_access};
 use crate::routes;
 use crate::support::limits::LearnerLimits;
-use crate::support::{accounts, credentials};
+use crate::support::{accounts, credentials, storage};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -38,6 +38,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_services(|app| {
             app.singleton(async |_| Ok(accounts::Users));
             app.singleton(async |_| Ok(LearnerLimits::from_settings()));
+            app.singleton(async |_| Ok(storage::Measured::default()));
         })
         .with_routing(|routing, _| {
             routing

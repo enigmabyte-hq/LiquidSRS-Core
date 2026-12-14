@@ -18,7 +18,7 @@ use crate::models::{
 };
 use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
-use crate::support::{counts, limits};
+use crate::support::{counts, limits, storage};
 
 mod answers;
 mod edits;
@@ -453,6 +453,8 @@ pub async fn save(user: &User, checked: CheckedProgress) -> laravel::Result<Save
 /// What the learner's topics hold is counted once the save is written, because notes that were
 /// sent replace the ones kept and notes that were left out stay.
 async fn check_room(user: &User) -> laravel::Result<()> {
+    storage::check_room(user.id).await?;
+
     let Some(most) = limits::of(user.id).await?.most_tutor_bytes_per_learner else {
         return Ok(());
     };

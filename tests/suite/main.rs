@@ -33,6 +33,7 @@ mod reviews;
 mod revisions;
 mod rounds;
 mod row_level_security;
+mod storage;
 mod storage_limits;
 mod streaks;
 mod sync;

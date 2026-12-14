@@ -9,7 +9,7 @@ use crate::actions::archives;
 use crate::actions::origins::{self, Maker};
 use crate::actions::refusals::{Limit, over, refuse};
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, User};
-use crate::support::{cloze, counts, limits};
+use crate::support::{cloze, counts, limits, storage};
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 pub struct NewCard {
@@ -179,6 +179,10 @@ async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
 /// lowered, can still change what they have without growing it.
 pub(crate) async fn check_room_for(user_id: u64, making: u64, adding: u64) -> laravel::Result<()> {
     let limits = limits::of(user_id).await?;
+
+    if making > 0 || adding > 0 {
+        storage::check_room(user_id).await?;
+    }
 
     if let Some(most) = limits
         .most_cards_per_learner

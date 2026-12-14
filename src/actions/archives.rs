@@ -22,7 +22,7 @@ use crate::actions::refusals::{Limit, over, refuse};
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, DeletedRecord, Review, User};
 use crate::support::names::Name;
 use crate::support::scheduling::{self, Grade, Memory};
-use crate::support::{cloze, counts, limits};
+use crate::support::{cloze, counts, limits, storage};
 
 /// The archive format this version writes and reads.
 pub const FORMAT: u32 = 1;
@@ -323,6 +323,7 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
 
     db::transaction(async |_| {
         counts::hold(user.id).await?;
+        storage::check_room(user.id).await?;
 
         let mut imported = Imported::default();
         let mut gone: HashSet<Uuid> = DeletedRecord::query()

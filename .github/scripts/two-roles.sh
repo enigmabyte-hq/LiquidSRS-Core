@@ -21,6 +21,7 @@ export APP_ENV=production APP_URL="$base" LOG_CHANNEL=stderr LOG_LEVEL=warning
 export APP_KEY="base64:$(head -c 32 /dev/urandom | base64)"
 export MOST_MCP_CALLS_PER_MINUTE=120
 export SESSION_DRIVER=database CACHE_STORE=database QUEUE_CONNECTION=database
+export MOST_STORAGE_BYTES_PER_LEARNER=50000000
 
 DATABASE_URL="$OWNER_URL/$database" cargo run --locked --quiet --features oauth -- migrate --force
 
