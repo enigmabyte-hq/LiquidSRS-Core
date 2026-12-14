@@ -69,6 +69,13 @@ fn rust_map() -> Value {
 #[laravel::test]
 async fn a_renamed_topic_keeps_its_map_and_its_deck(app: Application) {
     let (user, token) = learner().await;
+    call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Spanish", "cards": [{ "front": "uno", "back": "one" }] }),
+    )
+    .await;
     let saved = save(&app, &token, "Rust", rust_map()).await;
     let deck_id = saved["skill_map"]["deck_id"].as_u64().unwrap();
 
@@ -99,8 +106,12 @@ async fn a_renamed_topic_keeps_its_map_and_its_deck(app: Application) {
         "its cards still go in the same deck"
     );
     assert_eq!(
-        Card::query().filter(Card::user_id.eq(user.id)).count().await.unwrap(),
+        Card::query().filter(Card::deck_id.eq(deck_id)).count().await.unwrap(),
         3
+    );
+    assert_eq!(
+        Card::query().filter(Card::user_id.eq(user.id)).count().await.unwrap(),
+        4
     );
 }
 

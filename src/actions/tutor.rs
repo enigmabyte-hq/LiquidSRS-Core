@@ -598,9 +598,10 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
     let mut created = HashSet::new();
 
     if !progress.cards.is_empty() {
-        // A renamed topic, or its renamed deck, keeps the deck it has.
+        // A renamed topic, or its renamed deck, keeps the deck it has. The topic's own deck is the
+        // learner's, by its foreign key.
         let linked = match skill_map.deck_id {
-            Some(deck_id) => Deck::first_where(Deck::id.eq(deck_id) & Deck::user_id.eq(user.id)).await?,
+            Some(deck_id) => Deck::find(deck_id).await?,
             None => None,
         };
         let deck = match linked {
