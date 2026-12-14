@@ -20,6 +20,7 @@ mod library;
 mod limits;
 mod mcp;
 mod mcp_apps;
+mod mcp_calls;
 mod names;
 mod nothing_sent;
 mod oauth;
