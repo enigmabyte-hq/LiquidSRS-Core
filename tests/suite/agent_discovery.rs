@@ -81,7 +81,7 @@ async fn every_link_for_agents_starts_at_the_configured_address(app: Application
     let card = app.get("/.well-known/mcp/server-card.json").await;
     assert_eq!(card.json()["transport"]["endpoint"], mcp);
 
-    let resource = app.get("/.well-known/oauth-protected-resource").await;
+    let resource = app.get("/.well-known/oauth-protected-resource/mcp").await;
     resource.assert_ok();
     assert_eq!(resource.json()["resource"], mcp);
     assert_eq!(resource.json()["bearer_methods_supported"], json!(["header"]));
@@ -174,7 +174,7 @@ async fn the_oauth_server_is_advertised_only_with_its_feature(app: Application) 
 
 /// Each address the MCP server answers at has metadata naming that address, and a request there
 /// without a token is pointed at it, so a client that checks the resource against what it dialed
-/// accepts it.
+/// accepts it. The metadata at the root names the site, as RFC 9728 builds that address from it.
 #[laravel::test]
 async fn each_mcp_address_names_itself_as_the_resource(app: Application) {
     let base = laravel::config().app.url.trim_end_matches('/').to_owned();
@@ -196,5 +196,5 @@ async fn each_mcp_address_names_itself_as_the_resource(app: Application) {
     }
 
     let root = app.get("/.well-known/oauth-protected-resource").await;
-    assert_eq!(root.json()["resource"], format!("{base}/mcp"));
+    assert_eq!(root.json()["resource"], base);
 }
