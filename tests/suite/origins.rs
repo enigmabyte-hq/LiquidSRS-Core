@@ -1,9 +1,7 @@
 //! Each card and subskill keeps what made it: the Core version and commit that saved it, and the
 //! model and client an assistant reported, so a later review can tell what to look at again.
 
-mod common;
-
-#[path = "../build/commit.rs"]
+#[path = "../../build/commit.rs"]
 mod commit;
 
 use std::collections::HashMap;
@@ -21,7 +19,7 @@ use laravel::testing::prelude::*;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const COMMIT: &str = env!("LIQUIDSRS_COMMIT");

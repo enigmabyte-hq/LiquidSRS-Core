@@ -1,14 +1,12 @@
 //! Every MCP tool that reads cards or study progress can be limited to one deck by name.
 
-mod common;
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const DECKS: [&str; 3] = ["Spanish", "Chemistry", "Rust"];
 
