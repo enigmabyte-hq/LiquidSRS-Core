@@ -11,6 +11,7 @@ pub(crate) mod origins;
 pub mod public_decks;
 pub mod refusals;
 pub mod reviews;
+pub(crate) mod revisions;
 pub mod study;
 pub mod sync;
 pub mod tokens;

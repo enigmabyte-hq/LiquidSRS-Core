@@ -7,9 +7,9 @@ use sha2::{Digest, Sha256};
 
 use crate::support::agents::{self, MCP_PATH, PROTECTED_RESOURCE, base_url};
 
-const TUTOR_SKILL: &str = include_str!("../../../skills/liquidsrs-tutor/SKILL.md");
+use crate::mcp::{DECK_REVIEW_SKILL, TUTOR_SKILL};
 
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 10] = [
     "create_cards",
     "list_decks",
     "get_due_cards",
@@ -19,6 +19,8 @@ const TOOLS: [&str; 8] = [
     // TODO: "add_public_deck", off in core for now.
     "study_summary",
     "tutor_state",
+    "review_decks",
+    "revise_decks",
 ];
 
 fn text(content_type: &'static str, body: String) -> Response {
@@ -52,23 +54,40 @@ pub async fn server_card() -> Response {
 
 pub async fn skills() -> Response {
     let base = base_url();
-    let digest = hex::encode(Sha256::digest(TUTOR_SKILL.as_bytes()));
+    let skill = |name: &str, description: &str, body: &str| {
+        json!({
+            "name": name,
+            "type": "skill-md",
+            "description": description,
+            "url": format!("{base}/.well-known/agent-skills/{name}/SKILL.md"),
+            "digest": format!("sha256:{}", hex::encode(Sha256::digest(body.as_bytes()))),
+        })
+    };
 
     Json(json!({
         "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
-        "skills": [{
-            "name": "liquidsrs-tutor",
-            "type": "skill-md",
-            "description": "Socratic tutoring to mastery that saves its skill map in LiquidSRS and turns what the learner learns into flashcards.",
-            "url": format!("{base}/.well-known/agent-skills/liquidsrs-tutor/SKILL.md"),
-            "digest": format!("sha256:{digest}"),
-        }],
+        "skills": [
+            skill(
+                "liquidsrs-tutor",
+                "Socratic tutoring to mastery that saves its skill map in LiquidSRS and turns what the learner learns into flashcards.",
+                TUTOR_SKILL,
+            ),
+            skill(
+                "liquidsrs-deck-review",
+                "Review and clean up a learner's LiquidSRS decks, and bring cards made by older models up to date.",
+                DECK_REVIEW_SKILL,
+            ),
+        ],
     }))
     .into_response()
 }
 
 pub async fn tutor_skill() -> Response {
     text("text/markdown; charset=utf-8", TUTOR_SKILL.to_owned())
+}
+
+pub async fn deck_review_skill() -> Response {
+    text("text/markdown; charset=utf-8", DECK_REVIEW_SKILL.to_owned())
 }
 
 pub async fn api_catalog() -> Response {

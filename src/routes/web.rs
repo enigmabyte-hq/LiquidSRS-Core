@@ -15,6 +15,10 @@ pub fn routes(route: &mut Router) {
         agent_discovery::tutor_skill,
     );
     route.get(
+        "/.well-known/agent-skills/liquidsrs-deck-review/SKILL.md",
+        agent_discovery::deck_review_skill,
+    );
+    route.get(
         "/.well-known/oauth-protected-resource",
         agent_discovery::protected_resource,
     );

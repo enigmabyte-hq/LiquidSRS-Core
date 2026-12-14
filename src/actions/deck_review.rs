@@ -228,6 +228,18 @@ pub async fn origins(user: &User, filter: Filter<'_>) -> laravel::Result<Vec<Ori
 
 /// A page of the learner's cards, oldest first, after the card `after`.
 pub async fn cards(user: &User, filter: Filter<'_>, after: u64, limit: u64) -> laravel::Result<Vec<ReviewCard>> {
+    rows(user, filter, after, limit, 0).await
+}
+
+/// One of the learner's cards with what made it and the latest review of it, or `None` for a card
+/// that isn't theirs.
+pub async fn card(user: &User, card_id: u64) -> laravel::Result<Option<ReviewCard>> {
+    let only = i64::try_from(card_id).unwrap_or(i64::MAX);
+
+    Ok(rows(user, Filter::default(), 0, 1, only).await?.into_iter().next())
+}
+
+async fn rows(user: &User, filter: Filter<'_>, after: u64, limit: u64, only: i64) -> laravel::Result<Vec<ReviewCard>> {
     let user_id = user.id;
     let (deck_id, mode, model) = parameters(filter);
     let after = i64::try_from(after).unwrap_or(i64::MAX);
@@ -249,6 +261,7 @@ pub async fn cards(user: &User, filter: Filter<'_>, after: u64, limit: u64) -> l
          LEFT JOIN origins ON origins.id = cards.origin_id
          LEFT JOIN origins AS reviewed ON reviewed.id = cards.reviewed_origin_id
          WHERE cards.user_id = {user_id} AND cards.id > {after}
+           AND ({only} = 0 OR cards.id = {only})
            AND ({deck_id} = 0 OR cards.deck_id = {deck_id})
            AND ({mode} = 0
                 OR ({mode} = 1 AND origins.model = {model})

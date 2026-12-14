@@ -51,7 +51,7 @@ async fn requests_without_a_valid_token_are_rejected(app: Application) {
 }
 
 #[laravel::test]
-async fn the_server_initializes_and_lists_its_nine_tools(app: Application) -> laravel::Result<()> {
+async fn the_server_initializes_and_lists_its_ten_tools(app: Application) -> laravel::Result<()> {
     let (_, token) = learner().await?;
 
     let initialized = rpc(
@@ -101,6 +101,7 @@ async fn the_server_initializes_and_lists_its_nine_tools(app: Application) -> la
             "list_decks",
             "record_reviews",
             "review_decks",
+            "revise_decks",
             "search_cards",
             "send_feedback",
             "study_summary",
@@ -483,6 +484,43 @@ async fn a_reverse_card_without_a_back_is_refused(app: Application) -> laravel::
             .unwrap()
             .contains("Make it a basic card instead.")
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_skills_are_served_as_prompts(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+
+    let listed = rpc(&app, &token, "prompts/list", json!({})).await;
+    let names: Vec<&str> = listed["result"]["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|prompt| prompt["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["liquidsrs-tutor", "liquidsrs-deck-review"]);
+
+    let review = rpc(
+        &app,
+        &token,
+        "prompts/get",
+        json!({ "name": "liquidsrs-deck-review", "arguments": { "focus": "claude-haiku-5" } }),
+    )
+    .await;
+    let text = review["result"]["messages"][0]["content"]["text"].as_str().unwrap();
+    assert!(text.starts_with("# LiquidSRS Deck Review"), "{text}");
+    assert!(text.ends_with("focus: claude-haiku-5"), "{text}");
+
+    let tutor = rpc(&app, &token, "prompts/get", json!({ "name": "liquidsrs-tutor" })).await;
+    let text = tutor["result"]["messages"][0]["content"]["text"].as_str().unwrap();
+    assert!(
+        text.contains("Jane Street") && !text.contains("\n---\n\ntopic:"),
+        "the notice stays with the skill"
+    );
+
+    let unknown = rpc(&app, &token, "prompts/get", json!({ "name": "nothing" })).await;
+    assert!(unknown["error"].is_object());
 
     Ok(())
 }

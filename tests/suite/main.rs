@@ -28,6 +28,7 @@ mod query_time;
 mod refused_calls;
 mod review_retries;
 mod reviews;
+mod revisions;
 mod rounds;
 mod row_level_security;
 mod storage_limits;
