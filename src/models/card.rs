@@ -51,6 +51,9 @@ pub struct Card {
     /// Stays the same wherever the card is imported.
     #[default]
     pub uid: Uuid,
+    /// The [`Origin`](crate::models::Origin) that wrote the card's current sides.
+    #[serde(skip)]
+    pub origin_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

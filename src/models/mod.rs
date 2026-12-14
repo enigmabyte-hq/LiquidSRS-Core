@@ -4,6 +4,7 @@ mod deck;
 mod feedback;
 #[cfg(feature = "oauth")]
 mod oauth;
+mod origin;
 mod public_deck;
 mod skill_map;
 mod sync;
@@ -15,6 +16,7 @@ pub use deck::{Deck, DeckFactory};
 pub use feedback::Feedback;
 #[cfg(feature = "oauth")]
 pub use oauth::{LoginCode, OAuthClient, OAuthCode, OAuthRefreshToken};
+pub use origin::Origin;
 pub use public_deck::{PublicDeck, PublicDeckCard};
 pub use skill_map::{
     AnswerEntry, AnswerResult, Concept, LearnerChoice, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillAnswer,
