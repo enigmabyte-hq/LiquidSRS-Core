@@ -124,7 +124,7 @@ async fn each_learner_gets_exactly_their_calls_each_minute(app: Application) {
                 made += u64::from(answered(&app, &token).await);
             }
 
-            assert_eq!(made, tried.min(most), "{tried} tried with {most} allowed");
+            assert_eq!(made, tried.min(most));
             app.travel(1.minute());
         }
     }
