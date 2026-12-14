@@ -10,6 +10,7 @@ mod cards;
 mod checked_progress;
 mod common;
 mod constraints;
+mod deck_review;
 mod deck_scope;
 mod editing;
 mod feedback;

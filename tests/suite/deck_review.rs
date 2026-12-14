@@ -1,8 +1,6 @@
 //! Reviewing a learner's decks: what made each card, which cards look worth a second look, and
 //! the part of the upgrade guide newer than the oldest card.
 
-mod common;
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use app::actions::deck_review::{self, Filter, MadeBy};
@@ -15,7 +13,7 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, samples, try_call};
+use crate::common::{call, learner, samples, try_call};
 
 fn numbers(version: &str) -> Vec<u64> {
     version.split('.').map(|part| part.parse().unwrap()).collect()
