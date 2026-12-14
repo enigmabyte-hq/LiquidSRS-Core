@@ -15,7 +15,8 @@ use serde_json::json;
 
 use super::study_app;
 use crate::actions::cards::{self, NewCard};
-use crate::actions::origins::Maker;
+use crate::actions::deck_review::{self, MadeBy};
+use crate::actions::origins::{self, Maker};
 use crate::actions::reviews::{self, RequestId};
 use crate::actions::tutor::{self, OtherTopics, Progress, Related};
 use crate::actions::{decks, feedback, study};
@@ -26,6 +27,7 @@ use crate::support::scheduling::Grade;
 
 const MOST_CARDS_PER_CALL: usize = 100;
 const DEFAULT_BATCH: u64 = 10;
+const REVIEW_PAGE: u64 = 50;
 
 const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app. Use create_cards to save \
 what they are learning, get_due_cards to quiz them one card at a time (show the question, wait for their \
@@ -321,6 +323,21 @@ struct SearchCards {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ReviewDecks {
+    #[serde(default)]
+    deck: Option<String>,
+    /// Only cards made by this full model id, or `unknown` for cards with no recorded model.
+    #[serde(default)]
+    model: Option<String>,
+    /// The `next_after` of the previous page.
+    #[serde(default)]
+    after: Option<u64>,
+    /// How many cards per page, up to 100. 50 when left out.
+    #[serde(default)]
+    limit: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct TutorState {
     #[serde(default)]
     topic: Option<String>,
@@ -451,6 +468,48 @@ impl Server {
         let cards = cards::search(&self.user, &input.query, deck.as_ref(), limit).await?;
 
         output(json!({ "cards": cards }))
+    }
+
+    #[tool(
+        description = "Review the learner's cards to clean them up or bring them up to date. Returns which Core version and model made the cards of each deck, the upgrade guide for every release since the oldest of them, duplicates, leeches and long cards, and a page of cards with their stamps and history. Pass `model` to look only at what one model made, such as an older or weaker one, or `unknown`. Show the learner what you would change and why before changing anything.",
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn review_decks(&self, Parameters(input): Parameters<ReviewDecks>) -> ToolResult {
+        let deck = match &input.deck {
+            Some(name) => Some(find_deck(&self.user, name).await?),
+            None => None,
+        };
+        let made_by = input.model.as_deref().map(MadeBy::parse);
+        let filter = deck_review::Filter {
+            deck: deck.as_ref(),
+            made_by: made_by.as_ref(),
+        };
+        let limit = input
+            .limit
+            .unwrap_or(REVIEW_PAGE)
+            .clamp(1, deck_review::MOST_CARDS_PER_PAGE);
+        let cards = deck_review::cards(&self.user, filter, input.after.unwrap_or(0), limit).await?;
+        let next_after = (cards.len() as u64 == limit)
+            .then(|| cards.last().map(|card| card.id))
+            .flatten();
+
+        if input.after.is_some() {
+            return output(json!({ "cards": cards, "next_after": next_after }));
+        }
+
+        let origins = deck_review::origins(&self.user, filter).await?;
+        let oldest = deck_review::oldest_version(&origins);
+
+        output(json!({
+            "core_version": origins::CORE_VERSION,
+            "core_commit": origins::CORE_COMMIT,
+            "origins": origins,
+            "upgrade_guide": deck_review::upgrade_guide(oldest.as_deref()),
+            "findings": deck_review::findings(&self.user, filter).await?,
+            "cards": cards,
+            "next_after": next_after,
+            "instructions": "A card's `made` says what wrote its sides; an empty `model` means none was recorded. Review cards made by older or unknown models first. Follow the upgrade guide, group what you would change, and ask the learner before deleting or merging anything.",
+        }))
     }
 
     // TODO: bring back add_public_deck, pulling decks from the liquidsrs.com library. One learner
