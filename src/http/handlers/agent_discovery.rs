@@ -9,7 +9,7 @@ use crate::support::agents::{self, MCP_PATH, PROTECTED_RESOURCE, base_url};
 
 use crate::mcp::{DECK_REVIEW_SKILL, TUTOR_SKILL};
 
-const TOOLS: [&str; 10] = [
+const TOOLS: [&str; 11] = [
     "create_cards",
     "list_decks",
     "get_due_cards",
@@ -21,6 +21,7 @@ const TOOLS: [&str; 10] = [
     "tutor_state",
     "review_decks",
     "revise_decks",
+    "revise_topics",
 ];
 
 fn text(content_type: &'static str, body: String) -> Response {

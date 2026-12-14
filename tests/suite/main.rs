@@ -35,6 +35,7 @@ mod storage_limits;
 mod sync;
 mod sync_edges;
 mod tokens;
+mod topic_revisions;
 mod transfers;
 mod tutor;
 mod tutor_answers;

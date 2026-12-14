@@ -19,6 +19,7 @@ use crate::actions::deck_review::{self, MadeBy};
 use crate::actions::origins::{self, Maker};
 use crate::actions::reviews::{self, RequestId};
 use crate::actions::revisions::{self, Change};
+use crate::actions::topic_revisions::{self, TopicChange};
 use crate::actions::tutor::{self, OtherTopics, Progress, Related};
 use crate::actions::{decks, feedback, study};
 use crate::models::{ApiToken, CardSource, Deck, User};
@@ -374,6 +375,12 @@ struct ReviseDecks {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ReviseTopics {
+    /// Up to 100 changes, made in order. If one can't be made, none are.
+    changes: Vec<TopicChange>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct TutorState {
     #[serde(default)]
     topic: Option<String>,
@@ -549,7 +556,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Clean up the learner's decks after review_decks: `edit` a card's sides, `move` cards to a deck, `delete` cards, `keep` cards you checked and left as they are, `rename_deck`, or `merge_decks`. Edited and moved cards keep their schedule and history, so prefer editing a card to deleting and recreating it. Show the learner the plan first, and only delete or merge with their yes. Send `keep` for cards you reviewed and left alone, so the next review can skip them.",
+        description = "Change the learner's cards and decks, such as after review_decks: `edit` a card's sides, `move` cards to a deck, `delete` cards, `keep` cards you checked and left as they are, `create_deck`, `rename_deck` (a new name, a description, or both), `merge_decks`, or `delete_deck` with all of its cards. Edited and moved cards keep their schedule and history, so prefer editing a card to deleting and recreating it. Show the learner the plan first, and only delete or merge with their yes. Send `keep` for cards you reviewed and left alone, so the next review can skip them.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -562,6 +569,21 @@ impl Server {
         let maker = self.maker(input.model.as_deref()).await?;
 
         output(revisions::apply(&self.user, input.changes, &maker).await?)
+    }
+
+    #[tool(
+        description = "Rename or delete the learner's tutoring topics and subskills: `rename_topic`, `delete_topic`, `rename_subskill`, or `delete_subskill`, which also deletes its parts. Deleting removes the subskills' levels and history; their cards stay in their decks, and delete_deck in revise_decks removes those. A renamed topic or subskill keeps everything it had. Show the learner the plan first, and only delete with their yes. Use tutor_state to add subskills or change their levels, parents and prerequisites.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn revise_topics(&self, Parameters(input): Parameters<ReviseTopics>) -> ToolResult {
+        topic_revisions::check(&input.changes).map_err(invalid)?;
+
+        output(topic_revisions::apply(&self.user, input.changes).await?)
     }
 
     // TODO: bring back add_public_deck, pulling decks from the liquidsrs.com library. One learner

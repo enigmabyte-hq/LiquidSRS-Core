@@ -13,19 +13,21 @@ use crate::actions::origins::{self, Maker};
 use crate::actions::refusals::{Limit, over, refuse};
 use crate::actions::{decks, reviews};
 use crate::models::{
-    Card, CardSource, CardState, Concept, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillEntry, SubskillLevel,
-    SubskillPrerequisite, User, name_key,
+    Card, CardSource, CardState, Concept, Deck, LevelSource, MASTERY_LEVEL, SkillMap, Subskill, SubskillEntry,
+    SubskillLevel, SubskillPrerequisite, User, name_key,
 };
 use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
 use crate::support::{counts, limits};
 
 mod answers;
+mod edits;
 mod tree;
 
 pub use answers::{
     AnswerKeeping, AnswerSummary, AnswerView, choose as choose_answer_keeping, keeping as answer_keeping,
 };
+pub use edits::{delete, delete_subskill, rename, rename_subskill};
 use tree::{DEEPEST, Problem, Shape};
 
 const HIGHEST_LEVEL: u8 = 5;
@@ -596,7 +598,15 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
     let mut created = HashSet::new();
 
     if !progress.cards.is_empty() {
-        let deck = decks::find_or_create(user, &Name::after("Tutor: ", &topic)).await?;
+        // A renamed topic, or its renamed deck, keeps the deck it has.
+        let linked = match skill_map.deck_id {
+            Some(deck_id) => Deck::first_where(Deck::id.eq(deck_id) & Deck::user_id.eq(user.id)).await?,
+            None => None,
+        };
+        let deck = match linked {
+            Some(deck) => deck,
+            None => decks::find_or_create(user, &Name::after("Tutor: ", &topic)).await?,
+        };
         let links: Vec<_> = progress
             .cards
             .iter()

@@ -22,7 +22,7 @@ async fn agents_can_discover_the_mcp_server_and_the_tutor_skill(app: Application
     let version = app.get("/api/v1/version").await;
     version.assert_ok();
     assert_eq!(version.json()["mcp"], "/mcp");
-    assert_eq!(card.json()["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(card.json()["tools"].as_array().unwrap().len(), 11);
 
     let skills = app.get("/.well-known/agent-skills/index.json").await;
     skills.assert_ok();
@@ -31,7 +31,8 @@ async fn agents_can_discover_the_mcp_server_and_the_tutor_skill(app: Application
     app.get("/.well-known/agent-skills/liquidsrs-deck-review/SKILL.md")
         .await
         .assert_ok()
-        .assert_see("revise_decks");
+        .assert_see("revise_decks")
+        .assert_see("delete_deck");
 
     app.get("/.well-known/agent-skills/liquidsrs-tutor/SKILL.md")
         .await
