@@ -85,14 +85,11 @@ pub async fn api_catalog() -> Response {
 }
 
 /// Assistants send a token made with `tokens:create`, or with the `oauth` feature sign in with
-/// this server's own OAuth. The resource is the MCP address the metadata's own address names,
-/// because clients check it against the address they dialed.
+/// this server's own OAuth. The resource is the address the metadata's own address names, the
+/// site itself at the root, because clients check it against the address they dialed.
 pub async fn protected_resource(request: Request) -> Response {
     let base = base_url();
-    let path = match request.path().strip_prefix(PROTECTED_RESOURCE) {
-        Some("") | None => MCP_PATH,
-        Some(path) => path,
-    };
+    let path = request.path().strip_prefix(PROTECTED_RESOURCE).unwrap_or_default();
     let mut resource = serde_json::Map::new();
     resource.insert("resource".into(), json!(format!("{base}{path}")));
     resource.insert("resource_name".into(), json!("LiquidSRS"));
