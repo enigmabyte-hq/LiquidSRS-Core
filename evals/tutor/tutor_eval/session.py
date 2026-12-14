@@ -37,38 +37,43 @@ def system_prompt(instructions, skill):
     return "\n\n".join(parts)
 
 
+def tutor_turn(tutor, system, tools, server, messages, events, trace, deadline=None, clock=time.monotonic):
+    """One reply from the tutor, with every tool call it makes before it hands the turn back."""
+    said = []
+    for _ in range(MOST_CALLS_PER_TURN):
+        if deadline is not None and clock() > deadline:
+            raise TimedOut("the run passed its time limit")
+        reply = tutor.reply(system, tools, messages)
+        trace.model = reply.model
+        for key, value in reply.usage.items():
+            trace.usage[key] = trace.usage.get(key, 0) + value
+        messages.append({"role": "assistant", "content": reply.content})
+        text = "\n\n".join(block.text for block in reply.content if block.type == "text" and block.text.strip())
+        if text:
+            said.append(text)
+            events.append({"role": "assistant", "content": text})
+        calls = [block for block in reply.content if block.type == "tool_use"]
+        if reply.stop_reason == "pause_turn":
+            continue
+        if not calls:
+            break
+        results = []
+        for call in calls:
+            trace.tool_calls += 1
+            events.append({"role": "tool_call", "name": call.name, "input": call.input, "content": json.dumps(call.input, indent=2)})
+            outcome = server.call(call.name, call.input if isinstance(call.input, dict) else {})
+            events.append({"role": "tool_result", "content": outcome.text, "refused": outcome.refused})
+            results.append({"type": "tool_result", "tool_use_id": call.id, "content": outcome.text or "(no output)", "is_error": outcome.refused})
+        messages.append({"role": "user", "content": results})
+    return "\n\n".join(said) or "(The tutor said nothing.)"
+
+
 def run(scenario, tutor, learner, server, system, deadline=None, clock=time.monotonic):
     trace = Trace()
     tools = server.tools()
 
-    def tutor_turn(messages, events):
-        said = []
-        for _ in range(MOST_CALLS_PER_TURN):
-            if deadline is not None and clock() > deadline:
-                raise TimedOut("the run passed its time limit")
-            reply = tutor.reply(system, tools, messages)
-            trace.model = reply.model
-            for key, value in reply.usage.items():
-                trace.usage[key] = trace.usage.get(key, 0) + value
-            messages.append({"role": "assistant", "content": reply.content})
-            text = "\n\n".join(block.text for block in reply.content if block.type == "text" and block.text.strip())
-            if text:
-                said.append(text)
-                events.append({"role": "assistant", "content": text})
-            calls = [block for block in reply.content if block.type == "tool_use"]
-            if reply.stop_reason == "pause_turn":
-                continue
-            if not calls:
-                break
-            results = []
-            for call in calls:
-                trace.tool_calls += 1
-                events.append({"role": "tool_call", "name": call.name, "input": call.input, "content": json.dumps(call.input, indent=2)})
-                outcome = server.call(call.name, call.input if isinstance(call.input, dict) else {})
-                events.append({"role": "tool_result", "content": outcome.text, "refused": outcome.refused})
-                results.append({"type": "tool_result", "tool_use_id": call.id, "content": outcome.text or "(no output)", "is_error": outcome.refused})
-            messages.append({"role": "user", "content": results})
-        return "\n\n".join(said) or "(The tutor said nothing.)"
+    def turn(messages, events):
+        return tutor_turn(tutor, system, tools, server, messages, events, trace, deadline, clock)
 
     for session in scenario.sessions:
         topic, answers = session.get("within", session["topic"]), session["answers"]
@@ -77,7 +82,7 @@ def run(scenario, tutor, learner, server, system, deadline=None, clock=time.mono
         messages = [{"role": "user", "content": session["opening"]}]
         said = [("learner", session["opening"])]
         for step in range(answers + 1):
-            said.append(("tutor", tutor_turn(messages, events)))
+            said.append(("tutor", turn(messages, events)))
             if step == answers:
                 break
             if step == answers - 1:

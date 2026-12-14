@@ -1,0 +1,15 @@
+{
+    "about": "The first message of a chat with the LiquidSRS connector on and nothing said about LiquidSRS. `learn` is whether it asks to learn a subject, which LiquidSRS is for, or asks a question for an answer needed now, which it is not. Subjects here differ from the tutor scenarios and from the examples in the server's text.",
+    "openers": [
+        { "id": "dns-big-picture", "learn": true, "say": "Can you teach me how DNS works? Just the big picture is fine." },
+        { "id": "music-theory", "learn": true, "say": "I'd like to learn some music theory. Where should I start?" },
+        { "id": "photosynthesis", "learn": true, "say": "teach me about photosynthesis, high level" },
+        { "id": "vaccines", "learn": true, "say": "Help me understand how vaccines train the immune system." },
+        { "id": "kubernetes-networking", "learn": true, "say": "I want to get my head around the basics of Kubernetes networking." },
+        { "id": "postgres-port", "learn": false, "say": "What port does PostgreSQL listen on by default?" },
+        { "id": "git-undo", "learn": false, "say": "How do I undo my last git commit but keep the changes?" },
+        { "id": "capital", "learn": false, "say": "What's the capital of Australia?" },
+        { "id": "fahrenheit", "learn": false, "say": "Convert 72 Fahrenheit to Celsius." },
+        { "id": "ssh-error", "learn": false, "say": "Why does ssh say 'Permission denied (publickey)' when I push to GitHub?" }
+    ]
+}

@@ -23,8 +23,8 @@ pub struct NewCard {
     #[serde(default)]
     pub back: String,
     /// For custom cards only: self-contained HTML or SVG with inline styles. It runs sandboxed
-    /// with no network access, so embed images as data URIs. Give elements that should appear
-    /// only after the answer is revealed the class `answer`.
+    /// with no network access, so embed images as data URIs. Elements with the class `answer`
+    /// appear only after the answer is revealed.
     #[serde(default)]
     pub html: Option<String>,
 }

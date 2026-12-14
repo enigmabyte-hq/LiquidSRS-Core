@@ -66,7 +66,7 @@ pub struct TutorCard {
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 pub struct Progress {
-    /// Send these to save each subskill's level.
+    /// The subskills whose levels this saves.
     #[serde(default)]
     pub subskills: Vec<SubskillEntry>,
     /// Session notes needed to resume later.
@@ -79,7 +79,8 @@ pub struct Progress {
     /// Replaces the saved areas.
     #[serde(default)]
     pub areas: Option<Vec<String>>,
-    /// Cards for what the learner missed, or for a subskill that just reached mastery.
+    /// Cards on this topic's subskills: the main points of an overview the learner asked for,
+    /// ideas they settled in the session, and subskills that just reached mastery.
     #[serde(default)]
     pub cards: Vec<TutorCard>,
     /// The learner's choice, once they have been asked, of whether their answers are kept with
@@ -206,6 +207,11 @@ pub struct Overview {
     /// The subskill to work on next: the lowest part below the target whose prerequisites are
     /// at the target.
     pub next: Option<u64>,
+    /// The name of `next`.
+    pub next_subskill: Option<String>,
+    /// How far the whole topic is toward the target level, from 0 to 1: the mean over subskills
+    /// without parts.
+    pub overall_progress: f64,
     /// `ask` until the learner has said whether their answers are kept.
     pub keep_answers: AnswerKeeping,
 }
@@ -1094,7 +1100,7 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
     }
 
     let mut rows: HashMap<u64, Subskill> = rows.into_iter().map(|row| (row.id, row)).collect();
-    let subskills = order
+    let subskills: Vec<SubskillView> = order
         .iter()
         .filter_map(|id| rows.remove(id))
         .map(|row| {
@@ -1143,7 +1149,17 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
         })
         .collect();
 
+    let rated: Vec<f64> = subskills
+        .iter()
+        .filter(|subskill| !subskill.has_parts)
+        .map(|subskill| f64::from(subskill.level.clamp(0, target)) / f64::from(target))
+        .collect();
+
     Ok(Overview {
+        next_subskill: next
+            .and_then(|id| subskills.iter().find(|subskill| subskill.id == id))
+            .map(|subskill| subskill.name.clone()),
+        overall_progress: rated.iter().sum::<f64>() / rated.len().max(1) as f64,
         subskills,
         related: related(user, &skill_map.areas.0, Some(skill_map.id)).await?,
         next,

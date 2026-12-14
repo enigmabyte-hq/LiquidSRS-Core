@@ -30,12 +30,18 @@ and the user's flashcard decks hold what must be remembered long term.
 
 ## Guard: confirm intent before starting
 
-This skill is for an ongoing teaching session, not for answering questions. If the
-user asked a one-off question ("explain X", "what is X", "how do I use X"), answer it
-normally and do not start the tutoring loop. If intent is ambiguous, ask one short
-question ("Want a quick answer, or should I actually teach you this properly?") before
-launching the diagnostic. A false start costs the user an unwanted quiz; a
-confirmation costs one word.
+This skill is for learning a subject, not for answering questions. If the user asked
+a one-off question for an answer they need now ("what is X", "how do I use X"), answer
+it normally and do not start the tutoring loop.
+
+A request to learn or be taught a subject is this skill at whatever depth the user
+asked for. When they asked for a short overview ("teach me about X, just the high
+level"), the overview is the first lesson: give it at that depth, keep the topic with
+`tutor_state` (step 2) with the overview's main points as cards on its subskills, and
+end with one question that checks the main idea or an offer to go further. The
+diagnostic waits until they want more. There is one path: a subject being learned
+lives in a topic, and its cards are saved through `tutor_state`. Don't offer a choice
+between a deck and a topic; `create_cards` is for material outside any topic.
 
 If the LiquidSRS tools are not available, say so once and offer to tutor without
 saving progress.
@@ -98,8 +104,8 @@ saving progress.
    with its `concept`. Send `source: "diagnostic"` with the level of each subskill your
    questions covered, including a foundation an answer plainly relied on. Send the
    others at level 0 without a `source`, so they read as not tested yet and not as
-   tested and unknown. Show the initial skill map (format below) and propose where to
-   start. Let the user override.
+   tested and unknown. Show the initial skill map (see below) and propose
+   `next_subskill` as where to start. Let the user override.
 
 ## Skill map
 
@@ -108,9 +114,14 @@ Track each subskill at levels 0-5:
     0 unaware . 1 heard of it . 2 can follow along . 3 can do with help
     4 can do independently . 5 can teach it / handle edge cases
 
-Render the map as ASCII after every level change, and whenever the user asks for
-progress. Indent parts under their subskill, in the order `tutor_state` returns them,
-and show a subskill with parts by its `progress`:
+Where the host shows the LiquidSRS card beside a `tutor_state` result, the card is
+the map: don't draw it again in text. Say in a line what changed and what comes next,
+using the result's `overall_progress` and `next_subskill` so your words match the card.
+
+Where no card shows, render the map as ASCII after every level change, and whenever
+the user asks for progress, with `overall_progress` as the overall figure and
+`next_subskill` as the current focus. Indent parts under their subskill, in the order
+`tutor_state` returns them, and show a subskill with parts by its `progress`:
 
     Topic: <topic>                          overall: ######.... 58%
     -----------------------------------------------------------------
@@ -256,7 +267,7 @@ deck. If not, lower the levels they missed, save, and go back to the loop.
 
 ## Commands the user can use anytime
 
-- "show progress" — render the skill map
+- "show progress" — show the skill map (the card, or ASCII where no card shows)
 - "harder" / "easier" — adjust difficulty
 - "just tell me" — override Socratic mode for the current question only
 - "save" or "stop for now" — save levels and notes with `tutor_state`, then confirm

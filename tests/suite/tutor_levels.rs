@@ -312,9 +312,9 @@ async fn concepts_and_areas_link_what_the_learner_knows_across_topics(app: Appli
     let read = call(&app, &token, "tutor_state", json!({ "topic": "Go" })).await;
     assert!(read["skill_map"].is_null());
     assert_eq!(read["topic"], "Go");
-    assert!(read["next_step"].as_str().unwrap().contains("without asking"));
+    assert!(read["next_step"].as_str().unwrap().contains("go-ahead"));
     assert!(read["next_step"].as_str().unwrap().contains("related.concepts"));
-    assert!(read["next_step"].as_str().unwrap().contains("as a card with `cards`"));
+    assert!(read["next_step"].as_str().unwrap().contains("saved with `cards`"));
     assert_eq!(read["related"]["concepts"][0]["name"], "Closures");
 }
 
@@ -345,7 +345,7 @@ async fn a_topic_with_no_map_is_read_against_the_topics_the_learner_has(app: App
     assert_eq!(part["other_topics"], json!(["Chess", "Spanish grammar", "C++"]));
     let next_step = part["next_step"].as_str().unwrap();
     assert!(next_step.contains("already has \"Chess\""));
-    assert!(next_step.contains("don't start a new topic"));
+    assert!(next_step.contains("belongs in that topic"));
 
     let unrelated = call(&app, &token, "tutor_state", json!({ "topic": "Welding" })).await;
     assert!(
@@ -517,4 +517,44 @@ async fn a_raise_or_a_placement_credits_cards_by_itself(app: Application) {
 
         assert_eq!(saved["cards_credited"], credited, "case {case}: {after} {source:?}");
     }
+}
+
+#[laravel::test]
+async fn a_map_says_its_overall_progress_and_next_subskill_as_its_card_shows_them(app: Application) {
+    let (_, token) = learner().await;
+    let subskills = json!([
+        { "name": "Access control models", "level": 2, "source": "diagnostic" },
+        { "name": "Profiles", "level": 3, "source": "diagnostic", "requires": ["Access control models"] },
+        { "name": "Path rules", "level": 1, "source": "diagnostic", "requires": ["Access control models"] },
+        { "name": "Tooling", "level": 2, "source": "diagnostic", "requires": ["Profiles"] },
+    ]);
+
+    let saved = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Sandboxing", "areas": ["Security"], "subskills": subskills }),
+    )
+    .await;
+    let read = call(&app, &token, "tutor_state", json!({ "topic": "Sandboxing" })).await;
+
+    for result in [&saved, &read] {
+        assert_eq!(result["overall_progress"], json!(0.5), "{result}");
+        assert_eq!(result["next_subskill"], "Access control models", "{result}");
+    }
+
+    let parted = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({
+            "topic": "Sandboxing",
+            "subskills": [
+                { "name": "Globs", "level": 4, "parent": "Path rules" },
+                { "name": "Links", "level": 0, "parent": "Path rules" },
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(parted["overall_progress"], json!(0.55), "{parted}");
 }

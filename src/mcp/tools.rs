@@ -33,36 +33,39 @@ const MOST_CARDS_PER_CALL: usize = 100;
 const DEFAULT_BATCH: u64 = 10;
 const REVIEW_PAGE: u64 = 50;
 
-const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app. Use create_cards to save \
-what they are learning, get_due_cards to quiz them one card at a time (show the question, wait for their \
-answer, then reveal), and record_reviews with only the grades they actually earned. Check search_cards \
-before creating cards to avoid duplicates. Use tutor_state to resume or save a tutoring session, and when a \
-topic has no skill map yet, start one right away without asking, unless it belongs in a topic they already \
-have. When you save cards or a skill map, send your full model id, version included, as `model`.";
+const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app: it keeps what they learn \
+and brings it back in reviews before they forget it. It applies when the user asks to learn, be taught or be \
+tutored in a subject, at any depth, a short overview included, and when they want to review, be quizzed on or \
+keep cards. A question asked in passing for an answer they need now is not a request to learn. A subject they \
+learn is a topic in tutor_state: a skill map of its subskills, and the cards made from what was covered, saved \
+on those subskills. create_cards saves cards to a deck outside any topic, such as a list the user supplies. \
+get_due_cards returns the cards due now, and record_reviews reschedules them by the grades the user earned. \
+Cards and skill maps record the `model` that made them.";
 
-const MODEL: &str = "Your own full model id, version included, such as claude-haiku-5-5 rather than Haiku, so a \
-later review knows what made this.";
+const MODEL: &str = "The full id of the model making this call, version included, such as claude-haiku-5-5 \
+rather than Haiku, so a later review knows what made this.";
 
 const NO_SKILL_MAP: &str = "This topic has no skill map yet.";
 
-const START_NOW: &str = "Start it now, without asking the learner first: asking to be tutored is their go-ahead.";
+const START_NOW: &str = "The learner's request to learn it is their go-ahead to start one.";
 
-const SAME_SUBJECT: &str = "If this is one of them under another name, or a part of one, don't start a new \
-topic: call tutor_state with that topic's saved name and work there, adding what is missing as subskills, or \
-as parts of the subskill it belongs to. If it is a subject of its own, start it now, without asking the \
-learner first: asking to be tutored is their go-ahead.";
+const SAME_SUBJECT: &str = "A subject that is one of them under another name, or a part of one, belongs in \
+that topic rather than a new one: tutor_state with that topic's saved name reads it, and what is missing goes \
+in as subskills, or as parts of the subskill it belongs to. A subject of its own starts here, and the \
+learner's request to learn it is their go-ahead.";
 
-const HOW_TO_START: &str = "Call tutor_state with `topic` and `areas`, split the topic into subskills that \
-cover all of it, foundations included, and ask a few diagnostic questions one at a time. Then save the level \
-of each subskill the questions covered with `source: \"diagnostic\"`, and the others at level 0 without a \
-source. Don't tell the learner the map was missing; tell them you are setting it up. As you teach, save each \
-idea the learner settles as a card with `cards`, without waiting to be asked.";
+const HOW_TO_START: &str = "A topic starts with `topic` and `areas`, and subskills that cover all of it, \
+foundations included. A subskill's level comes from diagnostic questions, saved with `source: \"diagnostic\"`; \
+one no question has covered yet is saved at level 0 without a source. When the learner asked for an overview, \
+the overview is their first lesson: its main points are saved with `cards` on the subskills they belong to, \
+and the levels wait for a question. Each idea the learner settles later in the session is saved with `cards` \
+too.";
 
 const CARRY_OVER: &str = "`related.concepts` holds the general ideas the learner already has from other topics. \
-Where a subskill here teaches the same idea under another name, give it that concept, even when this topic \
-calls the idea something else, so what they know carries over. A concept with `tested: false` was never \
-checked, so its level says nothing. Before teaching a subskill whose concept they have at level 3 or \
-above, ask about it first: knowledge carries over only partly.";
+A subskill here that teaches the same idea under another name takes that concept, even when this topic calls \
+the idea something else, so what they know carries over. A concept with `tested: false` was never checked, so \
+its level says nothing. Knowledge carries over only partly, so a concept they have at level 3 or above is \
+something to ask about here, not a level to copy.";
 
 /// What to do about a topic that has no map: first whether it belongs in a topic the learner
 /// already has, then how to start it, then what carries over from their other topics.
@@ -340,13 +343,13 @@ struct CreateCards {
 
 #[derive(Deserialize, JsonSchema)]
 struct GetDueCards {
-    /// Only this deck's cards, by name. Leave it out for every deck.
+    /// Only this deck's cards, by name. Every deck when left out.
     #[serde(default)]
     deck: Option<String>,
-    /// How many due reviews the learner wants. Leave it out for all of them.
+    /// How many due reviews the learner wants. All of them when left out.
     #[serde(default)]
     limit: Option<u64>,
-    /// How many new cards the learner wants. Leave it out for what's left of their daily allowance.
+    /// How many new cards the learner wants. What's left of their daily allowance when left out.
     #[serde(default)]
     new_cards: Option<u64>,
     /// Only cards for this tutor subskill, from tutor_state.
@@ -372,10 +375,10 @@ struct ReviewInput {
 struct SendFeedback {
     /// The learner's own words about what went wrong or what they'd like.
     message: String,
-    /// Where it happened, such as the tool or screen. Never the learner's cards or personal details.
+    /// Where it happened, such as the tool or screen. Not the learner's cards or personal details.
     #[serde(default)]
     context: Option<serde_json::Map<String, serde_json::Value>>,
-    /// The learner's answer to whether this may go to the LiquidSRS team. Leave it out unless they answered.
+    /// The learner's answer to whether this may go to the LiquidSRS team, once they have answered.
     #[serde(default)]
     share_with_liquidsrs: Option<bool>,
 }
@@ -383,7 +386,7 @@ struct SendFeedback {
 #[derive(Deserialize, JsonSchema)]
 struct SearchCards {
     query: String,
-    /// Only this deck's cards, by name. Leave it out for every deck.
+    /// Only this deck's cards, by name. Every deck when left out.
     #[serde(default)]
     deck: Option<String>,
     #[serde(default)]
@@ -392,11 +395,11 @@ struct SearchCards {
 
 #[derive(Deserialize, JsonSchema)]
 struct StudySummary {
-    /// Only this deck's cards, by name. Leave it out for every deck.
+    /// Only this deck's cards, by name. Every deck when left out.
     #[serde(default)]
     deck: Option<String>,
     /// The learner's IANA time zone, such as `Europe/Paris`, to count today and the streak in for
-    /// this call. Leave it out for the one they chose, or UTC.
+    /// this call. The one they chose, or UTC, when left out.
     #[serde(default)]
     time_zone: Option<String>,
 }
@@ -445,7 +448,7 @@ struct TutorState {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Make flashcards from material in this conversation and save them to a named deck, creating the deck if needed.",
+        description = "Saves flashcards to a named deck, creating the deck if needed. These cards belong to no topic or subskill: they suit material the user wants kept as it is, such as a list or notes they supply. Cards about a subject the user is learning are saved with tutor_state `cards`, on the subskills of its topic.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     async fn create_cards(&self, Parameters(input): Parameters<CreateCards>) -> ToolResult {
@@ -474,7 +477,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the user's decks with how many cards each has and how many are due now.",
+        description = "Lists the user's decks with how many cards each has and how many are due now.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -483,7 +486,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Get a study round: every card due for review, then new cards up to the learner's daily allowance. Pass `limit` or `new_cards` only when the learner asks for a number.",
+        description = "Gets a study round: every card due for review, then new cards up to the learner's daily allowance. Each card is a `question` and its `answer`, which the learner sees after they reply. `limit` and `new_cards` are for when the learner asks for a number.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -507,12 +510,12 @@ impl Server {
             "reviews_due": round.reviews_due,
             "new_cards_left_today": round.new_cards_left_today,
             "more_waiting": round.more_waiting,
-            "instructions": "Ask one card at a time and show only `question`. Reveal `answer` after the learner replies, then grade with record_reviews.",
+            "instructions": "A card is reviewed one at a time: the learner sees `question`, replies, and then sees `answer`. record_reviews saves the grade they earned.",
         }))
     }
 
     #[tool(
-        description = "Record how the user did on cards they just reviewed and reschedule them with FSRS. Send only grades the user actually earned.",
+        description = "Records how the user did on cards they just reviewed and reschedules them with FSRS. Each grade is the one the user earned on that card.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     async fn record_reviews(&self, Parameters(input): Parameters<RecordReviews>) -> ToolResult {
@@ -550,7 +553,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Find the user's existing cards by text, to avoid duplicates before creating cards.",
+        description = "Finds the user's existing cards by text, such as to see whether a card already exists before making it.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn search_cards(&self, Parameters(input): Parameters<SearchCards>) -> ToolResult {
@@ -565,7 +568,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Review the learner's cards to clean them up or bring them up to date. Returns which Core version and model made the cards of each deck, the upgrade guide for every release since the oldest of them, duplicates, leeches and long cards, and a page of cards with their stamps and history. Pass `model` to look only at what one model made, such as an older or weaker one, or `unknown`. Show the learner what you would change and why before changing anything.",
+        description = "Reviews the learner's cards, to clean them up or bring them up to date. Returns which Core version and model made the cards of each deck, the upgrade guide for every release since the oldest of them, duplicates, leeches and long cards, and a page of cards with their stamps and history. `model` narrows it to what one model made, such as an older or weaker one, or `unknown`. It changes nothing: revise_decks makes the changes the learner agrees to.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn review_decks(&self, Parameters(input): Parameters<ReviewDecks>) -> ToolResult {
@@ -602,12 +605,12 @@ impl Server {
             "findings": deck_review::findings(&self.user, filter).await?,
             "cards": cards,
             "next_after": next_after,
-            "instructions": "A card's `made` says what wrote its sides; an empty `model` means none was recorded. Review cards made by older or unknown models first. Follow the upgrade guide, group what you would change, and ask the learner before deleting or merging anything.",
+            "instructions": "A card's `made` says what wrote its sides; an empty `model` means none was recorded. Cards made by older or unknown models are the likeliest to need changes, and the upgrade guide says what changed since. Deleting and merging can't be undone, so they wait for the learner's yes.",
         }))
     }
 
     #[tool(
-        description = "Change the learner's cards and decks, such as after review_decks: `edit` a card's sides, `move` cards to a deck, `delete` cards, `keep` cards you checked and left as they are, `create_deck`, `rename_deck` (a new name, a description, or both), `merge_decks`, or `delete_deck` with all of its cards. Edited and moved cards keep their schedule and history, so prefer editing a card to deleting and recreating it. Show the learner the plan first, and only delete or merge with their yes. Send `keep` for cards you reviewed and left alone, so the next review can skip them.",
+        description = "Change the learner's cards and decks, such as after review_decks: `edit` a card's sides, `move` cards to a deck, `delete` cards, `keep` cards that were checked and left as they are, so the next review can skip them, `create_deck`, `rename_deck` (a new name, a description, or both), `merge_decks`, or `delete_deck` with all of its cards. Edited and moved cards keep their schedule and history, which deleting and recreating a card loses. Deleting and merging can't be undone, so they are for changes the learner said yes to.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -623,7 +626,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Rename or delete the learner's tutoring topics and subskills: `rename_topic`, `delete_topic`, `rename_subskill`, or `delete_subskill`, which also deletes its parts. Deleting removes the subskills' levels and history; their cards stay in their decks, and delete_deck in revise_decks removes those. A renamed topic or subskill keeps everything it had. Show the learner the plan first, and only delete with their yes. Use tutor_state to add subskills or change their levels, parents and prerequisites.",
+        description = "Rename or delete the learner's tutoring topics and subskills: `rename_topic`, `delete_topic`, `rename_subskill`, or `delete_subskill`, which also deletes its parts. Deleting removes the subskills' levels and history; their cards stay in their decks, and delete_deck in revise_decks removes those. A renamed topic or subskill keeps everything it had. Deleting can't be undone, so it is for changes the learner said yes to. tutor_state adds subskills and changes their levels, parents and prerequisites.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -641,7 +644,7 @@ impl Server {
     // has no one to share decks with.
 
     #[tool(
-        description = "Send the learner's feedback about LiquidSRS, such as a bug or an idea, to whoever runs it. Only send what the learner asked to send. If the result's status is `choose`, nothing was saved yet: ask whether it may go to the LiquidSRS team, mention they can instead open an issue at https://github.com/enigmabyte-hq/LiquidSRS-Core/issues or email hey@liquidsrs.com, then call again with `share_with_liquidsrs`.",
+        description = "Sends feedback about LiquidSRS that the learner asked to send, such as a bug or an idea, to whoever runs it. A result with status `choose` means nothing was saved yet, because the learner hasn't said whether it may go to the LiquidSRS team; their answer goes in `share_with_liquidsrs`. They can instead open an issue at https://github.com/enigmabyte-hq/LiquidSRS-Core/issues or email hey@liquidsrs.com.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
     )]
     async fn send_feedback(&self, Parameters(input): Parameters<SendFeedback>) -> ToolResult {
@@ -657,7 +660,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Summarize the user's study, in all decks or one: the current and longest streak of days with a review and whether today is done, retention, reviews, what is due and which cards are slipping. Days are counted in `time_zone`.",
+        description = "Summarizes the user's study, in all decks or one: the current and longest streak of days with a review and whether today is done, retention, reviews, what is due and which cards are slipping. Days are counted in `time_zone`.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -674,7 +677,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, the result names the learner's other topics: if the request is one of them under another name, or a part of one, work in that topic, and otherwise start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 3 levels; a subskill with parts takes the lowest level among them), `requires` for subskills of the topic to learn first, and `cards` to save each idea the learner settled in the session (a miss they resolved, or new material they then answered right) and each newly mastered subskill as flashcards, without waiting to be asked, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far. With every save, send your full model id, version included, as `model`.",
+        description = "Keeps a subject the learner is learning as a topic: its skill map of subskills with levels 0-5, how each level was found and its history, and the cards made while learning it, saved to the topic's deck on its subskills. A request to learn or be taught a subject, a short overview included, is the learner's go-ahead to keep it here. Hosts with MCP Apps show the map in a card beside the result, with `overall_progress`, each subskill's level and `next_subskill`. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. For a topic with no map yet it returns the learner's other topics and a `next_step`: a subject that is one of them under another name, or a part of one, belongs in that topic. `areas` is sent when starting a topic, `subskills` saves levels (with `concept` and `source`), `parent` makes a subskill a part of another (up to 3 levels; a subskill with parts takes the lowest level among them), and `requires` names subskills of the topic to learn first. `cards` saves flashcards on the topic's subskills, each with its `subskill` and `level`: the main points of an overview the learner asked for, each idea they settled in the session (a miss they resolved, or new material they then answered right), and each newly mastered subskill. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: `ask` means they haven't chosen, and their choice goes in `keep_answers`; `on` means each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) are kept with its level and read back per subskill; `off` means none are kept. Sending `keep_answers: false` also removes the answers kept so far. Every save records `model`, the full id of the model making it.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -719,6 +722,8 @@ impl Server {
                 "subskills": overview.subskills,
                 "related": overview.related,
                 "next": overview.next,
+                "next_subskill": overview.next_subskill,
+                "overall_progress": overview.overall_progress,
                 "keep_answers": overview.keep_answers,
             }));
         }
