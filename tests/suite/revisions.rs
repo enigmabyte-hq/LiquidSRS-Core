@@ -2,8 +2,6 @@
 //! it keeps, a call makes all of its changes or none, and moves reach the servers a learner syncs
 //! with.
 
-mod common;
-
 use std::collections::BTreeMap;
 
 use app::actions::reviews;
@@ -15,7 +13,7 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 async fn make(app: &Application, token: &str, deck: &str, fronts: &[&str]) -> Vec<u64> {
     let cards: Vec<Value> = fronts
