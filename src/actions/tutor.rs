@@ -27,7 +27,7 @@ mod tree;
 pub use answers::{
     AnswerKeeping, AnswerSummary, AnswerView, choose as choose_answer_keeping, keeping as answer_keeping,
 };
-pub use edits::{delete, delete_subskill, rename, rename_subskill};
+pub use edits::{delete, delete_subskill, move_subskill, move_topic, rename, rename_subskill};
 use tree::{DEEPEST, Problem, Shape};
 
 const HIGHEST_LEVEL: u8 = 5;
@@ -713,14 +713,21 @@ fn shape_after(
         }
     }
 
+    check_shape(&shape, rows.values())?;
+
+    Ok(shape)
+}
+
+/// Refuses a shape a topic can't take, naming the subskills from `rows`.
+fn check_shape<'a>(shape: &Shape, rows: impl Iterator<Item = &'a Subskill> + Clone) -> laravel::Result<()> {
     let name = |id: u64| {
-        rows.values()
+        rows.clone()
             .find(|row| row.id == id)
             .map_or("", |row| row.name.as_str())
     };
 
     match shape.problem() {
-        None => Ok(shape),
+        None => Ok(()),
         Some(Problem::PartOfItself(subskill)) => Err(refuse(format!(
             "\"{}\" can't be a part of itself, even through its parts.",
             name(subskill)

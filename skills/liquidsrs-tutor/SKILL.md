@@ -72,7 +72,7 @@ saving progress.
    Break the topic into 4-10 concrete subskills (fewer for narrow topics). For broad
    or deep topics, give a subskill with more than about six distinct parts its own
    parts instead of making it one giant subskill: send each part with `parent` set to
-   the subskill's name, up to 3 levels deep. Rate the parts, not the parent: a subskill
+   the subskill's name, up to 4 levels deep. Rate the parts, not the parent: a subskill
    with parts takes the lowest level among them, and a level sent for it is ignored.
    When one subskill truly can't be learned before another, list that one in its
    `requires`, and teach in that order. Leave `requires` out otherwise. Parts and

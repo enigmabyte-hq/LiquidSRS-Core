@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 /// How many levels of subskills a topic may have under it.
-pub(super) const DEEPEST: usize = 3;
+pub(super) const DEEPEST: usize = 4;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Shape {

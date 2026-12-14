@@ -265,12 +265,14 @@ h2 { font-size: 26px; line-height: 1.2; }
 .ring.full .fg { stroke: var(--easy); }
 .tree li { position: relative; }
 .tree li:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 8px; }
-.tree li.d2, .tree li.d3 { border-top: 0; padding-top: 8px; }
+.tree li.d2, .tree li.d3, .tree li.d4 { border-top: 0; padding-top: 8px; }
 .tree li.d2 { padding-left: 44px; }
 .tree li.d3 { padding-left: 72px; }
+.tree li.d4 { padding-left: 100px; }
 .tree li.parent { padding-bottom: 8px; }
 .rail { position: absolute; top: 0; bottom: 0; left: 25px; width: 0; border-left: 1.5px solid var(--line-strong); pointer-events: none; }
 .rail.r2 { left: 53px; }
+.rail.r3 { left: 81px; }
 .rail.tick::after { content: ""; position: absolute; left: 0; top: 18px; width: 13px; border-top: 1.5px solid var(--line-strong); }
 .rail.end { bottom: auto; width: 13px; height: 19.5px; border-bottom: 1.5px solid var(--line-strong); border-bottom-left-radius: 8px; }
 .rail.down { top: 36px; }
@@ -955,12 +957,15 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             const isLast = (other) => { const among = tree.partsOf(byId.get(other.parent_id) || {}); return among[among.length - 1] === other; };
             const parent = byId.get(s.parent_id);
             const open = hasParts && !mapView.closed.has(s.id);
-            const depth = Math.min(s.depth || 1, 3);
+            const depth = Math.min(s.depth || 1, 4);
+            const above = [];
+            for (let at = parent; at; at = byId.get(at.parent_id)) above.unshift(at);
+            const column = (n) => (n > 1 ? `r${n} ` : "");
             const rails = [
-                // The line of the subskill two levels up carries on past this row while it has more parts below.
-                depth === 3 && parent && !isLast(parent) ? el("i", { class: "rail", "aria-hidden": "true" }) : null,
-                depth > 1 ? el("i", { class: `rail ${depth === 3 ? "r2 " : ""}${isLast(s) ? "end" : "tick"}`, "aria-hidden": "true" }) : null,
-                open && depth < 3 ? el("i", { class: `rail down${depth === 2 ? " r2" : ""}`, "aria-hidden": "true" }) : null,
+                // The line of each subskill further up carries on past this row while it has more parts below.
+                ...above.slice(1).map((at, index) => (isLast(at) ? null : el("i", { class: `rail ${column(index + 1)}`.trim(), "aria-hidden": "true" }))),
+                depth > 1 ? el("i", { class: `rail ${column(depth - 1)}${isLast(s) ? "end" : "tick"}`, "aria-hidden": "true" }) : null,
+                open && depth < 4 ? el("i", { class: `rail down${depth > 1 ? ` r${depth}` : ""}`, "aria-hidden": "true" }) : null,
             ];
             return el("li", {
                 class: `d${depth}${open ? " parent" : ""}`,
