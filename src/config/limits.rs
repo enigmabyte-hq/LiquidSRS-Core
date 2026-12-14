@@ -17,6 +17,11 @@ pub struct Limits {
     /// each subskill's name and notes. Unset, there is no limit.
     #[env("MOST_TUTOR_BYTES_PER_LEARNER")]
     pub most_tutor_bytes_per_learner: Option<NonZeroU64>,
+    /// The most bytes everything one learner owns may hold: every row of every table that is
+    /// theirs. At that size they can add no decks, cards, topics or archives until they delete
+    /// some; they can still study. Unset, there is no limit.
+    #[env("MOST_STORAGE_BYTES_PER_LEARNER")]
+    pub most_storage_bytes_per_learner: Option<NonZeroU64>,
     /// The most reviews one learner may record in a day. Unset, there is no limit.
     #[env("MOST_REVIEWS_PER_DAY")]
     pub most_reviews_per_day: Option<NonZeroU64>,

@@ -19,6 +19,7 @@ pub enum Limit {
     Topics,
     Subskills,
     Concepts,
+    Storage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

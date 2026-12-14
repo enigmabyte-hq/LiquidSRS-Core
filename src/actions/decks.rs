@@ -5,8 +5,8 @@ use laravel::str::Uuid;
 use crate::actions::archives;
 use crate::actions::refusals::{Limit, over, refuse};
 use crate::models::{Card, Deck, User};
-use crate::support::counts;
 use crate::support::names::Name;
+use crate::support::{counts, storage};
 
 pub const MOST_DECKS: u64 = 1_000;
 pub const LONGEST_DESCRIPTION: usize = 1_000;
@@ -96,6 +96,8 @@ pub async fn delete(user: &User, deck_id: u64) -> laravel::Result<bool> {
 
 /// The caller holds the learner's turn, so the count can't change before the deck is written.
 async fn create_counted(user: &User, name: &Name, description: Option<&str>) -> laravel::Result<Deck> {
+    storage::check_room(user.id).await?;
+
     if Deck::query().filter(Deck::user_id.eq(user.id)).count().await? >= MOST_DECKS {
         return Err(over(
             Limit::Decks,
