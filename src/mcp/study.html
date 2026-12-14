@@ -721,7 +721,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             el("div", { class: "row" }, [
                 session.back
                     ? el("button", { class: "btn", type: "button", text: "Back to skill map", onclick: () => switchTo(session.back.name, session.back.args) })
-                    : el("button", { class: "btn" + (session.moreWaiting ? "" : " primary"), type: "button", text: "See your progress", onclick: () => switchTo("study_summary", {}) }),
+                    : el("button", { class: "btn" + (session.moreWaiting ? "" : " primary"), type: "button", text: "See your progress", onclick: () => switchTo("study_summary", toolInput && toolInput.deck ? { deck: toolInput.deck } : {}) }),
                 session.moreWaiting
                     ? el("button", { class: "btn primary", type: "button", text: "Keep going", onclick: () => switchTo("get_due_cards", toolInput || {}) })
                     : null,
@@ -740,7 +740,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                 el("h2", { text: "You're all caught up." }),
                 el("p", { class: "lede", text: "Nothing is due right now. Come back later, or ask Claude to make cards from something you're learning." }),
             ]),
-            el("div", { class: "row" }, el("button", { class: "btn", type: "button", text: "See your progress", onclick: () => switchTo("study_summary", {}) })),
+            el("div", { class: "row" }, el("button", { class: "btn", type: "button", text: "See your progress", onclick: () => switchTo("study_summary", toolInput && toolInput.deck ? { deck: toolInput.deck } : {}) })),
             ...footer(),
         );
     };
@@ -764,6 +764,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         const streak = data.streak_days || 0;
         const due = data.due_now || 0;
         const slipping = Array.isArray(data.slipping) ? data.slipping : [];
+        const deck = (toolInput && toolInput.deck) || null;
 
         const tiles = el("div", { class: "tiles" }, [
             el("div", { class: "tile hero" }, [
@@ -799,10 +800,10 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         ]);
 
         render(
-            masthead("Progress"),
+            masthead(deck || "Progress"),
             tiles,
             due > 0
-                ? el("button", { class: "btn primary", type: "button", onclick: () => switchTo("get_due_cards", {}) }, `Study ${plural(due, "due card")}`)
+                ? el("button", { class: "btn primary", type: "button", onclick: () => switchTo("get_due_cards", deck ? { deck } : {}) }, `Study ${plural(due, "due card")}`)
                 : null,
             slippingPanel,
             ...footer(),
