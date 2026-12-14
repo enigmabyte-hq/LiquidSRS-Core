@@ -31,6 +31,11 @@ pub struct Limits {
     /// The most feedback notes one learner may send in a day. Unset, there is no limit.
     #[env("MOST_FEEDBACK_PER_DAY")]
     pub most_feedback_per_day: Option<NonZeroU64>,
+    /// The most tool calls one learner's assistants may make over MCP in a minute, counted for the
+    /// learner whichever token or address a call comes from. Past it a tool answers with how long
+    /// to wait. Unset, there is no limit.
+    #[env("MOST_MCP_CALLS_PER_MINUTE")]
+    pub most_mcp_calls_per_minute: Option<NonZeroU64>,
     /// How long one query of a request may run, or wait for a lock, in seconds. Unset, there is
     /// no limit.
     #[env("LONGEST_QUERY_SECONDS")]

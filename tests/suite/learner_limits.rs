@@ -25,6 +25,7 @@ fn limits_with(most_cards: Option<u64>, new_cards_per_day: u64, most_reviews: Op
         most_reviews_per_learner: None,
         most_deleted_per_learner: None,
         most_feedback_per_day: None,
+        most_mcp_calls_per_minute: None,
         longest_query_seconds: None,
         new_cards_per_day,
     }

@@ -1,5 +1,6 @@
 use laravel::context::Context;
 use laravel::http::StatusCode;
+use laravel::rate_limit::{self, Limit};
 use rmcp::handler::server::tool::{IntoCallToolResult, ToolCallContext};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -24,6 +25,7 @@ use crate::actions::tutor::{self, OtherTopics, Progress, Related};
 use crate::actions::{decks, feedback, study};
 use crate::models::{ApiToken, CardSource, Deck, User};
 use crate::support::database_scope::{self, Outcome};
+use crate::support::limits;
 use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
 
@@ -123,6 +125,38 @@ impl Server {
 
         Maker::new(model, token.map(|token| token.name)).map_err(invalid)
     }
+
+    /// Counts a tool call against the learner's calls for this minute. Past their limit it gives
+    /// what to tell the assistant instead of running the tool.
+    async fn too_many_calls(&self) -> laravel::Result<Option<String>> {
+        let Some(most) = limits::of(self.user.id).await?.most_mcp_calls_per_minute else {
+            return Ok(None);
+        };
+        let limit = Limit::per_minute(u32::try_from(most.get()).unwrap_or(u32::MAX));
+
+        Ok(rate_limit::attempt(&format!("mcp-calls:{}", self.user.id), limit)
+            .await?
+            .err()
+            .map(|too_many| wait_message(most.get(), too_many.retry_after().as_secs())))
+    }
+}
+
+/// What a tool answers past the learner's calls for a minute, for the assistant to act on or pass on.
+fn wait_message(most: u64, seconds: u64) -> String {
+    let (calls, seconds) = (plural(most, "call"), plural(seconds.max(1), "second"));
+
+    format!(
+        "This account can make {calls} to LiquidSRS a minute and has used them. \
+         Nothing was changed. Wait {seconds}, then make this call again."
+    )
+}
+
+fn plural(count: u64, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }
 
 #[tool_handler]
@@ -207,6 +241,19 @@ impl ServerHandler for Server {
         self.application
             .clone()
             .scope(async {
+                match self.too_many_calls().await {
+                    Ok(None) => {}
+                    Ok(Some(wait)) => return Ok(CallToolResult::error(vec![ContentBlock::text(wait)]).into()),
+                    Err(error) => {
+                        tracing::error!(error = ?error, "an MCP tool call could not be counted");
+
+                        return Err(ErrorData::internal_error(
+                            "LiquidSRS could not complete this request.",
+                            None,
+                        ));
+                    }
+                }
+
                 database_scope::deciding(Some(&self.user), async || {
                     let result = Self::tool_router().call(call).await;
 
