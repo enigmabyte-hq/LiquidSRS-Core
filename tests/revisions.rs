@@ -6,8 +6,8 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use app::actions::archives;
 use app::actions::reviews;
+use app::actions::{archives, deck_review};
 use app::models::{Card, CardSource, CardState, Deck, DeletedRecord, Origin, Review, User};
 use app::support::scheduling::Grade;
 use laravel::testing::prelude::*;
@@ -98,7 +98,7 @@ async fn an_edit_keeps_the_schedule_and_stamps_the_card(app: Application) {
 
 #[laravel::test]
 async fn keeping_cards_marks_them_reviewed_without_changing_them(app: Application) {
-    let (_, token) = learner().await;
+    let (user, token) = learner().await;
     let ids = make(&app, &token, "Spanish", &["uno", "dos"]).await;
     let before = Card::find(ids[0]).await.unwrap().unwrap();
     app.travel(1.minute());
@@ -116,6 +116,18 @@ async fn keeping_cards_marks_them_reviewed_without_changing_them(app: Applicatio
         after.updated_at, before.updated_at,
         "a kept card isn't sent on as changed"
     );
+    let kept = deck_review::card(&user, ids[0]).await.unwrap().unwrap();
+    assert_eq!(kept.reviewed.unwrap().model, "claude-opus-5-5");
+    assert!(
+        deck_review::card(&user, ids[1])
+            .await
+            .unwrap()
+            .unwrap()
+            .reviewed
+            .is_none()
+    );
+    let (other, _) = learner().await;
+    assert!(deck_review::card(&other, ids[0]).await.unwrap().is_none());
 }
 
 #[laravel::test]

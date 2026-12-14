@@ -54,11 +54,6 @@ pub struct Card {
     /// The [`Origin`](crate::models::Origin) that wrote the card's current sides.
     #[serde(skip)]
     pub origin_id: Option<u64>,
-    /// The [`Origin`](crate::models::Origin) of the latest review of the card's sides, and when.
-    #[serde(skip)]
-    pub reviewed_origin_id: Option<u64>,
-    #[serde(skip)]
-    pub reviewed_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
