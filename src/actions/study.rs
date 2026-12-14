@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 
 use laravel::db;
+use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::models::{Card, CardKind, CardSource, CardState, Deck, Review, User};
+use crate::actions::refusals::refuse;
+use crate::models::{Card, CardKind, CardSource, CardState, Deck, LearnerChoice, Review, User};
 use crate::support::limits;
 use crate::support::scheduling::{self, Intervals};
 
@@ -252,15 +255,36 @@ pub struct Summary {
     pub due_now: u64,
     pub reviews_today: u64,
     pub reviews_last_7_days: u64,
+    /// Days in a row with a review, ending today or, before today's first review, yesterday.
     pub streak_days: u32,
+    pub longest_streak_days: u32,
+    pub studied_today: bool,
+    /// The IANA time zone the days are counted in.
+    pub time_zone: String,
     /// Share of the last 30 days' reviews of previously seen cards that weren't graded Again.
     pub retention_last_30_days: Option<f64>,
     pub slipping: Vec<Slipping>,
 }
 
-/// The learner's study across all their cards, or only one deck's when one is given.
+/// The learner's study across all their cards, or only one deck's when one is given, with days
+/// counted in their chosen time zone.
 pub async fn summary(user: &User, deck: Option<&Deck>) -> laravel::Result<Summary> {
+    let time_zone = time_zone(user).await?.unwrap_or_else(|| DEFAULT_TIME_ZONE.to_owned());
+
+    summarize(user, deck, time_zone).await
+}
+
+/// The same summary with days counted in this time zone, whichever the learner chose.
+pub async fn summary_in(user: &User, deck: Option<&Deck>, time_zone: &str) -> laravel::Result<Summary> {
+    let time_zone = known_time_zone(time_zone).await?;
+
+    summarize(user, deck, time_zone).await
+}
+
+async fn summarize(user: &User, deck: Option<&Deck>, time_zone: String) -> laravel::Result<Summary> {
     let now = laravel::now();
+    let today = today_in(&time_zone).await?;
+    let streaks = streaks(&study_days(user, deck, &time_zone).await?, today.today)?;
     let in_deck = |deck: &Deck| {
         Card::query()
             .filter(Card::user_id.eq(user.id) & Card::deck_id.eq(deck.id))
@@ -306,14 +330,17 @@ pub async fn summary(user: &User, deck: Option<&Deck>) -> laravel::Result<Summar
         total_cards: cards().count().await?,
         due_now: states().filter(CardState::due_at.le(&now)).count().await?,
         reviews_today: reviews()
-            .filter(Review::reviewed_at.ge(now.start_of_day()?))
+            .filter(Review::reviewed_at.ge(today.starts_at))
             .count()
             .await?,
         reviews_last_7_days: reviews()
             .filter(Review::reviewed_at.ge(now.minus(7.days())))
             .count()
             .await?,
-        streak_days: streak(user, deck, now.date()).await?,
+        streak_days: streaks.current,
+        longest_streak_days: streaks.longest,
+        studied_today: streaks.studied_today,
+        time_zone,
         retention_last_30_days: (recalled > 0).then(|| remembered as f64 / recalled as f64),
         slipping: slipping
             .iter()
@@ -326,47 +353,141 @@ pub async fn summary(user: &User, deck: Option<&Deck>) -> laravel::Result<Summar
     })
 }
 
-/// Consecutive UTC days with a review, ending today or, before today's first review, yesterday.
-async fn streak(user: &User, deck: Option<&Deck>, today: Date) -> laravel::Result<u32> {
+/// The time zone a learner's study days are counted in when they haven't chosen one.
+pub const DEFAULT_TIME_ZONE: &str = "UTC";
+
+/// The learner's chosen time zone, by its IANA name.
+pub async fn time_zone(user: &User) -> laravel::Result<Option<String>> {
+    let choice = LearnerChoice::query()
+        .filter(LearnerChoice::user_id.eq(user.id))
+        .first()
+        .await?;
+
+    Ok(choice.and_then(|choice| choice.time_zone))
+}
+
+/// Counts the learner's study days in this time zone from now on, or in UTC again with `None`.
+pub async fn choose_time_zone(user: &User, time_zone: Option<&str>) -> laravel::Result<Option<String>> {
+    let time_zone = match time_zone {
+        Some(name) => Some(known_time_zone(name).await?),
+        None => None,
+    };
+    let mut choice =
+        LearnerChoice::first_or_create(LearnerChoice::user_id.eq(user.id), create!(LearnerChoice { .. })).await?;
+
+    update!(choice {
+        time_zone: time_zone.clone()
+    })
+    .await?;
+
+    Ok(time_zone)
+}
+
+/// The name as the database's time zone list has it, so days are counted by the same rules.
+async fn known_time_zone(name: &str) -> laravel::Result<String> {
+    let unknown = || {
+        refuse(format!(
+            "{name:?} isn't a time zone name. Send an IANA name, such as Europe/Paris or America/New_York."
+        ))
+    };
+    let name = name.trim();
+
+    db::query!("SELECT name FROM pg_timezone_names WHERE name = {name}")
+        .select_as::<String>()
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(unknown)
+}
+
+#[derive(db::FromRow)]
+struct Today {
+    today: Date,
+    starts_at: Timestamp,
+}
+
+/// Today's date in the time zone, and the moment it began.
+async fn today_in(time_zone: &str) -> laravel::Result<Today> {
+    let now = laravel::now().timestamp();
+    let today = db::query!(
+        "SELECT ({now}::timestamptz AT TIME ZONE {time_zone})::date AS today,
+                (({now}::timestamptz AT TIME ZONE {time_zone})::date::timestamp AT TIME ZONE {time_zone})
+                    AT TIME ZONE 'UTC' AS starts_at"
+    )
+    .select_one_as::<Today>()
+    .await?;
+
+    today.ok_or_else(|| laravel::Error::msg("the database gave no date for today"))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Streaks {
+    current: u32,
+    longest: u32,
+    studied_today: bool,
+}
+
+/// The days the learner reviewed on, in the time zone, oldest first.
+async fn study_days(user: &User, deck: Option<&Deck>, time_zone: &str) -> laravel::Result<Vec<Date>> {
     let user_id = user.id;
 
-    let days = match deck.map(|deck| deck.id) {
+    match deck.map(|deck| deck.id) {
         None => {
             db::query!(
-                "SELECT DISTINCT reviewed_at::date AS day FROM card_history
-             WHERE user_id = {user_id} ORDER BY day DESC LIMIT 3660"
+                "SELECT DISTINCT ((reviewed_at AT TIME ZONE 'UTC') AT TIME ZONE {time_zone})::date AS day
+                 FROM card_history WHERE user_id = {user_id} ORDER BY day"
             )
             .select_as::<Date>()
-            .await?
+            .await
         }
         Some(deck_id) => {
             db::query!(
-                "SELECT DISTINCT reviewed_at::date AS day FROM card_history
-             WHERE user_id = {user_id}
-               AND card_id IN (SELECT id FROM cards WHERE user_id = {user_id} AND deck_id = {deck_id})
-             ORDER BY day DESC LIMIT 3660"
+                "SELECT DISTINCT ((reviewed_at AT TIME ZONE 'UTC') AT TIME ZONE {time_zone})::date AS day
+                 FROM card_history
+                 WHERE user_id = {user_id}
+                   AND card_id IN (SELECT id FROM cards WHERE user_id = {user_id} AND deck_id = {deck_id})
+                 ORDER BY day"
             )
             .select_as::<Date>()
-            .await?
+            .await
         }
-    };
+    }
+}
 
-    let mut streak = 0u32;
-    let mut expected = today;
+/// Runs of consecutive days in `days` (oldest first, no repeats). The current run ends today or,
+/// before today's first review, yesterday.
+fn streaks(days: &[Date], today: Date) -> laravel::Result<Streaks> {
+    let mut longest = 0u32;
+    let mut run = 0u32;
+    let mut previous: Option<Date> = None;
 
-    for day in days {
-        if streak == 0 && day == today.yesterday()? {
-            expected = day;
-        }
+    for &day in days {
+        run = match previous {
+            Some(previous) if previous.tomorrow()? == day => run.saturating_add(1),
+            _ => 1,
+        };
+        longest = longest.max(run);
+        previous = Some(day);
+    }
+
+    let studied_today = days.binary_search(&today).is_ok();
+    let start = if studied_today { today } else { today.yesterday()? };
+    let mut expected = start;
+    let mut current = 0u32;
+
+    for &day in days.iter().rev().skip_while(|&&day| day > start) {
         if day != expected {
             break;
         }
-
-        streak = streak.saturating_add(1);
+        current = current.saturating_add(1);
         expected = expected.yesterday()?;
     }
 
-    Ok(streak)
+    Ok(Streaks {
+        current,
+        longest,
+        studied_today,
+    })
 }
 
 #[derive(db::FromRow)]

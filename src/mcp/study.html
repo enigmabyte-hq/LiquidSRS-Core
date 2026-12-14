@@ -762,6 +762,13 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         screen = "summary";
         const retention = typeof data.retention_last_30_days === "number" ? Math.round(data.retention_last_30_days * 100) : null;
         const streak = data.streak_days || 0;
+        const longest = data.longest_streak_days || 0;
+        // Older servers don't send studied_today: their streak always counted today when it could.
+        const studiedToday = data.studied_today !== false;
+        const lastDot = studiedToday ? 6 : 5;
+        const streakNote = streak > 0 && !studiedToday
+            ? "Study today to keep it"
+            : longest > streak ? `Longest ${plural(longest, "day")}` : streak > 1 ? "Your longest yet" : "";
         const due = data.due_now || 0;
         const slipping = Array.isArray(data.slipping) ? data.slipping : [];
         const deck = (toolInput && toolInput.deck) || null;
@@ -775,7 +782,8 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             el("div", { class: "tile" }, [
                 el("span", { class: "label" }, [icon(ICONS.flame), "Streak"]),
                 el("span", { class: "value" }, [String(streak), el("small", { text: streak === 1 ? "day" : "days" })]),
-                el("div", { class: "week", "aria-hidden": "true" }, Array.from({ length: 7 }, (_, i) => el("i", { class: i >= 7 - Math.min(streak, 7) ? "on" : "" }))),
+                el("div", { class: "week", "aria-hidden": "true" }, Array.from({ length: 7 }, (_, i) => el("i", { class: i <= lastDot && i > lastDot - streak ? "on" : "" }))),
+                el("span", { class: "sub", text: streakNote }),
             ]),
             el("div", { class: "tile" }, [
                 el("span", { class: "label" }, [icon(ICONS.target), "Retention, 30 days"]),
