@@ -19,6 +19,8 @@ merging anything.
 - The tutor makes a card for each idea the learner settles in a session, linked to its subskill
   and its level, not only for what they missed.
 - Every query takes an optional deck.
+- `revise_decks` also makes, describes and deletes decks, and `revise_topics` renames and deletes
+  topics and subskills.
 
 ### Improving older items
 

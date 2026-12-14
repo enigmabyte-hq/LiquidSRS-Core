@@ -1,5 +1,5 @@
-//! Cleaning up a learner's decks after a review: edit, move, merge and delete cards and decks, and
-//! mark the cards that were looked at and kept as they are. Every change keeps the schedules and
+//! Cleaning up a learner's decks after a review: edit, move, merge and delete cards and decks,
+//! make and describe decks, and mark the cards that were looked at and kept as they are. Every change keeps the schedules and
 //! review history of the cards it keeps.
 
 use std::collections::BTreeSet;
@@ -39,10 +39,24 @@ pub(crate) enum Change {
     Delete { card_ids: Vec<u64> },
     /// Marks cards as reviewed and kept as they are, so the next review can skip them.
     Keep { card_ids: Vec<u64> },
-    /// Renames a deck.
-    RenameDeck { deck: String, name: String },
+    /// Makes an empty deck.
+    CreateDeck {
+        deck: String,
+        #[serde(default)]
+        description: Option<String>,
+    },
+    /// Renames a deck, sets its description, or both. An empty description removes it.
+    RenameDeck {
+        deck: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+    },
     /// Moves every card of `deck` into `into` and deletes `deck`. Ask the learner first.
     MergeDecks { deck: String, into: String },
+    /// Deletes a deck with all of its cards and their history. Ask the learner first.
+    DeleteDeck { deck: String },
 }
 
 /// How many cards and decks the changes touched.
@@ -54,6 +68,8 @@ pub(crate) struct Revised {
     pub kept: usize,
     pub renamed: usize,
     pub merged: usize,
+    pub decks_created: usize,
+    pub decks_deleted: usize,
 }
 
 /// Says what is wrong with the first change that can't be made, before anything is read.
@@ -69,8 +85,17 @@ pub(crate) fn check(changes: &[Change]) -> Result<(), String> {
             {
                 Some(format!("name between 1 and {MOST_CARDS_PER_CHANGE} cards"))
             }
-            Change::Move { deck, .. } => name(deck).err(),
-            Change::RenameDeck { deck, name: new } => name(deck).and(name(new)).err(),
+            Change::Move { deck, .. } | Change::CreateDeck { deck, .. } | Change::DeleteDeck { deck } => {
+                name(deck).err()
+            }
+            Change::RenameDeck {
+                name: None,
+                description: None,
+                ..
+            } => Some("give the deck a new name or a description".to_owned()),
+            Change::RenameDeck { deck, name: new, .. } => name(deck)
+                .and(new.as_deref().map_or(Ok(()), |new| name(new).map(drop)))
+                .err(),
             Change::MergeDecks { deck, into } if deck.trim() == into.trim() => {
                 Some("merge two different decks".to_owned())
             }
@@ -141,13 +166,34 @@ pub(crate) async fn apply(user: &User, changes: Vec<Change>, maker: &Maker) -> l
                     mark_reviewed(user, &ids, origin_id).await?;
                     revised.kept = revised.kept.saturating_add(ids.len());
                 }
-                Change::RenameDeck { deck, name: new } => {
-                    let deck = existing(user, &deck).await?.map_err(at)?;
-                    let new = name(&new).map_err(at)?;
-                    decks::update(user, deck.id, &new, deck.description.as_deref())
+                Change::CreateDeck { deck, description } => {
+                    decks::create(user, &name(&deck).map_err(at)?, description.as_deref())
                         .await
                         .map_err(named)?;
+                    revised.decks_created = revised.decks_created.saturating_add(1);
+                }
+                Change::RenameDeck {
+                    deck,
+                    name: new,
+                    description,
+                } => {
+                    let deck = existing(user, &deck).await?.map_err(at)?;
+                    let new = match new {
+                        Some(new) => name(&new).map_err(at)?,
+                        None => name(&deck.name).map_err(at)?,
+                    };
+                    let description = description.as_deref().or(deck.description.as_deref());
+                    decks::update(user, deck.id, &new, description).await.map_err(named)?;
                     revised.renamed = revised.renamed.saturating_add(1);
+                }
+                Change::DeleteDeck { deck } => {
+                    let deck = existing(user, &deck).await?.map_err(at)?;
+                    let cards = Card::query().filter(Card::deck_id.eq(deck.id)).count().await?;
+                    decks::delete(user, deck.id).await?;
+                    revised.deleted = revised
+                        .deleted
+                        .saturating_add(usize::try_from(cards).unwrap_or(usize::MAX));
+                    revised.decks_deleted = revised.decks_deleted.saturating_add(1);
                 }
                 Change::MergeDecks { deck, into } => {
                     let from = existing(user, &deck).await?.map_err(at)?;

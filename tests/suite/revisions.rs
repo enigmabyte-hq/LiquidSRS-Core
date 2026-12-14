@@ -2,7 +2,7 @@
 //! it keeps, a call makes all of its changes or none, and moves reach the servers a learner syncs
 //! with.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use app::actions::reviews;
 use app::actions::{archives, deck_review};
@@ -153,7 +153,10 @@ async fn moving_renaming_and_merging_keep_every_schedule(app: Application) {
 
     assert_eq!(
         result["structuredContent"],
-        json!({ "edited": 0, "moved": 2, "deleted": 0, "kept": 0, "renamed": 1, "merged": 1 })
+        json!({
+            "edited": 0, "moved": 2, "deleted": 0, "kept": 0, "renamed": 1, "merged": 1,
+            "decks_created": 0, "decks_deleted": 0,
+        })
     );
     assert_eq!(deck_of(spanish[0]).await, "Español");
     assert_eq!(deck_of(spanish[1]).await, "Numbers");
@@ -183,6 +186,131 @@ async fn moving_renaming_and_merging_keep_every_schedule(app: Application) {
         1,
         "the merged deck"
     );
+}
+
+#[laravel::test]
+async fn a_deck_can_be_made_described_and_deleted_with_its_cards(app: Application) {
+    let (user, token) = learner().await;
+    let (other, other_token) = learner().await;
+    let kept = make(&app, &token, "Spanish", &["uno"]).await;
+    let gone = make(&app, &token, "Getting started", &["one", "two", "three"]).await;
+    let theirs = make(&app, &other_token, "Getting started", &["one"]).await;
+    studied(&user, &app, &gone).await;
+
+    let result = revise(
+        &app,
+        &token,
+        json!([
+            { "action": "create_deck", "deck": "Verbs", "description": "Irregular ones first" },
+            { "action": "rename_deck", "deck": "Spanish", "description": "From the course" },
+            { "action": "delete_deck", "deck": "Getting started" },
+        ]),
+    )
+    .await;
+
+    assert_eq!(
+        result["structuredContent"],
+        json!({
+            "edited": 0, "moved": 0, "deleted": 3, "kept": 0, "renamed": 1, "merged": 0,
+            "decks_created": 1, "decks_deleted": 1,
+        })
+    );
+    let decks: BTreeMap<String, Option<String>> = Deck::query()
+        .filter(Deck::user_id.eq(user.id))
+        .get()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|deck| (deck.name, deck.description))
+        .collect();
+    assert_eq!(
+        decks,
+        BTreeMap::from([
+            ("Spanish".to_owned(), Some("From the course".to_owned())),
+            ("Verbs".to_owned(), Some("Irregular ones first".to_owned())),
+        ])
+    );
+    for id in &gone {
+        assert!(Card::find(*id).await.unwrap().is_none());
+        assert_eq!(
+            Review::query().filter(Review::card_id.eq(*id)).count().await.unwrap(),
+            0
+        );
+    }
+    assert!(Card::find(kept[0]).await.unwrap().is_some());
+    assert!(Card::find(theirs[0]).await.unwrap().is_some());
+    assert!(deck_named(&other, "Getting started").await);
+    assert_eq!(
+        DeletedRecord::query()
+            .filter(DeletedRecord::user_id.eq(user.id))
+            .count()
+            .await
+            .unwrap(),
+        4,
+        "the deck and its three cards"
+    );
+}
+
+#[laravel::test]
+async fn a_deleted_deck_is_deleted_on_a_server_the_learner_syncs_with(app: Application) {
+    let (from, token) = learner().await;
+    let to = User::factory().create().await.unwrap();
+    make(&app, &token, "Spanish", &["uno"]).await;
+    make(&app, &token, "Getting started", &["one", "two"]).await;
+    archives::import(&to, &archives::export(&from).await.unwrap())
+        .await
+        .unwrap();
+    app.travel(1.minute());
+
+    let result = revise(
+        &app,
+        &token,
+        json!([{ "action": "delete_deck", "deck": "Getting started" }]),
+    )
+    .await;
+    assert!(!refused(&result), "{result}");
+    app.travel(1.minute());
+    archives::import(&to, &archives::export(&from).await.unwrap())
+        .await
+        .unwrap();
+
+    assert!(!deck_named(&to, "Getting started").await);
+    assert!(deck_named(&to, "Spanish").await);
+    assert_eq!(Card::query().filter(Card::user_id.eq(to.id)).count().await.unwrap(), 1);
+}
+
+#[laravel::test]
+async fn deck_changes_that_cant_be_made_are_refused(app: Application) {
+    let (_, token) = learner().await;
+    make(&app, &token, "Spanish", &["uno"]).await;
+
+    for (changes, says) in [
+        (json!([{ "action": "create_deck", "deck": "Spanish" }]), "already"),
+        (json!([{ "action": "create_deck", "deck": " " }]), "name a deck"),
+        (json!([{ "action": "delete_deck", "deck": "Italian" }]), "no deck"),
+        (
+            json!([{ "action": "rename_deck", "deck": "Spanish" }]),
+            "new name or a description",
+        ),
+        (
+            json!([{ "action": "create_deck", "deck": "Verbs", "description": "x".repeat(1_001) }]),
+            "description",
+        ),
+        (
+            json!([{ "action": "delete_deck", "deck": "Spanish" }, { "action": "delete_deck", "deck": "Spanish" }]),
+            "Change 2",
+        ),
+    ] {
+        let result = revise(&app, &token, changes.clone()).await;
+        assert!(refused(&result), "{changes}");
+        assert!(
+            result["content"][0]["text"].as_str().unwrap().contains(says),
+            "{changes}: {result}"
+        );
+    }
+
+    assert_eq!(Deck::query().filter(Deck::name.eq("Verbs")).count().await.unwrap(), 0);
+    assert_eq!(Deck::query().filter(Deck::name.eq("Spanish")).count().await.unwrap(), 1);
 }
 
 #[laravel::test]
@@ -334,6 +462,8 @@ enum Step {
     Delete(Vec<usize>),
     Keep(Vec<usize>),
     Merge(u8, u8),
+    CreateDeck(u8),
+    DeleteDeck(u8),
 }
 
 fn steps() -> impl Strategy<Value = Vec<Step>> {
@@ -344,13 +474,16 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         cards.clone().prop_map(Step::Delete),
         cards.prop_map(Step::Keep),
         (0u8..3, 0u8..3).prop_map(|(from, into)| Step::Merge(from, into)),
+        (0u8..3).prop_map(Step::CreateDeck),
+        (0u8..3).prop_map(Step::DeleteDeck),
     ];
 
     prop::collection::vec(step, 1..8)
 }
 
-/// Random edits, moves, deletes, keeps and merges, each sent alone, against a plain model of
-/// which deck each card is in and what its front says. Surviving cards keep their history.
+/// Random edits, moves, deletes, keeps, merges and deck creates and deletes, each sent alone,
+/// against a plain model of the learner's decks, which deck each card is in and what its front
+/// says. Surviving cards keep their history.
 #[laravel::test]
 async fn changes_agree_with_a_model_of_the_decks(app: Application) {
     for steps in samples(steps()) {
@@ -371,6 +504,7 @@ async fn changes_agree_with_a_model_of_the_decks(app: Application) {
             let deck = if index < 3 { "Deck 0" } else { "Deck 1" };
             model.insert(*id, (deck.to_owned(), ["a", "b", "c", "d", "e"][index].to_owned()));
         }
+        let mut decks: BTreeSet<String> = BTreeSet::from(["Deck 0".to_owned(), "Deck 1".to_owned()]);
 
         for (index, step) in steps.iter().enumerate() {
             let pick = |cards: &[usize]| {
@@ -399,6 +533,7 @@ async fn changes_agree_with_a_model_of_the_decks(app: Application) {
                         for id in &chosen {
                             model.get_mut(id).unwrap().0 = deck.clone();
                         }
+                        decks.insert(deck.clone());
                     }
                     (
                         json!([{ "action": "move", "card_ids": chosen, "deck": deck }]),
@@ -422,20 +557,30 @@ async fn changes_agree_with_a_model_of_the_decks(app: Application) {
                 }
                 Step::Merge(from, into) => {
                     let (from, into) = (format!("Deck {from}"), format!("Deck {into}"));
-                    let has_from = deck_named(&user, &from).await;
-                    let has_into = deck_named(&user, &into).await;
-                    let accepted = from != into && has_from && has_into;
+                    let accepted = from != into && decks.contains(&from) && decks.contains(&into);
                     if accepted {
                         for (deck, _) in model.values_mut() {
                             if *deck == from {
                                 *deck = into.clone();
                             }
                         }
+                        decks.remove(&from);
                     }
                     (
                         json!([{ "action": "merge_decks", "deck": from, "into": into }]),
                         accepted,
                     )
+                }
+                Step::CreateDeck(deck) => {
+                    let deck = format!("Deck {deck}");
+                    let accepted = decks.insert(deck.clone());
+                    (json!([{ "action": "create_deck", "deck": deck }]), accepted)
+                }
+                Step::DeleteDeck(deck) => {
+                    let deck = format!("Deck {deck}");
+                    let accepted = decks.remove(&deck);
+                    model.retain(|_, (card_deck, _)| *card_deck != deck);
+                    (json!([{ "action": "delete_deck", "deck": deck }]), accepted)
                 }
             };
 
@@ -447,6 +592,15 @@ async fn changes_agree_with_a_model_of_the_decks(app: Application) {
                 actual.insert(card.id, (deck_of(card.id).await, card.front.clone()));
             }
             assert_eq!(actual, model, "{steps:?}");
+            let names: BTreeSet<String> = Deck::query()
+                .filter(Deck::user_id.eq(user.id))
+                .get()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|deck| deck.name)
+                .collect();
+            assert_eq!(names, decks, "{steps:?}");
         }
 
         for id in model.keys() {

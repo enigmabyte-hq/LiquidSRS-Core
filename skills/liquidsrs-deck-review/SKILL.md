@@ -45,7 +45,9 @@ full model id, version included, as `model`:
 - `move` cards to another deck, made if it doesn't exist.
 - `delete` cards, only ones the learner agreed to.
 - `keep` cards you checked and left as they are, so the next review can skip them.
-- `rename_deck`, and `merge_decks` to move every card of one deck into another.
+- `create_deck`, and `rename_deck` to give a deck a new name, a description, or both.
+- `merge_decks` to move every card of one deck into another, and `delete_deck` to delete a deck
+  with all of its cards, only ones the learner agreed to.
 
 If one change in a call can't be made, none of that call's changes are made, and the message
 says which one and why. Fix it and send the call again.
