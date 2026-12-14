@@ -15,12 +15,13 @@ merging anything.
 - Every card and subskill records the Core version that saved it and the model that wrote it.
   `review_decks` can show the items of one model, and `revise_decks` edits, moves, merges and
   deletes them, and marks the ones it checked and kept.
-- A subskill can have parts, up to three levels deep, and prerequisites within its topic.
+- A subskill can have parts, up to four levels deep, and prerequisites within its topic.
 - The tutor makes a card for each idea the learner settles in a session, linked to its subskill
   and its level, not only for what they missed.
 - Every query takes an optional deck.
-- `revise_decks` also makes, describes and deletes decks, and `revise_topics` renames and deletes
-  topics and subskills.
+- `revise_decks` also makes, describes and deletes decks, and `revise_topics` renames, moves and
+  deletes topics and subskills. A move takes a subskill with its parts, or a whole topic, to any
+  place in any topic with its levels, history, answers and cards.
 
 ### Improving older items
 
@@ -34,3 +35,5 @@ merging anything.
 - Decks with a handful of cards on the same subject as another deck: merge them.
 - Tutor topics with many subskills side by side: group them into parts with `tutor_state`, and
   add the prerequisites the learner should learn first.
+- Tutor topics that are parts of one larger subject: move them into a topic for that subject with
+  `move` in `revise_topics`, so their progress counts toward it.
