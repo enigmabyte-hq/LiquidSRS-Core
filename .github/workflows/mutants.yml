@@ -6,20 +6,56 @@
 # Start it by hand from the Actions tab, on main, before running the Release workflow, which
 # refuses to build a commit without a passing run. The job lives in enigmabyte-hq/.github.
 #
+# Choose the scope when you start it:
+#   full                every mutant in the crate. A breaking release needs this: 0.2.x to 0.3.0,
+#                       or 1.x to 2.0.0.
+#   since last release  only the mutants in the lines changed since the newest published release.
+#                       Enough for any other release.
+#
 # It installs a third-party tool, so it is kept out of the release workflow entirely.
 name: Mutation testing
+# release.yml reads the scope from this title.
+run-name: Mutation testing (${{ inputs.scope }})
 
 on:
     workflow_dispatch:
+        inputs:
+            scope:
+                description: full for a breaking release, since last release for any other
+                type: choice
+                options:
+                    - full
+                    - since last release
+                default: full
 
 permissions:
     contents: read
 
 jobs:
+    last-release:
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        outputs:
+            tag: ${{ steps.tag.outputs.tag }}
+        steps:
+            - id: tag
+              if: inputs.scope == 'since last release'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name) || {
+                      echo "::error::No published release to compare with. Run the full scope."
+                      exit 1
+                  }
+                  echo "Testing the mutants in the lines changed since $tag" >> "$GITHUB_STEP_SUMMARY"
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
     mutants:
-        uses: enigmabyte-hq/.github/.github/workflows/rust-crate-mutants.yml@ce4ae94b4d6e85a7987527be23aa43465cbc93fe # main
+        needs: last-release
+        uses: enigmabyte-hq/.github/.github/workflows/rust-crate-mutants.yml@c5f6530f54fdc1f7ac12e8650dce1574b68ba60c # main
         with:
             rust-version: '1.100.1' # keep in step with ci.yml
             databases: '["postgresql"]' # the only database this crate supports
             shards: 8
+            since: ${{ needs.last-release.outputs.tag }}
             timeout-minutes: 360
