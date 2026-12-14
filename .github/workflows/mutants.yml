@@ -52,7 +52,7 @@ jobs:
 
     mutants:
         needs: last-release
-        uses: enigmabyte-hq/.github/.github/workflows/rust-crate-mutants.yml@14974d39bcaadc06ffa247db9bbf1022a553db52 # mutants-since-a-release
+        uses: enigmabyte-hq/.github/.github/workflows/rust-crate-mutants.yml@c5f6530f54fdc1f7ac12e8650dce1574b68ba60c # main
         with:
             rust-version: '1.100.1' # keep in step with ci.yml
             databases: '["postgresql"]' # the only database this crate supports
