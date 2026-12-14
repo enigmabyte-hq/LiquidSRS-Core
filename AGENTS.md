@@ -12,11 +12,11 @@ This is a headless Laravel for Rust application: models, scheduling, the MCP ser
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `database/migrations/` — SQL migrations.
-- `tests/` — Feature and direct component tests (`#[laravel::test]`).
+- `tests/suite/` — Feature and direct component tests (`#[laravel::test]`), one module per file in `tests/suite/main.rs`, built as a single test binary so a change rebuilds and links once and the tests run side by side. Only a test that changes the whole process (an environment variable, a once-per-process report) gets its own file in `tests/`.
 
 ## Commands
 
-- Run tests: `cargo test` (filter by name, e.g. `cargo test posts`)
+- Run tests: `cargo test` (filter by name, e.g. `cargo test posts`, or one file with `cargo test --test suite tutor::`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
 - Lint Rust: `cargo clippy --all-targets`
 - Format Rust: `cargo fmt`
