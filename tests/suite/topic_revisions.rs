@@ -312,6 +312,21 @@ async fn a_call_with_a_change_that_cant_be_made_changes_nothing(app: Application
     assert_eq!(after["skill_map"]["subskills"], before["skill_map"]["subskills"]);
 }
 
+/// A call takes up to 100 changes.
+#[laravel::test]
+async fn a_call_takes_up_to_a_hundred_changes(app: Application) {
+    let (_, token) = learner().await;
+    save(&app, &token, "Rust", rust_map()).await;
+    let keep_name = json!({ "action": "rename_topic", "topic": "Rust", "name": "Rust" });
+
+    let hundred = revise(&app, &token, json!(vec![keep_name.clone(); 100])).await;
+    assert_eq!(hundred["structuredContent"]["topics_renamed"], 100, "{hundred}");
+
+    let refusal = revise(&app, &token, json!(vec![keep_name; 101])).await;
+    assert!(refused(&refusal), "{refusal}");
+    assert!(message(&refusal).contains("between 1 and 100"), "{refusal}");
+}
+
 #[laravel::test]
 async fn revise_topics_is_marked_destructive(app: Application) {
     let (_, token) = learner().await;
