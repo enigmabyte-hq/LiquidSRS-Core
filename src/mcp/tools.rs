@@ -245,6 +245,7 @@ struct CreateCards {
 
 #[derive(Deserialize, JsonSchema)]
 struct GetDueCards {
+    /// Only this deck's cards, by name. Leave it out for every deck.
     #[serde(default)]
     deck: Option<String>,
     /// How many due reviews the learner wants. Leave it out for all of them.
@@ -287,10 +288,18 @@ struct SendFeedback {
 #[derive(Deserialize, JsonSchema)]
 struct SearchCards {
     query: String,
+    /// Only this deck's cards, by name. Leave it out for every deck.
     #[serde(default)]
     deck: Option<String>,
     #[serde(default)]
     limit: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct StudySummary {
+    /// Only this deck's cards, by name. Leave it out for every deck.
+    #[serde(default)]
+    deck: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -442,12 +451,17 @@ impl Server {
     }
 
     #[tool(
-        description = "Summarize the user's study: streak, retention, reviews, what is due and which cards are slipping.",
+        description = "Summarize the user's study, in all decks or one: streak, retention, reviews, what is due and which cards are slipping.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
-    async fn study_summary(&self) -> ToolResult {
-        output(study::summary(&self.user).await?)
+    async fn study_summary(&self, Parameters(input): Parameters<StudySummary>) -> ToolResult {
+        let deck = match &input.deck {
+            Some(name) => Some(find_deck(&self.user, name).await?),
+            None => None,
+        };
+
+        output(study::summary(&self.user, deck.as_ref()).await?)
     }
 
     #[tool(
