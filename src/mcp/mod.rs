@@ -1,5 +1,6 @@
 //! A Model Context Protocol server over streamable HTTP, built on the official `rmcp` SDK.
 
+mod prompts;
 mod study_app;
 mod tools;
 
@@ -9,6 +10,7 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 
 use crate::models::User;
+pub(crate) use prompts::{DECK_REVIEW_SKILL, TUTOR_SKILL};
 use tools::Server;
 
 /// The service that answers one learner's request. Each request stands alone and gets a plain JSON

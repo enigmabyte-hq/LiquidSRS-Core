@@ -440,7 +440,7 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
                 }
                 if let Some(existing) = card_by_uid.get(&card.uid) {
                     if is_later(card.updated_at, existing.updated_at)
-                        && update_card(user, existing, card, &mut origin_ids).await?
+                        && update_card(user, existing, deck_id, card, &mut origin_ids).await?
                     {
                         imported.updated = imported.updated.saturating_add(1);
                     }
@@ -603,9 +603,11 @@ fn free_name(name: &str, names: &HashMap<String, u64>) -> String {
 }
 
 /// Takes the archive's sides for a card of the same kind, when they fit the learner's room.
+/// Brings a card to its later version: its sides, and the deck it is in.
 async fn update_card(
     user: &User,
     card: &Card,
+    deck_id: u64,
     archived: &ArchivedCard,
     origin_ids: &mut HashMap<ArchivedOrigin, u64>,
 ) -> laravel::Result<bool> {
@@ -617,7 +619,14 @@ async fn update_card(
         return Ok(false);
     }
     if card.front == front && card.back == back && card.html == html {
-        return Ok(false);
+        if card.deck_id == deck_id {
+            return Ok(false);
+        }
+        let mut card = card.clone();
+        update!(card { deck_id: deck_id }).await?;
+        keep_time(Table::Cards, card.id, archived.updated_at).await?;
+
+        return Ok(true);
     }
 
     let size = |front: &str, back: &str, html: Option<&String>| {
@@ -633,6 +642,7 @@ async fn update_card(
 
     let mut card = card.clone();
     update!(card {
+        deck_id: deck_id,
         front: front,
         back: back,
         html: html,

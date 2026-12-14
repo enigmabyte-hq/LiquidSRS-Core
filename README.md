@@ -12,9 +12,10 @@ your assistant is the interface. It is built on [Laravel for Rust](https://larav
 PostgreSQL.
 
 - Basic, reverse, cloze and custom HTML cards
-- Eight MCP tools for creating cards, reviewing what's due, searching, study summaries and feedback
+- Ten MCP tools for creating cards, reviewing what's due, searching, study summaries, cleaning up decks and feedback
 - Flashcards, a progress panel, your decks and your tutor skill maps shown right in the conversation, in assistants that support MCP Apps
 - A Socratic tutor skill (`skills/liquidsrs-tutor`) that turns what you learn into cards
+- A deck review skill (`skills/liquidsrs-deck-review`) that brings cards made by older models up to date
 - CSV import, and CSV and JSON export
 
 ## Getting started

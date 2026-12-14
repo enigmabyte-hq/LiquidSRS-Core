@@ -1,0 +1,422 @@
+//! Cleaning up decks with revise_decks: every change keeps the schedule and history of the cards
+//! it keeps, a call makes all of its changes or none, and moves reach the servers a learner syncs
+//! with.
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use app::actions::archives;
+use app::actions::reviews;
+use app::models::{Card, CardSource, CardState, Deck, DeletedRecord, Origin, Review, User};
+use app::support::scheduling::Grade;
+use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
+use proptest::prelude::*;
+use serde_json::Value;
+
+use common::{call, learner, refused, samples, try_call};
+
+async fn make(app: &Application, token: &str, deck: &str, fronts: &[&str]) -> Vec<u64> {
+    let cards: Vec<Value> = fronts
+        .iter()
+        .map(|front| json!({ "front": front, "back": "answer" }))
+        .collect();
+
+    call(app, token, "create_cards", json!({ "deck": deck, "cards": cards })).await["card_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_u64().unwrap())
+        .collect()
+}
+
+async fn revise(app: &Application, token: &str, changes: Value) -> Value {
+    try_call(
+        app,
+        token,
+        "revise_decks",
+        json!({ "changes": changes, "model": "claude-opus-5-5" }),
+    )
+    .await
+}
+
+/// Reps, lapses, stability and how many reviews a card has.
+type Schedule = (i32, i32, Option<f64>, u64);
+
+/// What a card's schedule and history look like, to compare before and after a change.
+async fn schedule(card_id: u64) -> Schedule {
+    let state = CardState::query()
+        .filter(CardState::card_id.eq(card_id))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    let reviews = Review::query()
+        .filter(Review::card_id.eq(card_id))
+        .count()
+        .await
+        .unwrap();
+
+    (state.reps, state.lapses, state.stability, reviews)
+}
+
+async fn deck_of(card_id: u64) -> String {
+    let card = Card::find(card_id).await.unwrap().unwrap();
+    Deck::find(card.deck_id).await.unwrap().unwrap().name
+}
+
+async fn studied(user: &User, app: &Application, card_ids: &[u64]) {
+    for id in card_ids {
+        reviews::record(user, *id, Grade::Good, CardSource::Mcp).await.unwrap();
+    }
+    app.travel(1.minute());
+}
+
+#[laravel::test]
+async fn an_edit_keeps_the_schedule_and_stamps_the_card(app: Application) {
+    let (user, token) = learner().await;
+    let ids = make(&app, &token, "Spanish", &["hola"]).await;
+    studied(&user, &app, &ids).await;
+    let before = schedule(ids[0]).await;
+
+    let result = revise(
+        &app,
+        &token,
+        json!([{ "action": "edit", "card_id": ids[0], "front": "¡Hola!", "back": "hello" }]),
+    )
+    .await;
+
+    assert!(!refused(&result), "{result}");
+    assert_eq!(result["structuredContent"]["edited"], 1);
+    assert_eq!(schedule(ids[0]).await, before);
+    let card = Card::find(ids[0]).await.unwrap().unwrap();
+    assert_eq!((card.front.as_str(), card.back.as_str()), ("¡Hola!", "hello"));
+    let made = Origin::find(card.origin_id.unwrap()).await.unwrap().unwrap();
+    assert_eq!(made.model, "claude-opus-5-5");
+}
+
+#[laravel::test]
+async fn keeping_cards_marks_them_reviewed_without_changing_them(app: Application) {
+    let (_, token) = learner().await;
+    let ids = make(&app, &token, "Spanish", &["uno", "dos"]).await;
+    let before = Card::find(ids[0]).await.unwrap().unwrap();
+    app.travel(1.minute());
+
+    let result = revise(&app, &token, json!([{ "action": "keep", "card_ids": [ids[0]] }])).await;
+    assert_eq!(result["structuredContent"]["kept"], 1);
+
+    let review = call(&app, &token, "review_decks", json!({})).await;
+    let cards = review["cards"].as_array().unwrap();
+    assert_eq!(cards[0]["reviewed"]["model"], "claude-opus-5-5");
+    assert!(cards[0]["reviewed_at"].is_string());
+    assert!(cards[1].get("reviewed").is_none());
+    let after = Card::find(ids[0]).await.unwrap().unwrap();
+    assert_eq!(
+        after.updated_at, before.updated_at,
+        "a kept card isn't sent on as changed"
+    );
+}
+
+#[laravel::test]
+async fn moving_renaming_and_merging_keep_every_schedule(app: Application) {
+    let (user, token) = learner().await;
+    let spanish = make(&app, &token, "Spanish", &["uno", "dos"]).await;
+    let extra = make(&app, &token, "Spanish 2", &["tres"]).await;
+    studied(&user, &app, &[spanish[0], extra[0]]).await;
+    let before = [
+        schedule(spanish[0]).await,
+        schedule(spanish[1]).await,
+        schedule(extra[0]).await,
+    ];
+
+    let result = revise(
+        &app,
+        &token,
+        json!([
+            { "action": "move", "card_ids": [spanish[1]], "deck": "Numbers" },
+            { "action": "merge_decks", "deck": "Spanish 2", "into": "Spanish" },
+            { "action": "rename_deck", "deck": "Spanish", "name": "Español" },
+        ]),
+    )
+    .await;
+
+    assert_eq!(
+        result["structuredContent"],
+        json!({ "edited": 0, "moved": 2, "deleted": 0, "kept": 0, "renamed": 1, "merged": 1 })
+    );
+    assert_eq!(deck_of(spanish[0]).await, "Español");
+    assert_eq!(deck_of(spanish[1]).await, "Numbers");
+    assert_eq!(deck_of(extra[0]).await, "Español");
+    let after = [
+        schedule(spanish[0]).await,
+        schedule(spanish[1]).await,
+        schedule(extra[0]).await,
+    ];
+    assert_eq!(after, before);
+    let names: Vec<String> = Deck::query()
+        .filter(Deck::user_id.eq(user.id))
+        .order_by(Deck::name)
+        .get()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|deck| deck.name)
+        .collect();
+    assert_eq!(names, ["Español", "Numbers"]);
+    assert_eq!(
+        DeletedRecord::query()
+            .filter(DeletedRecord::user_id.eq(user.id))
+            .count()
+            .await
+            .unwrap(),
+        1,
+        "the merged deck"
+    );
+}
+
+#[laravel::test]
+async fn a_call_with_a_change_that_cant_be_made_changes_nothing(app: Application) {
+    let (_, token) = learner().await;
+    let (_, other) = learner().await;
+    let mine = make(&app, &token, "Spanish", &["uno", "dos"]).await;
+    let theirs = make(&app, &other, "French", &["un"]).await;
+    make(&app, &token, "French", &["un"]).await;
+
+    for (changes, says) in [
+        (
+            json!([{ "action": "delete", "card_ids": [mine[0]] }, { "action": "delete", "card_ids": [theirs[0]] }]),
+            "Change 2",
+        ),
+        (
+            json!([{ "action": "edit", "card_id": theirs[0], "front": "x" }]),
+            "Change 1",
+        ),
+        (
+            json!([{ "action": "delete", "card_ids": [mine[0]] }, { "action": "rename_deck", "deck": "Spanish", "name": "French" }]),
+            "already",
+        ),
+        (
+            json!([{ "action": "merge_decks", "deck": "Italian", "into": "Spanish" }]),
+            "no deck",
+        ),
+        (
+            json!([{ "action": "merge_decks", "deck": "Spanish", "into": " Spanish " }]),
+            "different",
+        ),
+        (json!([{ "action": "keep", "card_ids": [] }]), "between 1"),
+        (
+            json!([{ "action": "edit", "card_id": mine[1], "front": "  " }]),
+            "front",
+        ),
+        (json!([]), "between 1"),
+    ] {
+        let result = revise(&app, &token, changes.clone()).await;
+        assert!(refused(&result), "{changes}");
+        assert!(
+            result["content"][0]["text"].as_str().unwrap().contains(says),
+            "{changes}: {result}"
+        );
+    }
+
+    for id in mine.iter().chain(&theirs) {
+        assert!(Card::find(*id).await.unwrap().is_some());
+    }
+    assert_eq!(deck_of(mine[0]).await, "Spanish");
+}
+
+/// A learner moves and merges cards on one server and syncs by archive with another that has the
+/// old layout. The other server ends with the same decks and schedules.
+#[laravel::test]
+async fn moves_and_merges_reach_a_server_with_the_old_layout(app: Application) {
+    let (from, token) = learner().await;
+    let to = User::factory().create().await.unwrap();
+    let spanish = make(&app, &token, "Spanish", &["uno", "dos"]).await;
+    let extra = make(&app, &token, "Extra", &["tres"]).await;
+    studied(&from, &app, &[spanish[0], extra[0]]).await;
+    archives::import(&to, &archives::export(&from).await.unwrap())
+        .await
+        .unwrap();
+    app.travel(1.minute());
+
+    let result = revise(
+        &app,
+        &token,
+        json!([
+            { "action": "move", "card_ids": [spanish[1]], "deck": "Numbers" },
+            { "action": "merge_decks", "deck": "Extra", "into": "Spanish" },
+        ]),
+    )
+    .await;
+    assert!(!refused(&result), "{result}");
+    app.travel(1.minute());
+    archives::import(&to, &archives::export(&from).await.unwrap())
+        .await
+        .unwrap();
+
+    let layout = async |user: &User| {
+        let decks: BTreeMap<u64, String> = Deck::query()
+            .filter(Deck::user_id.eq(user.id))
+            .get()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|deck| (deck.id, deck.name))
+            .collect();
+        let mut cards: Vec<(String, String, Schedule)> = Vec::new();
+        for card in Card::query().filter(Card::user_id.eq(user.id)).get().await.unwrap() {
+            cards.push((
+                decks[&card.deck_id].clone(),
+                card.front.clone(),
+                schedule(card.id).await,
+            ));
+        }
+        cards.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        cards
+    };
+    let expected = layout(&from).await;
+    let copied = layout(&to).await;
+    assert_eq!(copied.len(), expected.len());
+    for (copy, original) in copied.iter().zip(&expected) {
+        assert_eq!(
+            (&copy.0, &copy.1, copy.2.0, copy.2.3),
+            (&original.0, &original.1, original.2.0, original.2.3)
+        );
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Edit(usize),
+    Move(Vec<usize>, u8),
+    Delete(Vec<usize>),
+    Keep(Vec<usize>),
+    Merge(u8, u8),
+}
+
+fn steps() -> impl Strategy<Value = Vec<Step>> {
+    let cards = prop::collection::vec(0usize..8, 1..3);
+    let step = prop_oneof![
+        (0usize..8).prop_map(Step::Edit),
+        (cards.clone(), 0u8..3).prop_map(|(cards, deck)| Step::Move(cards, deck)),
+        cards.clone().prop_map(Step::Delete),
+        cards.prop_map(Step::Keep),
+        (0u8..3, 0u8..3).prop_map(|(from, into)| Step::Merge(from, into)),
+    ];
+
+    prop::collection::vec(step, 1..8)
+}
+
+/// Random edits, moves, deletes, keeps and merges, each sent alone, against a plain model of
+/// which deck each card is in and what its front says. Surviving cards keep their history.
+#[laravel::test]
+async fn changes_agree_with_a_model_of_the_decks(app: Application) {
+    for steps in samples(steps()) {
+        app.travel(2.minutes());
+        let (user, token) = learner().await;
+        let mut ids = make(&app, &token, "Deck 0", &["a", "b", "c"]).await;
+        ids.extend(make(&app, &token, "Deck 1", &["d", "e"]).await);
+        studied(&user, &app, &ids).await;
+        let histories: BTreeMap<u64, u64> = {
+            let mut histories = BTreeMap::new();
+            for id in &ids {
+                histories.insert(*id, schedule(*id).await.3);
+            }
+            histories
+        };
+        let mut model: BTreeMap<u64, (String, String)> = BTreeMap::new();
+        for (index, id) in ids.iter().enumerate() {
+            let deck = if index < 3 { "Deck 0" } else { "Deck 1" };
+            model.insert(*id, (deck.to_owned(), ["a", "b", "c", "d", "e"][index].to_owned()));
+        }
+
+        for (index, step) in steps.iter().enumerate() {
+            let pick = |cards: &[usize]| {
+                cards
+                    .iter()
+                    .filter_map(|card| ids.get(*card).copied())
+                    .collect::<Vec<u64>>()
+            };
+            let alive = |cards: &[u64]| cards.iter().all(|id| model.contains_key(id));
+
+            let (changes, accepted) = match step {
+                Step::Edit(card) => {
+                    let Some(&id) = ids.get(*card) else { continue };
+                    let front = format!("edited {index}");
+                    let accepted = model.contains_key(&id);
+                    if accepted {
+                        model.get_mut(&id).unwrap().1 = front.clone();
+                    }
+                    (json!([{ "action": "edit", "card_id": id, "front": front }]), accepted)
+                }
+                Step::Move(cards, deck) => {
+                    let chosen = pick(cards);
+                    let deck = format!("Deck {deck}");
+                    let accepted = !chosen.is_empty() && alive(&chosen);
+                    if accepted {
+                        for id in &chosen {
+                            model.get_mut(id).unwrap().0 = deck.clone();
+                        }
+                    }
+                    (
+                        json!([{ "action": "move", "card_ids": chosen, "deck": deck }]),
+                        accepted,
+                    )
+                }
+                Step::Delete(cards) | Step::Keep(cards) => {
+                    let chosen = pick(cards);
+                    let accepted = !chosen.is_empty() && alive(&chosen);
+                    let action = if matches!(step, Step::Delete(_)) {
+                        "delete"
+                    } else {
+                        "keep"
+                    };
+                    if accepted && action == "delete" {
+                        for id in &chosen {
+                            model.remove(id);
+                        }
+                    }
+                    (json!([{ "action": action, "card_ids": chosen }]), accepted)
+                }
+                Step::Merge(from, into) => {
+                    let (from, into) = (format!("Deck {from}"), format!("Deck {into}"));
+                    let has_from = deck_named(&user, &from).await;
+                    let has_into = deck_named(&user, &into).await;
+                    let accepted = from != into && has_from && has_into;
+                    if accepted {
+                        for (deck, _) in model.values_mut() {
+                            if *deck == from {
+                                *deck = into.clone();
+                            }
+                        }
+                    }
+                    (
+                        json!([{ "action": "merge_decks", "deck": from, "into": into }]),
+                        accepted,
+                    )
+                }
+            };
+
+            let result = revise(&app, &token, changes.clone()).await;
+            assert_eq!(!refused(&result), accepted, "{changes}: {result}\n{steps:?}");
+
+            let mut actual: BTreeMap<u64, (String, String)> = BTreeMap::new();
+            for card in Card::query().filter(Card::user_id.eq(user.id)).get().await.unwrap() {
+                actual.insert(card.id, (deck_of(card.id).await, card.front.clone()));
+            }
+            assert_eq!(actual, model, "{steps:?}");
+        }
+
+        for id in model.keys() {
+            assert_eq!(schedule(*id).await.3, histories[id], "{steps:?}");
+        }
+    }
+}
+
+async fn deck_named(user: &User, name: &str) -> bool {
+    Deck::query()
+        .filter(Deck::user_id.eq(user.id) & Deck::name.eq(name))
+        .exists()
+        .await
+        .unwrap()
+}
