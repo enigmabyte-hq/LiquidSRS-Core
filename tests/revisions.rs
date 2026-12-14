@@ -261,7 +261,10 @@ async fn a_call_takes_up_to_a_hundred_changes_of_a_hundred_cards(app: Applicatio
     let refusal = revise(&app, &token, json!(too_many_changes)).await;
     assert!(refused(&refusal), "{refusal}");
     assert!(
-        refusal["content"][0]["text"].as_str().unwrap().contains("between 1 and 100"),
+        refusal["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("between 1 and 100"),
         "{refusal}"
     );
 }
