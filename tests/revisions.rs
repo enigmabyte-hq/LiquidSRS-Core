@@ -237,6 +237,35 @@ async fn a_call_with_a_change_that_cant_be_made_changes_nothing(app: Application
     assert_eq!(deck_of(mine[0]).await, "Spanish");
 }
 
+/// A call takes up to 100 changes, and a change up to 100 cards.
+#[laravel::test]
+async fn a_call_takes_up_to_a_hundred_changes_of_a_hundred_cards(app: Application) {
+    let (_, token) = learner().await;
+    let fronts: Vec<String> = (0..100).map(|index| format!("card {index}")).collect();
+    let fronts: Vec<&str> = fronts.iter().map(String::as_str).collect();
+    let cards = make(&app, &token, "Spanish", &fronts).await;
+    let keep = |card_ids: &[u64]| json!({ "action": "keep", "card_ids": card_ids });
+
+    let hundred_cards = revise(&app, &token, json!([keep(&cards)])).await;
+    assert!(!refused(&hundred_cards), "{hundred_cards}");
+    let mut too_many_cards = cards.clone();
+    too_many_cards.push(cards[0]);
+    let refusal = revise(&app, &token, json!([keep(&too_many_cards)])).await;
+    assert!(refused(&refusal), "{refusal}");
+
+    let hundred_changes: Vec<Value> = cards.iter().map(|card| keep(&[*card])).collect();
+    let accepted = revise(&app, &token, json!(hundred_changes)).await;
+    assert!(!refused(&accepted), "{accepted}");
+    let mut too_many_changes = hundred_changes.clone();
+    too_many_changes.push(keep(&[cards[0]]));
+    let refusal = revise(&app, &token, json!(too_many_changes)).await;
+    assert!(refused(&refusal), "{refusal}");
+    assert!(
+        refusal["content"][0]["text"].as_str().unwrap().contains("between 1 and 100"),
+        "{refusal}"
+    );
+}
+
 /// A learner moves and merges cards on one server and syncs by archive with another that has the
 /// old layout. The other server ends with the same decks and schedules.
 #[laravel::test]
