@@ -193,8 +193,22 @@ pub struct Saved {
     pub cards_credited: usize,
     /// How many of the answers sent were kept. None are unless the learner chose to keep them.
     pub answers_saved: usize,
+    /// The subskills this save added, moved, or kept cards or answers on, in map order.
+    pub changed: Vec<Change>,
     #[serde(flatten)]
     pub overview: Overview,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct Change {
+    pub id: u64,
+    pub name: String,
+    /// The level before this save, or none for a subskill it added.
+    pub from: Option<i16>,
+    pub level: i16,
+    pub cards_created: usize,
+    pub answers_saved: usize,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -575,6 +589,13 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
         .areas
         .map_or_else(|| skill_map.areas.0.clone(), |areas| distinct_names(&areas));
 
+    let before: HashMap<u64, i16> = Subskill::query()
+        .filter(Subskill::skill_map_id.eq(skill_map.id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row.level))
+        .collect();
     let SavedRows {
         rows,
         raised,
@@ -598,6 +619,7 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
 
     let mut cards_created = 0;
     let mut created = HashSet::new();
+    let mut cards_on: HashMap<u64, usize> = HashMap::new();
 
     if !progress.cards.is_empty() {
         // A renamed topic, or its renamed deck, keeps the deck it has. The topic's own deck is the
@@ -631,6 +653,10 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
             let ids: Vec<u64> = made_ids.by_ref().take(count).collect();
 
             created.extend(ids.iter().copied());
+            if let Some(subskill_id) = subskill_id {
+                let count = cards_on.entry(subskill_id).or_default();
+                *count = count.saturating_add(ids.len());
+            }
 
             if subskill_id.is_some() || level.is_some() {
                 update!(Card::query().filter(Card::id.is_in(ids)) { subskill_id, level }).await?;
@@ -647,11 +673,28 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
         Some(keep) => answers::choose(user, keep).await?,
         None => answers::keeping(user).await?,
     };
-    let answers_saved = match keeping {
+    let answers_on = match keeping {
         AnswerKeeping::On => answers::keep(user, &skill_map, &rows, &reported_entries).await?,
-        _ => 0,
+        _ => HashMap::new(),
     };
     let overview = overview(user, &skill_map).await?;
+    let changed = overview
+        .subskills
+        .iter()
+        .filter_map(|subskill| {
+            let change = Change {
+                id: subskill.id,
+                name: subskill.name.clone(),
+                from: before.get(&subskill.id).copied(),
+                level: subskill.level,
+                cards_created: cards_on.get(&subskill.id).copied().unwrap_or_default(),
+                answers_saved: answers_on.get(&subskill.id).copied().unwrap_or_default(),
+            };
+            let moved = change.from != Some(change.level);
+
+            (moved || change.cards_created > 0 || change.answers_saved > 0).then_some(change)
+        })
+        .collect();
 
     Ok(Saved {
         skill_map,
@@ -659,7 +702,8 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
         newly_mastered,
         complete,
         cards_credited,
-        answers_saved,
+        answers_saved: answers_on.values().fold(0, |sum, &count| sum.saturating_add(count)),
+        changed,
         overview,
     })
 }

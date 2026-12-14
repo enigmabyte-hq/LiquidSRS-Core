@@ -43,6 +43,7 @@ mod topic_revisions;
 mod transfers;
 mod tutor;
 mod tutor_answers;
+mod tutor_changes;
 mod tutor_levels;
 mod tutor_sizes;
 mod tutor_tree;
