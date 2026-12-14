@@ -9,9 +9,10 @@
 # Releases), the tag and the files are locked from then on, which is why the files go in while
 # the release is still a draft.
 #
-# To release: bump the version in Cargo.toml by pull request, run "Mutation testing" on main,
-# run this workflow on main, approve it, then publish the draft. If a run fails after the draft
-# was created, delete the draft before running it again.
+# To release: bump the version in Cargo.toml by pull request, run "Mutation testing" on main
+# (scope "full" for a breaking version, "since last release" for any other), run this workflow
+# on main, approve it, then publish the draft. If a run fails after the draft was created, delete
+# the draft before running it again.
 #
 # It does not publish to crates.io. That is publish.yml, a separate step started by hand afterwards.
 #
@@ -41,14 +42,34 @@ jobs:
         timeout-minutes: 5
         permissions:
             actions: read
+            contents: read
         steps:
-            - name: Require a passing mutation testing run on this commit
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            # A breaking version (the first number that isn't 0 goes up) needs a full run. Any other
+            # needs at least a run since the last release; one started before a later release only
+            # covers more lines.
+            - name: Require a passing mutation testing run on this commit, of the scope the version needs
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mutants.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.total_count')
+                  version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+                  last=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name | ltrimstr("v")' 2>/dev/null || true)
+                  IFS=. read -r major minor patch <<< "$version"
+                  IFS=. read -r last_major last_minor last_patch <<< "${last:-}"
+                  if [ -z "$last" ] || [ "$major" != "$last_major" ] \
+                      || { [ "$major" = 0 ] && [ "$minor" != "$last_minor" ]; } \
+                      || { [ "$major" = 0 ] && [ "$minor" = 0 ] && [ "$patch" != "$last_patch" ]; }; then
+                      scopes='["Mutation testing (full)"]'
+                  else
+                      scopes='["Mutation testing (full)", "Mutation testing (since last release)"]'
+                  fi
+                  echo "Releasing $version after ${last:-no release}; accepting $scopes"
+                  passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mutants.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" \
+                      --jq "[.workflow_runs[] | select(.display_title as \$title | $scopes | index(\$title))] | length")
                   if [ "$passed" -lt 1 ]; then
-                      echo "::error::No passing Mutation testing run for $GITHUB_SHA. Run it from the Actions tab on this commit, then re-run this job."
+                      echo "::error::No passing Mutation testing run of scope $scopes for $GITHUB_SHA. Run it from the Actions tab on this commit, then re-run this job."
                       exit 1
                   fi
 
@@ -104,7 +125,7 @@ jobs:
             - run: cargo clippy --locked --all-targets --all-features -- -D warnings
             # Every test with every feature, then what changes without the OAuth server.
             - run: cargo test --locked --all-features
-            - run: cargo test --locked --test agent_discovery
+            - run: cargo test --locked --test suite agent_discovery
 
             - name: Package
               run: |
