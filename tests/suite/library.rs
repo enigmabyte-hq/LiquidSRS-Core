@@ -1,8 +1,6 @@
 //! The sample public decks the seeder adds, and copying them into learners' accounts, checked
 //! against a model of which copies exist after random sequences of adds.
 
-mod common;
-
 use std::collections::BTreeMap;
 
 use app::actions::cards::MOST_DELETIONS_PER_NOTE;
@@ -13,7 +11,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
-use common::samples;
+use crate::common::samples;
 
 /// The seeded decks, and how many cards each becomes in an account: ten words studied both ways,
 /// and a cloze note with two deletions plus one custom card.

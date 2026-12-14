@@ -2,8 +2,6 @@
 //! is within every limit, pushes one input to just inside or just past its limit, and checks the
 //! tool against an oracle that states the limits as the tools document them.
 
-mod common;
-
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use proptest::prelude::*;
@@ -16,7 +14,7 @@ use app::actions::{
 use app::models::{Deck, SkillMap};
 use laravel::model::create;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const MOST_PER_CALL: usize = 100;
 const LONGEST_NAME: usize = 120;

@@ -1,8 +1,6 @@
 //! Limits that differ by learner. An application built on this one registers its own
 //! `LearnerLimits`, and each action then asks it for the learner it is working for.
 
-mod common;
-
 use std::num::NonZeroU64;
 
 use app::actions::cards::{self, NewCard};
@@ -15,7 +13,7 @@ use app::support::scheduling::Grade;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
-use common::samples;
+use crate::common::samples;
 
 /// The server's settings, with a learner's own number of cards in place of the server's.
 fn limits_with(most_cards: Option<u64>, new_cards_per_day: u64, most_reviews: Option<u64>) -> Limits {

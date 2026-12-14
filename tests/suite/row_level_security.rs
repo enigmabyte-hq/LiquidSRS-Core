@@ -1,5 +1,3 @@
-mod common;
-
 use app::models::{
     ApiToken, Card, Deck, Feedback, PublicDeck, SkillMap, Subskill, SubskillLevel, SubskillPrerequisite, User,
 };
@@ -644,7 +642,7 @@ async fn nested_scopes_agree_with_the_model(_app: Application) -> laravel::Resul
     let (grace, _) = learner_with_a_deck("Grace's deck").await?;
     let learners = [ada, grace];
 
-    for scope in common::samples(nested()) {
+    for scope in crate::common::samples(nested()) {
         play(&scope, &learners, None).await?;
     }
 

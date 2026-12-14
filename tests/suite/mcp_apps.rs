@@ -1,11 +1,9 @@
 //! The study view that MCP Apps hosts show for due cards, the study summary and the deck list.
 
-mod common;
-
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner};
+use crate::common::{call, learner};
 
 const VIEW: &str = "ui://liquidsrs/study.html";
 const MIME_TYPE: &str = "text/html;profile=mcp-app";

@@ -1,8 +1,6 @@
 //! Subskills with parts and prerequisites: where they sit on the map, how a level comes up from
 //! the parts, what the tutor works on next, and the shapes a topic won't take.
 
-mod common;
-
 use std::collections::BTreeSet;
 
 use laravel::testing::prelude::*;
@@ -10,7 +8,7 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const TARGET: u8 = 4;
 const DEEPEST: usize = 3;

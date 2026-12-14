@@ -1,8 +1,6 @@
 //! Syncing at its edges: which side's deck or card wins, when nothing should change, and the sync
 //! commands.
 
-mod common;
-
 use app::actions::archives::{self, Archive, Imported};
 use app::actions::cards::{self, NewCard};
 use app::actions::{Limit, Refusal, decks, sync};

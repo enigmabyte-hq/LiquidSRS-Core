@@ -1,7 +1,5 @@
 //! Property-based tests of making cards: which notes are accepted, and what cards a note becomes.
 
-mod common;
-
 use app::actions::cards::{self, LONGEST_HTML, LONGEST_TEXT, MOST_CARDS_PER_BATCH, MOST_DELETIONS_PER_NOTE, NewCard};
 use app::models::CardKind;
 use laravel::testing::prelude::*;
@@ -9,7 +7,7 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 /// A length near one of the limits, or anywhere below them.
 fn length_near(limit: usize) -> impl Strategy<Value = usize> {

@@ -1,7 +1,5 @@
 //! Each check and limit on an archive, at its edge: the most it takes, and one more.
 
-mod common;
-
 use app::actions::archives::{self, Archive, MOST_REVIEWS_PER_CARD};
 use app::actions::cards::{LONGEST_HTML, LONGEST_TEXT};
 use app::actions::decks::{LONGEST_DESCRIPTION, MOST_DECKS};
@@ -425,7 +423,7 @@ async fn imports_never_take_a_day_past_its_reviews(app: Application) {
         1..8,
     );
 
-    for steps in common::samples(steps) {
+    for steps in crate::common::samples(steps) {
         let user = User::factory().create().await.unwrap();
         let cards = [laravel::str::uuid(), laravel::str::uuid()];
         let deck_uid = laravel::str::uuid();
@@ -572,7 +570,7 @@ async fn imports_never_take_a_learner_past_what_they_may_keep(app: Application) 
     // New reviews for each of two cards, deletes never listed before, and deletes listed before.
     let step = (prop::array::uniform2(0usize..4), 0usize..3, 0usize..3);
 
-    for steps in common::samples(prop::collection::vec(step, 1..8)) {
+    for steps in crate::common::samples(prop::collection::vec(step, 1..8)) {
         let user = User::factory().create().await.unwrap();
         let id = user.id;
         let cards = [laravel::str::uuid(), laravel::str::uuid()];

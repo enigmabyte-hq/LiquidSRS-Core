@@ -2,15 +2,13 @@
 //! feedback notes in a day, and the bytes their cards hold. Random steps are played through the
 //! tools and checked against a plain count at every step.
 
-mod common;
-
 use app::models::{Card, Feedback, Review};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const REVIEWS_A_DAY: usize = 5;
 const FEEDBACK_A_DAY: usize = 3;

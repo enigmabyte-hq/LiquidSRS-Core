@@ -1,12 +1,10 @@
 //! A server may set how long one query of a request may run.
 
-mod common;
-
 use app::support::database_scope;
 use laravel::db;
 use laravel::testing::prelude::*;
 
-use common::learner;
+use crate::common::learner;
 
 fn app_with_a_second_per_query() -> Application {
     app::testing::configure()

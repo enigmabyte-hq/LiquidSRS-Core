@@ -1,8 +1,6 @@
 //! Model-based test of the tutor's skill maps: random saves, reads and listings across a few
 //! topics, played through `tutor_state`, agree at every step with a plain model of the rules.
 
-mod common;
-
 use std::collections::BTreeMap;
 
 use laravel::testing::prelude::*;
@@ -10,7 +8,7 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, samples};
+use crate::common::{call, learner, samples};
 
 const MASTERY: u8 = 4;
 const DEFAULT_TARGET: u8 = 4;

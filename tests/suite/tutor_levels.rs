@@ -1,8 +1,6 @@
 //! The tutor's subskill rows: level history, diagnostic levels, cards linked to subskills and
 //! credited when a level passes them, and concepts and areas that link topics.
 
-mod common;
-
 use std::collections::BTreeMap;
 
 use laravel::testing::prelude::*;
@@ -10,7 +8,7 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const NAMES: [&str; 3] = ["Ownership", "ownership", " Borrowing "];
 const SOURCES: [Option<&str>; 4] = [None, Some("diagnostic"), Some("session"), Some("review")];

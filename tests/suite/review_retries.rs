@@ -1,8 +1,6 @@
 //! Model-based test of retried reviews: a client that sends a review again with the same
 //! `request_id` gets the first answer back, and the card is graded once.
 
-mod common;
-
 use std::collections::HashMap;
 
 use app::models::Review;
@@ -11,7 +9,7 @@ use laravel::testing::prelude::*;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const CARDS: usize = 3;
 const REQUEST_IDS: usize = 4;

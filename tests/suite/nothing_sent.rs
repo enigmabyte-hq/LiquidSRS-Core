@@ -2,19 +2,17 @@
 //! agrees to share it, and sync only when the learner's account was linked with `sync:link` and
 //! `sync` is run; nothing runs on a schedule.
 
-mod common;
-
 use laravel::http::client;
 use laravel::testing::prelude::*;
 
-use common::{call, try_call};
+use crate::common::{call, try_call};
 
 /// A learner uses every tool, the archive API and the commands on a server that was never set up
 /// to send anything, and the server sends nothing.
 #[laravel::test]
 async fn a_server_left_as_installed_sends_nothing(app: Application) {
     let http = client::fake();
-    let (user, token) = common::learner().await;
+    let (user, token) = crate::common::learner().await;
 
     let listed = app
         .post("/mcp/v1")

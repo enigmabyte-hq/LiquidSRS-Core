@@ -1,8 +1,6 @@
 //! A learner's answers in a session: kept only once they choose to, with the subskill they were
 //! asked about, the latest of each, and gone again when they choose not to.
 
-mod common;
-
 use std::collections::BTreeMap;
 
 use app::models::{LearnerChoice, SkillMap, Subskill, SubskillAnswer, User};
@@ -13,7 +11,7 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const KEPT: usize = 50;
 const SHOWN: usize = 10;

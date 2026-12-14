@@ -1,8 +1,6 @@
 //! Property-based tests of CSV import and export against an oracle of the documented format:
 //! `front,back[,kind]` rows, an optional header row, and one card per side or cloze deletion.
 
-mod common;
-
 use app::actions::cards::{self, NewCard};
 use app::actions::{decks, transfers};
 use app::models::CardSource;
@@ -11,7 +9,7 @@ use app::support::names::Name;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
-use common::samples;
+use crate::common::samples;
 
 fn name(text: &str) -> Name {
     Name::new(text).unwrap()

@@ -1,8 +1,6 @@
 //! Editing cards and decks. Random edits are checked against the rules as written, and an edit
 //! never touches a card's kind or schedule.
 
-mod common;
-
 use app::actions::cards::{self, CardEdit, LONGEST_HTML, LONGEST_TEXT, NewCard};
 use app::actions::{Limit, Refusal, decks};
 use app::models::{Card, CardKind, CardSource, CardState, User};
@@ -11,7 +9,7 @@ use laravel::db;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
-use common::samples;
+use crate::common::samples;
 
 fn name(text: &str) -> Name {
     Name::new(text).unwrap()

@@ -1,8 +1,6 @@
 //! Property-based tests of what the database itself takes: rows written past the application's
 //! checks are kept exactly when they are within the same limits the application states.
 
-mod common;
-
 use app::actions::cards::{LONGEST_HTML, LONGEST_TEXT};
 use app::actions::feedback::LONGEST_MESSAGE;
 use app::models::{Card, CardState, Deck, Feedback, Review, SkillMap, User};
@@ -11,7 +9,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
-use common::samples;
+use crate::common::samples;
 
 /// Whether the database kept what `write` wrote. A refused write is undone, so the next can run.
 async fn kept<T>(write: impl AsyncFnOnce() -> laravel::Result<T>) -> bool {

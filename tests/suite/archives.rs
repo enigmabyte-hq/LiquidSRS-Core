@@ -2,8 +2,6 @@
 //! review histories are checked against the schedule recorded where they happened, and against
 //! importing the same reviews in another order.
 
-mod common;
-
 use app::actions::archives::{self, Archive, Imported};
 use app::actions::cards::{self, NewCard};
 use app::actions::{Limit, Refusal, decks, reviews};
@@ -15,7 +13,7 @@ use laravel::time::Timestamp;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::samples;
+use crate::common::samples;
 
 fn grade() -> impl Strategy<Value = Grade> {
     prop::sample::select(vec![Grade::Again, Grade::Hard, Grade::Good, Grade::Easy])

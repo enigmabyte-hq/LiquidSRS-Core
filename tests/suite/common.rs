@@ -1,7 +1,5 @@
 //! What the model-based and property-based tests share: learners, MCP calls and the random runner.
 
-#![allow(dead_code)]
-
 use app::models::User;
 use laravel::testing::prelude::*;
 use proptest::strategy::{Strategy, ValueTree};

@@ -4,8 +4,6 @@
 
 #![cfg(feature = "oauth")]
 
-mod common;
-
 use app::actions::login_codes;
 use app::actions::oauth::base64url;
 use app::models::User;
@@ -15,7 +13,7 @@ use proptest::prelude::*;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use common::samples;
+use crate::common::samples;
 
 const REDIRECT: &str = "https://assistant.example/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -591,7 +589,7 @@ async fn a_replay_ends_only_that_learners_grant_to_that_client(app: Application)
     let ada_first = grant(&first, &ada).await;
     let ada_second = grant(&second, &ada).await;
     let grace_first = grant(&first, &grace).await;
-    let (_, ada_token) = common::learner().await;
+    let (_, ada_token) = crate::common::learner().await;
 
     let refresh = ada_first["refresh_token"].as_str().unwrap();
     token(&app, refresh_grant(&first, refresh)).await;
@@ -631,7 +629,7 @@ async fn the_approval_page_escapes_the_assistants_name(app: Application) {
 #[laravel::test]
 async fn an_assistants_token_doesnt_reach_the_archive(app: Application) {
     let client_id = register(&app).await;
-    let (user, own) = common::learner().await;
+    let (user, own) = crate::common::learner().await;
     let code = approve(&app, &client_id, &user).await;
     let (_, body) = token(&app, code_grant(&client_id, &code, VERIFIER)).await;
     let assistants = body["access_token"].as_str().unwrap();
@@ -681,7 +679,7 @@ enum Sender {
 #[laravel::test]
 async fn the_archive_answers_each_sender_as_the_model_says(app: Application) {
     let client_id = register(&app).await;
-    let (user, own) = common::learner().await;
+    let (user, own) = crate::common::learner().await;
     let code = approve(&app, &client_id, &user).await;
     let (_, body) = token(&app, code_grant(&client_id, &code, VERIFIER)).await;
     let assistants = body["access_token"].as_str().unwrap().to_owned();

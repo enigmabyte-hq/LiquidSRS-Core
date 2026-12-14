@@ -1,8 +1,6 @@
 //! Feedback sent from the assistant or the study view: the learner is asked once whether it may go
 //! to the LiquidSRS team, their answer stands from then on, and only shared notes leave the server.
 
-mod common;
-
 use app::models::Feedback;
 use laravel::http::{Method, client};
 use laravel::model::create;
@@ -10,7 +8,7 @@ use laravel::testing::prelude::*;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const TEAM_URL: &str = "https://liquidsrs.com/api/v1/feedback";
 

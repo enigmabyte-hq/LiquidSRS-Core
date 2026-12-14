@@ -2,8 +2,6 @@
 //! with syncs in between, and checks that after a last sync both have the same decks, cards and
 //! reviews, that nothing either deleted came back, and that nothing was lost that wasn't deleted.
 
-mod common;
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use app::actions::archives::{self, Imported};
@@ -17,7 +15,7 @@ use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
-use common::samples;
+use crate::common::samples;
 
 #[derive(Clone, Debug)]
 enum Step {
@@ -287,7 +285,7 @@ async fn the_later_edit_wins(app: Application) {
 
 #[laravel::test]
 async fn the_archive_api_takes_a_learners_token(app: Application) {
-    let (user, token) = common::learner().await;
+    let (user, token) = crate::common::learner().await;
     let deck = decks::find_or_create(&user, &Name::new("Spanish").unwrap())
         .await
         .unwrap();
@@ -319,7 +317,7 @@ async fn the_archive_api_takes_a_learners_token(app: Application) {
         .await
         .assert_status(422);
 
-    let (stranger, _) = common::learner().await;
+    let (stranger, _) = crate::common::learner().await;
     assert!(view(&stranger).await.is_empty());
     assert_eq!(view(&user).await.len(), 2);
 }
@@ -345,7 +343,7 @@ async fn the_archive_answers_a_request_without_a_token_before_reading_it(app: Ap
 /// 401 and change nothing.
 #[laravel::test]
 async fn any_body_without_a_learners_token_is_answered_401(app: Application) {
-    let (user, _) = common::learner().await;
+    let (user, _) = crate::common::learner().await;
     let requests = (
         proptest::option::of("[ -~]{0,40}"),
         prop_oneof![
@@ -382,8 +380,8 @@ async fn any_body_without_a_learners_token_is_answered_401(app: Application) {
 /// cloze card stays a string, and HTML keeps its spacing.
 #[laravel::test]
 async fn an_exported_archive_arrives_as_it_was_sent(app: Application) {
-    let (here, here_token) = common::learner().await;
-    let (there, there_token) = common::learner().await;
+    let (here, here_token) = crate::common::learner().await;
+    let (there, there_token) = crate::common::learner().await;
     let deck = decks::find_or_create(&here, &Name::new("Biology").unwrap())
         .await
         .unwrap();

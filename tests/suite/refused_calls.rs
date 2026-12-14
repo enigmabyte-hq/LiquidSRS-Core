@@ -1,7 +1,5 @@
 //! A tool call that is refused part of the way through saves none of what it did before then.
 
-mod common;
-
 use app::actions::decks;
 use app::models::{Deck, User};
 use app::support::database_scope::{self, Outcome};
@@ -9,7 +7,7 @@ use app::support::names::Name;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, try_call};
+use crate::common::{call, learner, refused, try_call};
 
 fn app_with_a_card_limit() -> Application {
     app::testing::configure()

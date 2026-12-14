@@ -1,8 +1,6 @@
 //! Creating and deleting decks, cards and tokens through the actions, checked against a model of
 //! what each of two learners should have after random sequences of steps.
 
-mod common;
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use app::actions::cards::{self, NewCard};
@@ -14,7 +12,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
-use common::samples;
+use crate::common::samples;
 
 fn name(text: &str) -> Name {
     Name::new(text).unwrap()

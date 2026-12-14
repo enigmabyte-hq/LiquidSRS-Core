@@ -1,13 +1,11 @@
 //! Property-based tests of the names learners give decks and topics, against the rule as the
 //! tools state it: trimmed, at least one character, at most 120.
 
-mod common;
-
 use app::support::names::{Name, NameError};
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 /// Text of one-, two- and three-byte letters around the limit, with space around it or alone.
 fn text() -> impl Strategy<Value = String> {

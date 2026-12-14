@@ -2,8 +2,6 @@
 //! tools, agree at every step with a model built from the FSRS scheduler and the plain rules of
 //! the study summary (streak, retention, what is due and what is slipping).
 
-mod common;
-
 use std::collections::BTreeSet;
 
 use app::actions::study;
@@ -15,7 +13,7 @@ use laravel::time::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, samples};
+use crate::common::{call, learner, samples};
 
 /// The learner's own cards, plus one more index for a card that belongs to someone else.
 const OWN_CARDS: usize = 3;

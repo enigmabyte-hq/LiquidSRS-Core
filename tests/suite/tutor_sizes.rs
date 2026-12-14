@@ -1,8 +1,6 @@
 //! How much the tutor's tools return and keep as a learner's topics, concepts and level history
 //! grow: listings and overviews stay a fixed size, and summaries agree with a plain model.
 
-mod common;
-
 use std::collections::BTreeMap;
 
 use app::actions::tutor::{
@@ -14,7 +12,7 @@ use laravel::testing::prelude::*;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use common::{call, learner, refused, samples, try_call};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const MASTERY: u64 = 4;
 

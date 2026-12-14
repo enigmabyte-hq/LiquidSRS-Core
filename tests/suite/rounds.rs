@@ -1,15 +1,13 @@
 //! Model-based test of study rounds: every due review first, then new cards up to what's left of
 //! the day's allowance, unless the learner chose their own numbers.
 
-mod common;
-
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use proptest::prelude::*;
 use serde_json::Value;
 
+use crate::common::{call, learner, samples};
 use app::actions::study::MOST_CARDS_PER_ROUND;
-use common::{call, learner, samples};
 
 const ALLOWANCE: u64 = 20;
 
