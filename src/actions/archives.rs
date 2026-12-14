@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::cards::{self, LONGEST_HTML, LONGEST_TEXT};
 use crate::actions::decks::{LONGEST_DESCRIPTION, MOST_DECKS};
+use crate::actions::origins;
 use crate::actions::refusals::{Limit, over, refuse};
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, DeletedRecord, Review, User};
 use crate::support::names::Name;
@@ -74,6 +75,23 @@ pub struct ArchivedCard {
     pub reviews: Vec<ArchivedReview>,
     #[serde(default)]
     pub updated_at: Option<Timestamp>,
+    /// What wrote the card's sides, when the server that exported it knew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ArchivedOrigin>,
+}
+
+/// The Core version and commit that wrote a card, and the model and client an assistant reported.
+/// Empty text means unknown.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ArchivedOrigin {
+    pub core_version: String,
+    #[serde(default)]
+    pub core_commit: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub client: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -128,6 +146,7 @@ pub async fn export(user: &User) -> laravel::Result<Archive> {
         }
     }
 
+    let origins = origins::archived(user.id).await?;
     let mut cards_of: HashMap<u64, Vec<ArchivedCard>> = HashMap::new();
 
     for card in cards {
@@ -136,6 +155,7 @@ pub async fn export(user: &User) -> laravel::Result<Archive> {
             kind: card.kind,
             reviews: reviews_of.remove(&card.id).unwrap_or_default(),
             updated_at: Some(card.updated_at),
+            origin: card.origin_id.and_then(|id| origins.get(&id).cloned()),
             front: card.front,
             back: card.back,
             html: card.html,
@@ -257,6 +277,9 @@ fn check_card(card: &ArchivedCard) -> Result<(), String> {
     }
     if !cards::storable(&card.front, &card.back, card.html.as_deref()) {
         return Err(cards::UNSTORABLE.to_owned());
+    }
+    if let Some(problem) = card.origin.as_ref().and_then(origins::problem) {
+        return Err(problem.to_owned());
     }
     if card.front.chars().count() > LONGEST_TEXT || card.back.chars().count() > LONGEST_TEXT {
         return Err(format!(
@@ -404,6 +427,8 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
             deck_ids.insert(archived.uid, deck_id);
         }
 
+        let mut origin_ids = HashMap::new();
+
         for archived in wanted_decks {
             let Some(&deck_id) = deck_ids.get(&archived.uid) else {
                 continue;
@@ -414,12 +439,15 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
                     continue;
                 }
                 if let Some(existing) = card_by_uid.get(&card.uid) {
-                    if is_later(card.updated_at, existing.updated_at) && update_card(user, existing, card).await? {
+                    if is_later(card.updated_at, existing.updated_at)
+                        && update_card(user, existing, card, &mut origin_ids).await?
+                    {
                         imported.updated = imported.updated.saturating_add(1);
                     }
                     continue;
                 }
                 imported.cards = imported.cards.saturating_add(1);
+                let origin_id = origin_of(user, card, &mut origin_ids).await?;
 
                 let made = create!(Card {
                     deck_id,
@@ -431,6 +459,7 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
                     cloze_index: card.cloze_index,
                     source: CardSource::Import,
                     uid: card.uid,
+                    origin_id,
                 })
                 .await?;
 
@@ -574,7 +603,12 @@ fn free_name(name: &str, names: &HashMap<String, u64>) -> String {
 }
 
 /// Takes the archive's sides for a card of the same kind, when they fit the learner's room.
-async fn update_card(user: &User, card: &Card, archived: &ArchivedCard) -> laravel::Result<bool> {
+async fn update_card(
+    user: &User,
+    card: &Card,
+    archived: &ArchivedCard,
+    origin_ids: &mut HashMap<ArchivedOrigin, u64>,
+) -> laravel::Result<bool> {
     let front = archived.front.trim();
     let back = archived.back.trim();
     let html = archived.html.clone().filter(|_| card.kind == CardKind::Custom);
@@ -595,17 +629,37 @@ async fn update_card(user: &User, card: &Card, archived: &ArchivedCard) -> larav
     let growth = size(front, back, html.as_ref()).saturating_sub(size(&card.front, &card.back, card.html.as_ref()));
 
     cards::check_room_for(user.id, 0, growth).await?;
+    let origin_id = origin_of(user, archived, origin_ids).await?;
 
     let mut card = card.clone();
     update!(card {
         front: front,
         back: back,
         html: html,
+        origin_id: origin_id,
     })
     .await?;
     keep_time(Table::Cards, card.id, archived.updated_at).await?;
 
     Ok(true)
+}
+
+/// The learner's origin row for what wrote an archived card, or none when the archive doesn't say.
+async fn origin_of(
+    user: &User,
+    card: &ArchivedCard,
+    origin_ids: &mut HashMap<ArchivedOrigin, u64>,
+) -> laravel::Result<Option<u64>> {
+    let Some(origin) = &card.origin else {
+        return Ok(None);
+    };
+    if let Some(&id) = origin_ids.get(origin) {
+        return Ok(Some(id));
+    }
+    let id = origins::imported(user.id, origin).await?;
+    origin_ids.insert(origin.clone(), id);
+
+    Ok(Some(id))
 }
 
 /// Deletes the learner's decks and cards with these uids, and remembers each uid. Says how many

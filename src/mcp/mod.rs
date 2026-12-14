@@ -12,8 +12,8 @@ use crate::models::User;
 use tools::Server;
 
 /// The service that answers one learner's request. Each request stands alone and gets a plain JSON
-/// answer, so no session outlives it.
-pub fn service(user: User) -> laravel::Result<StreamableHttpService<Server, LocalSessionManager>> {
+/// answer, so no session outlives it. `token_hash` is the hash of the token the request carries.
+pub fn service(user: User, token_hash: String) -> laravel::Result<StreamableHttpService<Server, LocalSessionManager>> {
     // The Host allowlist guards unauthenticated servers on localhost against DNS rebinding.
     // Every request here already carries a bearer token.
     let config = StreamableHttpServerConfig::default()
@@ -22,7 +22,7 @@ pub fn service(user: User) -> laravel::Result<StreamableHttpService<Server, Loca
         .with_sse_keep_alive(None)
         .disable_allowed_hosts();
 
-    let server = Server::new(user)?;
+    let server = Server::new(user, token_hash)?;
 
     Ok(StreamableHttpService::new(
         move || Ok(server.clone()),

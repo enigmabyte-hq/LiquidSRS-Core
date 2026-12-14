@@ -126,6 +126,9 @@ pub struct Subskill {
     pub diagnosed_level: Option<i16>,
     pub notes: Option<String>,
     pub mastered_at: Option<Timestamp>,
+    /// The [`Origin`](crate::models::Origin) that added the subskill.
+    #[serde(skip)]
+    pub origin_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

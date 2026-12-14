@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::actions::archives;
+use crate::actions::origins::{self, Maker};
 use crate::actions::refusals::{Limit, over, refuse};
 use crate::models::{Card, CardKind, CardSource, CardState, Deck, User};
 use crate::support::{cloze, counts, limits};
@@ -106,12 +107,23 @@ pub fn checked(notes: Vec<NewCard>) -> Result<CheckedNotes, String> {
 /// One note may become several cards: a reverse note is studied in both directions and a cloze
 /// note once per deletion.
 pub async fn create(deck: &Deck, notes: CheckedNotes, source: CardSource) -> laravel::Result<Vec<Card>> {
+    create_by(deck, notes, source, &Maker::default()).await
+}
+
+/// Like [`create`], stamping the cards with what `maker` reported.
+pub(crate) async fn create_by(
+    deck: &Deck,
+    notes: CheckedNotes,
+    source: CardSource,
+    maker: &Maker,
+) -> laravel::Result<Vec<Card>> {
     let drafts: Vec<Draft> = notes.0.into_iter().flat_map(expand).collect();
 
     counts::hold(deck.user_id).await?;
     check_room(deck, &drafts).await?;
 
     db::transaction(async |_| {
+        let origin_id = origins::stamp(deck.user_id, maker).await?;
         let mut cards = Vec::new();
 
         for draft in drafts {
@@ -124,6 +136,7 @@ pub async fn create(deck: &Deck, notes: CheckedNotes, source: CardSource) -> lar
                 html: draft.html,
                 cloze_index: draft.cloze_index,
                 source,
+                origin_id: Some(origin_id),
             })
             .await?;
 
@@ -394,6 +407,16 @@ pub fn check_edit(card: &Card, edit: &CardEdit) -> Result<(), String> {
 
 /// Change the sides of one of the learner's cards. Returns `None` for a card that isn't theirs.
 pub async fn update(user: &User, card_id: u64, edit: &CardEdit) -> laravel::Result<Option<Card>> {
+    update_by(user, card_id, edit, &Maker::default()).await
+}
+
+/// Like [`update`], stamping the card with what `maker` reported.
+pub(crate) async fn update_by(
+    user: &User,
+    card_id: u64,
+    edit: &CardEdit,
+    maker: &Maker,
+) -> laravel::Result<Option<Card>> {
     db::transaction(async |_| {
         counts::hold(user.id).await?;
 
@@ -433,11 +456,13 @@ pub async fn update(user: &User, card_id: u64, edit: &CardEdit) -> laravel::Resu
         let growth = draft.bytes().saturating_sub(before);
 
         check_room_for(user.id, 0, growth).await?;
+        let origin_id = origins::stamp(user.id, maker).await?;
 
         save!(card {
             front: draft.front,
             back: draft.back,
             html: draft.html,
+            origin_id: Some(origin_id),
         })
         .await?;
 
