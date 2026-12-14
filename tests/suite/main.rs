@@ -9,6 +9,7 @@ mod archives;
 mod cards;
 mod checked_progress;
 mod common;
+mod compression;
 mod constraints;
 mod deck_review;
 mod deck_scope;
