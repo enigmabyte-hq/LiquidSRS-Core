@@ -768,3 +768,25 @@ fn drop_icon(fill: &str, theme: IconTheme) -> Icon {
         .with_sizes(vec!["any".to_owned()])
         .with_theme(theme)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::wait_message;
+
+    #[test]
+    fn the_wait_names_the_limit_and_the_seconds() {
+        assert_eq!(
+            wait_message(25, 3),
+            "This account can make 25 calls to LiquidSRS a minute and has used them. \
+             Nothing was changed. Wait 3 seconds, then make this call again."
+        );
+    }
+
+    #[test]
+    fn one_call_and_a_wait_under_a_second_read_as_one() {
+        let message = wait_message(1, 0);
+
+        assert!(message.contains("can make 1 call to LiquidSRS"), "{message}");
+        assert!(message.contains("Wait 1 second,"), "{message}");
+    }
+}

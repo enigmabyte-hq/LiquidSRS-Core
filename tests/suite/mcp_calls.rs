@@ -64,8 +64,8 @@ async fn past_the_limit_a_tool_says_how_long_to_wait_and_changes_nothing(app: Ap
 
     assert_eq!(refused["isError"], true);
     assert!(message.contains(&format!("{most} call")), "{message}");
-    assert!(message.contains("Wait "), "{message}");
-    assert!(message.contains("second"), "{message}");
+    // The calls come back evenly over the minute, so the next is a whole share of it away.
+    assert!(message.contains(&format!("Wait {} seconds", 60 / most)), "{message}");
 
     app.travel(1.minute());
 
