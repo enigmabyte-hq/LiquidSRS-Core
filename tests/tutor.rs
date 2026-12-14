@@ -302,3 +302,21 @@ async fn skill_maps_agree_with_the_model(app: Application) {
         }
     }
 }
+
+#[laravel::test]
+async fn a_topic_without_subskills_is_never_complete(app: Application) {
+    let (_, token) = learner().await;
+
+    let saved = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "notes": "Start with ownership" }),
+    )
+    .await;
+    let listed = call(&app, &token, "tutor_state", json!({})).await;
+
+    assert_eq!(saved["complete"], false);
+    assert_eq!(listed["topics"][0]["subskills"], 0);
+    assert_eq!(listed["topics"][0]["complete"], false, "{listed}");
+}
