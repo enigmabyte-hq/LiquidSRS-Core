@@ -258,17 +258,43 @@ pub struct Summary {
     pub slipping: Vec<Slipping>,
 }
 
-pub async fn summary(user: &User) -> laravel::Result<Summary> {
+/// The learner's study across all their cards, or only one deck's when one is given.
+pub async fn summary(user: &User, deck: Option<&Deck>) -> laravel::Result<Summary> {
     let now = laravel::now();
-    let reviews = || Review::query().filter(Review::user_id.eq(user.id));
+    let in_deck = |deck: &Deck| {
+        Card::query()
+            .filter(Card::user_id.eq(user.id) & Card::deck_id.eq(deck.id))
+            .select_column(Card::id)
+    };
+    let reviews = || {
+        let reviews = Review::query().filter(Review::user_id.eq(user.id));
+        match deck {
+            Some(deck) => reviews.filter(Review::card_id.is_in(in_deck(deck))),
+            None => reviews,
+        }
+    };
+    let states = || {
+        let states = CardState::query().filter(CardState::user_id.eq(user.id));
+        match deck {
+            Some(deck) => states.filter(CardState::card_id.is_in(in_deck(deck))),
+            None => states,
+        }
+    };
+    let cards = || {
+        let cards = Card::query().filter(Card::user_id.eq(user.id));
+        match deck {
+            Some(deck) => cards.filter(Card::deck_id.eq(deck.id)),
+            None => cards,
+        }
+    };
     let recalls =
         || reviews().filter(Review::reviewed_at.ge(now.minus(30.days())) & Review::retrievability.is_not_null());
 
     let recalled = recalls().count().await?;
     let remembered = recalls().filter(Review::grade.gt(1)).count().await?;
 
-    let slipping = CardState::query()
-        .filter(CardState::user_id.eq(user.id) & CardState::lapses.gt(0))
+    let slipping = states()
+        .filter(CardState::lapses.gt(0))
         .with(CardState::card)
         .order_by(CardState::lapses.desc())
         .order_by(CardState::id)
@@ -277,11 +303,8 @@ pub async fn summary(user: &User) -> laravel::Result<Summary> {
         .await?;
 
     Ok(Summary {
-        total_cards: Card::query().filter(Card::user_id.eq(user.id)).count().await?,
-        due_now: CardState::query()
-            .filter(CardState::user_id.eq(user.id) & CardState::due_at.le(&now))
-            .count()
-            .await?,
+        total_cards: cards().count().await?,
+        due_now: states().filter(CardState::due_at.le(&now)).count().await?,
         reviews_today: reviews()
             .filter(Review::reviewed_at.ge(now.start_of_day()?))
             .count()
@@ -290,7 +313,7 @@ pub async fn summary(user: &User) -> laravel::Result<Summary> {
             .filter(Review::reviewed_at.ge(now.minus(7.days())))
             .count()
             .await?,
-        streak_days: streak(user, now.date()).await?,
+        streak_days: streak(user, deck, now.date()).await?,
         retention_last_30_days: (recalled > 0).then(|| remembered as f64 / recalled as f64),
         slipping: slipping
             .iter()
@@ -304,15 +327,29 @@ pub async fn summary(user: &User) -> laravel::Result<Summary> {
 }
 
 /// Consecutive UTC days with a review, ending today or, before today's first review, yesterday.
-async fn streak(user: &User, today: Date) -> laravel::Result<u32> {
+async fn streak(user: &User, deck: Option<&Deck>, today: Date) -> laravel::Result<u32> {
     let user_id = user.id;
 
-    let days = db::query!(
-        "SELECT DISTINCT reviewed_at::date AS day FROM card_history
-         WHERE user_id = {user_id} ORDER BY day DESC LIMIT 3660"
-    )
-    .select_as::<Date>()
-    .await?;
+    let days = match deck.map(|deck| deck.id) {
+        None => {
+            db::query!(
+                "SELECT DISTINCT reviewed_at::date AS day FROM card_history
+             WHERE user_id = {user_id} ORDER BY day DESC LIMIT 3660"
+            )
+            .select_as::<Date>()
+            .await?
+        }
+        Some(deck_id) => {
+            db::query!(
+                "SELECT DISTINCT reviewed_at::date AS day FROM card_history
+             WHERE user_id = {user_id}
+               AND card_id IN (SELECT id FROM cards WHERE user_id = {user_id} AND deck_id = {deck_id})
+             ORDER BY day DESC LIMIT 3660"
+            )
+            .select_as::<Date>()
+            .await?
+        }
+    };
 
     let mut streak = 0u32;
     let mut expected = today;
