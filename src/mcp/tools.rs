@@ -15,10 +15,11 @@ use serde_json::json;
 
 use super::study_app;
 use crate::actions::cards::{self, NewCard};
+use crate::actions::origins::Maker;
 use crate::actions::reviews::{self, RequestId};
 use crate::actions::tutor::{self, OtherTopics, Progress, Related};
 use crate::actions::{decks, feedback, study};
-use crate::models::{CardSource, Deck, User};
+use crate::models::{ApiToken, CardSource, Deck, User};
 use crate::support::database_scope::{self, Outcome};
 use crate::support::names::{Name, NameError};
 use crate::support::scheduling::Grade;
@@ -31,7 +32,10 @@ what they are learning, get_due_cards to quiz them one card at a time (show the 
 answer, then reveal), and record_reviews with only the grades they actually earned. Check search_cards \
 before creating cards to avoid duplicates. Use tutor_state to resume or save a tutoring session, and when a \
 topic has no skill map yet, start one right away without asking, unless it belongs in a topic they already \
-have.";
+have. When you save cards or a skill map, send your full model id, version included, as `model`.";
+
+const MODEL: &str = "Your own full model id, version included, such as claude-haiku-5-5 rather than Haiku, so a \
+later review knows what made this.";
 
 const NO_SKILL_MAP: &str = "This topic has no skill map yet.";
 
@@ -84,16 +88,36 @@ fn start_of(others: &OtherTopics, related: &Related) -> String {
 #[derive(Clone)]
 pub struct Server {
     user: User,
+    token_hash: String,
     application: Context,
 }
 
 impl Server {
     /// Must be called while the application is handling a request.
-    pub fn new(user: User) -> laravel::Result<Self> {
+    pub fn new(user: User, token_hash: String) -> laravel::Result<Self> {
         let application = Context::current()
             .ok_or_else(|| laravel::Error::msg("an MCP server is created while handling a request"))?;
 
-        Ok(Self { user, application })
+        Ok(Self {
+            user,
+            token_hash,
+            application,
+        })
+    }
+
+    /// What made the call: the model the assistant reported, and the client its token was issued
+    /// to when it signed in.
+    async fn maker(&self, model: Option<&str>) -> Result<Maker, ToolError> {
+        let token = ApiToken::query()
+            .filter(
+                ApiToken::user_id.eq(self.user.id)
+                    & ApiToken::token_hash.eq(self.token_hash.as_str())
+                    & ApiToken::oauth_client_id.is_not_null(),
+            )
+            .first()
+            .await?;
+
+        Maker::new(model, token.map(|token| token.name)).map_err(invalid)
     }
 }
 
@@ -241,6 +265,9 @@ fn output(value: impl serde::Serialize) -> ToolResult {
 struct CreateCards {
     deck: String,
     cards: Vec<NewCard>,
+    #[serde(default)]
+    #[schemars(description = MODEL)]
+    model: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -297,6 +324,9 @@ struct SearchCards {
 struct TutorState {
     #[serde(default)]
     topic: Option<String>,
+    #[serde(default)]
+    #[schemars(description = MODEL)]
+    model: Option<String>,
     #[serde(flatten)]
     progress: Progress,
 }
@@ -320,9 +350,10 @@ impl Server {
             )));
         }
         let notes = cards::checked(input.cards).map_err(invalid)?;
+        let maker = self.maker(input.model.as_deref()).await?;
 
         let deck = decks::find_or_create(&self.user, &name).await?;
-        let created = cards::create(&deck, notes, CardSource::Mcp).await?;
+        let created = cards::create_by(&deck, notes, CardSource::Mcp, &maker).await?;
 
         output(json!({
             "deck": { "id": deck.id, "name": deck.name },
@@ -451,7 +482,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, the result names the learner's other topics: if the request is one of them under another name, or a part of one, work in that topic, and otherwise start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 3 levels; a subskill with parts takes the lowest level among them), `requires` for subskills of the topic to learn first, and `cards` to save each idea the learner settled in the session (a miss they resolved, or new material they then answered right) and each newly mastered subskill as flashcards, without waiting to be asked, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far.",
+        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, the result names the learner's other topics: if the request is one of them under another name, or a part of one, work in that topic, and otherwise start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 3 levels; a subskill with parts takes the lowest level among them), `requires` for subskills of the topic to learn first, and `cards` to save each idea the learner settled in the session (a miss they resolved, or new material they then answered right) and each newly mastered subskill as flashcards, without waiting to be asked, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far. With every save, send your full model id, version included, as `model`.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -504,7 +535,8 @@ impl Server {
                 "Send at most {MOST_CARDS_PER_CALL} cards and {MOST_CARDS_PER_CALL} subskills."
             )));
         }
-        let progress = tutor::checked(topic, progress).map_err(invalid)?;
+        let maker = self.maker(input.model.as_deref()).await?;
+        let progress = tutor::checked(topic, progress).map_err(invalid)?.made_by(maker);
 
         output(tutor::save(&self.user, progress).await?)
     }

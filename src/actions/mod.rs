@@ -6,6 +6,7 @@ pub mod feedback;
 pub mod login_codes;
 #[cfg(feature = "oauth")]
 pub mod oauth;
+pub(crate) mod origins;
 pub mod public_decks;
 pub mod refusals;
 pub mod reviews;

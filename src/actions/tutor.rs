@@ -9,6 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::cards::{self, CheckedNotes, NewCard};
+use crate::actions::origins::{self, Maker};
 use crate::actions::refusals::{Limit, over, refuse};
 use crate::actions::{decks, reviews};
 use crate::models::{
@@ -98,11 +99,17 @@ pub struct CheckedProgress {
     topic: Name,
     progress: Progress,
     notes: CheckedNotes,
+    maker: Maker,
 }
 
 impl CheckedProgress {
     pub fn topic(&self) -> &Name {
         &self.topic
+    }
+
+    /// Stamps what the save adds with what `maker` reported.
+    pub(crate) fn made_by(self, maker: Maker) -> Self {
+        Self { maker, ..self }
     }
 }
 
@@ -163,7 +170,12 @@ pub fn checked(topic: &str, progress: Progress) -> Result<CheckedProgress, Strin
 
     let notes = cards::checked(progress.cards.iter().map(|card| card.card.clone()).collect())?;
 
-    Ok(CheckedProgress { topic, progress, notes })
+    Ok(CheckedProgress {
+        topic,
+        progress,
+        notes,
+        maker: Maker::default(),
+    })
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -476,6 +488,7 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
         topic,
         progress,
         notes: card_notes,
+        maker,
     } = checked;
     let existing = find(user, topic.as_str()).await?;
 
@@ -562,7 +575,7 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
         rows,
         raised,
         newly_mastered,
-    } = save_subskills(user, &skill_map, &reported_entries).await?;
+    } = save_subskills(user, &skill_map, &reported_entries, &maker).await?;
 
     for entry in &mut entries {
         if let Some(row) = rows.get(&name_key(&entry.name)) {
@@ -598,7 +611,7 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
                 (subskill_id, level, cards::cards_made(&card.card))
             })
             .collect();
-        let made = cards::create(&deck, card_notes, CardSource::Tutor).await?;
+        let made = cards::create_by(&deck, card_notes, CardSource::Tutor, &maker).await?;
         let mut made_ids = made.iter().map(|card| card.id);
 
         for (subskill_id, level, count) in links {
@@ -738,7 +751,12 @@ fn shape_of<'a>(rows: impl Iterator<Item = &'a Subskill>, prerequisites: &[Subsk
 
 /// Writes the reported subskills: their parents and prerequisites, the levels and history of
 /// those without parts, then the levels of those with parts.
-async fn save_subskills(user: &User, skill_map: &SkillMap, reported: &[SubskillEntry]) -> laravel::Result<SavedRows> {
+async fn save_subskills(
+    user: &User,
+    skill_map: &SkillMap,
+    reported: &[SubskillEntry],
+    maker: &Maker,
+) -> laravel::Result<SavedRows> {
     let mut rows: HashMap<String, Subskill> = Subskill::query()
         .filter(Subskill::skill_map_id.eq(skill_map.id))
         .get()
@@ -747,14 +765,20 @@ async fn save_subskills(user: &User, skill_map: &SkillMap, reported: &[SubskillE
         .map(|row| (row.key.clone(), row))
         .collect();
     let mut added = HashSet::new();
+    let mut origin_id = None;
 
     for entry in reported {
         if let Entry::Vacant(slot) = rows.entry(name_key(&entry.name)) {
+            let origin = match origin_id {
+                Some(origin) => origin,
+                None => *origin_id.insert(origins::stamp(user.id, maker).await?),
+            };
             let row = create!(Subskill {
                 user_id: user.id,
                 skill_map_id: skill_map.id,
                 name: entry.name.clone(),
                 key: slot.key().clone(),
+                origin_id: Some(origin),
             })
             .await?;
 

@@ -124,6 +124,8 @@ and show a subskill with parts by its `progress`:
 Use solid/light block characters (U+2588 / U+2591) for the bars when rendering.
 
 Save every level change with `tutor_state`, sending only the subskills that changed.
+With every save, send your full model id as `model`, version included (`claude-haiku-5-5`,
+not `Haiku`), so a later review knows what made each subskill and card.
 To split a subskill later, send its new parts with `parent`. Its old level is your
 starting guess for each part: confirm it with one or two questions per part instead of
 a new diagnostic.
