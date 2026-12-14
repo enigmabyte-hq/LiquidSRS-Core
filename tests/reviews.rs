@@ -1,13 +1,15 @@
 //! Model-based test of reviewing: random sequences of grades and waits, played through the MCP
 //! tools, agree at every step with a model built from the FSRS scheduler and the plain rules of
-//! the study summary (streak, retention, what is due and what is slipping).
+//! the study summary (streak, retention, what is due and what is slipping), for all the learner's
+//! cards and for each of their decks.
 
 mod common;
 
 use std::collections::BTreeSet;
 
-use app::actions::study;
+use app::actions::{decks, study};
 use app::models::CardState;
+use app::support::names::Name;
 use app::support::scheduling::{self, Grade, Memory};
 use laravel::testing::prelude::*;
 use laravel::time::civil::Date;
@@ -20,6 +22,9 @@ use common::{call, learner, samples};
 /// The learner's own cards, plus one more index for a card that belongs to someone else.
 const OWN_CARDS: usize = 3;
 const SOMEONE_ELSES: usize = OWN_CARDS;
+/// The deck each of the learner's cards goes into.
+const DECKS: [&str; 2] = ["Mine", "Other"];
+const DECK_OF: [usize; OWN_CARDS] = [0, 0, 1];
 
 #[derive(Clone, Debug)]
 enum Step {
@@ -52,6 +57,7 @@ struct CardModel {
 
 #[derive(Clone, Debug)]
 struct ReviewModel {
+    card: usize,
     at: ZonedDateTime,
     grade: Grade,
     had_memory: bool,
@@ -77,6 +83,7 @@ impl Model {
             .unwrap();
 
         self.reviews.push(ReviewModel {
+            card,
             at: now.clone(),
             grade,
             had_memory: model.memory.is_some(),
@@ -90,34 +97,42 @@ impl Model {
         (due_at, outcome)
     }
 
-    fn summary(&self, now: &ZonedDateTime) -> Value {
-        let since = |at: ZonedDateTime| self.reviews.iter().filter(move |review| review.at >= at);
+    /// The summary of every card, or of one deck's.
+    fn summary(&self, now: &ZonedDateTime, deck: Option<usize>) -> Value {
+        let in_scope = move |card: usize| deck.is_none_or(|deck| DECK_OF[card] == deck);
+        let reviews: Vec<&ReviewModel> = self.reviews.iter().filter(|review| in_scope(review.card)).collect();
+        let since = |at: ZonedDateTime| reviews.clone().into_iter().filter(move |review| review.at >= at);
         let recalls: Vec<_> = since(now.minus(30.days())).filter(|review| review.had_memory).collect();
         let remembered = recalls.iter().filter(|review| review.grade != Grade::Again).count();
         let mut slipping: Vec<(usize, i32)> = self
             .cards
             .iter()
             .enumerate()
-            .filter(|(_, card)| card.lapses > 0)
+            .filter(|&(index, card)| in_scope(index) && card.lapses > 0)
             .map(|(index, card)| (index, card.lapses))
             .collect();
         slipping.sort_by_key(|&(index, lapses)| (-lapses, index));
         slipping.truncate(5);
 
         json!({
-            "total_cards": OWN_CARDS,
-            "due_now": self.cards.iter().filter(|card| card.due_at.is_none_or(|due| due <= now.timestamp())).count(),
+            "total_cards": (0..OWN_CARDS).filter(|&card| in_scope(card)).count(),
+            "due_now": self
+                .cards
+                .iter()
+                .enumerate()
+                .filter(|&(index, card)| in_scope(index) && card.due_at.is_none_or(|due| due <= now.timestamp()))
+                .count(),
             "reviews_today": since(now.start_of_day().unwrap()).count(),
             "reviews_last_7_days": since(now.minus(7.days())).count(),
-            "streak_days": self.streak(now.date()),
+            "streak_days": Self::streak(&reviews, now.date()),
             "retention_last_30_days": (!recalls.is_empty()).then(|| remembered as f64 / recalls.len() as f64),
             "slipping": slipping,
         })
     }
 
     /// Days in a row with a review, counted back from today, or from yesterday if today has none yet.
-    fn streak(&self, today: Date) -> u32 {
-        let days: BTreeSet<Date> = self.reviews.iter().map(|review| review.at.date()).collect();
+    fn streak(reviews: &[&ReviewModel], today: Date) -> u32 {
+        let days: BTreeSet<Date> = reviews.iter().map(|review| review.at.date()).collect();
         let mut day = if days.contains(&today) {
             today
         } else {
@@ -148,18 +163,34 @@ async fn reviewing_agrees_with_the_model(app: Application) {
 
         let (user, token) = learner().await;
         let (_, stranger) = learner().await;
-        let fronts: Vec<Value> = (0..OWN_CARDS)
-            .map(|index| json!({ "front": format!("Question {index}"), "back": "Answer" }))
-            .collect();
-        let created = call(&app, &token, "create_cards", json!({ "deck": "Mine", "cards": fronts })).await;
+        let mut card_ids = Vec::new();
+
+        for (index, &deck) in DECK_OF.iter().enumerate() {
+            let front = json!({ "front": format!("Question {index}"), "back": "Answer" });
+            let created = call(
+                &app,
+                &token,
+                "create_cards",
+                json!({ "deck": DECKS[deck], "cards": [front] }),
+            )
+            .await;
+            card_ids.push(created["card_ids"][0].as_u64().unwrap());
+        }
         let theirs = call(
             &app,
             &stranger,
             "create_cards",
-            json!({ "deck": "Theirs", "cards": [{ "front": "Not yours", "back": "No" }] }),
+            json!({ "deck": "Mine", "cards": [{ "front": "Not yours", "back": "No" }] }),
         )
         .await;
-        let mut card_ids: Vec<u64> = serde_json::from_value(created["card_ids"].clone()).unwrap();
+        let mut deck_rows = Vec::new();
+        for name in DECKS {
+            deck_rows.push(decks::find(&user, &Name::new(name).unwrap()).await.unwrap().unwrap());
+        }
+        let arguments = |scope: Option<usize>| match scope {
+            Some(deck) => json!({ "deck": DECKS[deck] }),
+            None => json!({}),
+        };
         card_ids.push(theirs["card_ids"][0].as_u64().unwrap());
 
         let mut model = Model {
@@ -219,36 +250,42 @@ async fn reviewing_agrees_with_the_model(app: Application) {
             }
 
             let now = laravel::now();
-            let mut summary = call(&app, &token, "study_summary", json!({})).await;
-            let slipping: Vec<(usize, i32)> = summary["slipping"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|slip| {
-                    let card = card_ids.iter().position(|&id| slip["card_id"] == id).unwrap();
-                    (card, i32::try_from(slip["lapses"].as_i64().unwrap()).unwrap())
-                })
-                .collect();
-            summary["slipping"] = json!(slipping);
-            let expected = model.summary(&now);
-            let direct = study::summary(&user).await.unwrap();
-            assert_eq!(
-                direct.retention_last_30_days.is_some(),
-                !expected["retention_last_30_days"].is_null(),
-                "{steps:#?}"
-            );
 
-            let retention = (&summary["retention_last_30_days"], &expected["retention_last_30_days"]);
-            match retention {
-                (Value::Null, Value::Null) => {}
-                (got, want) => assert!(
-                    close(got.as_f64().unwrap(), want.as_f64().unwrap()),
-                    "retention {got} vs {want} in {steps:#?}"
-                ),
+            for scope in [None, Some(0), Some(1)] {
+                let mut summary = call(&app, &token, "study_summary", arguments(scope)).await;
+                let slipping: Vec<(usize, i32)> = summary["slipping"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|slip| {
+                        let card = card_ids.iter().position(|&id| slip["card_id"] == id).unwrap();
+                        (card, i32::try_from(slip["lapses"].as_i64().unwrap()).unwrap())
+                    })
+                    .collect();
+                summary["slipping"] = json!(slipping);
+                let expected = model.summary(&now, scope);
+                let direct = study::summary(&user, scope.map(|deck| &deck_rows[deck])).await.unwrap();
+                assert_eq!(
+                    direct.retention_last_30_days.is_some(),
+                    !expected["retention_last_30_days"].is_null(),
+                    "{steps:#?}"
+                );
+
+                let retention = (&summary["retention_last_30_days"], &expected["retention_last_30_days"]);
+                match retention {
+                    (Value::Null, Value::Null) => {}
+                    (got, want) => assert!(
+                        close(got.as_f64().unwrap(), want.as_f64().unwrap()),
+                        "retention {got} vs {want} in {steps:#?}"
+                    ),
+                }
+                summary["retention_last_30_days"] = expected["retention_last_30_days"].clone();
+
+                assert_eq!(
+                    summary, expected,
+                    "summary of {scope:?} after {step:?} at {now} in {steps:#?}"
+                );
             }
-            summary["retention_last_30_days"] = expected["retention_last_30_days"].clone();
-
-            assert_eq!(summary, expected, "summary after {step:?} at {now} in {steps:#?}");
         }
     }
 }
