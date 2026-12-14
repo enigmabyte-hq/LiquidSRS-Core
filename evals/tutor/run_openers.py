@@ -76,6 +76,13 @@ def one(options, out, case):
     return row
 
 
+def _regraded(out, row):
+    """A finished run scored again from its trace, by the scorer and openers as they are now."""
+    name = f"{row['prompt_id']}_{row['requested_model'].replace(':', '-')}_{row['variant']}_rep{row['rep']}.json"
+    events = json.loads((out / "traces" / name).read_text())
+    return {**row, "grade": openers.score(openers.load(row["prompt_id"]), events)}
+
+
 def main():
     options = arguments()
     out = Path(options.out)
@@ -84,7 +91,7 @@ def main():
     chosen = options.opener or [opener["id"] for opener in openers.every()]
     variant = "skill" if options.skill else "connector"
     results = out / "results.jsonl"
-    rows = [json.loads(line) for line in results.read_text().splitlines()] if results.exists() else []
+    rows = [_regraded(out, json.loads(line)) for line in results.read_text().splitlines()] if results.exists() else []
     done = {(row["prompt_id"], row["requested_model"], row["variant"], row["effort"], row["rep"]) for row in rows}
     cases = [
         {"prompt_id": opener, "requested_model": model, "variant": variant, "effort": options.effort, "rep": rep}

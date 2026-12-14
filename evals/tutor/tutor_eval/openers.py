@@ -14,7 +14,7 @@ OPENERS = Path(__file__).resolve().parent.parent / "openers" / "openers.json"
 METRICS = ["started", "carded", "left_alone", "no_deck_aside"]
 DESCRIPTIONS = {
     "started": "Asked to learn a subject, saved a topic for it in the first reply",
-    "carded": "Asked to learn a subject, saved cards on the topic's subskills in the first reply",
+    "carded": "Asked for an overview of a subject, saved its points as cards on the topic's subskills in the first reply",
     "left_alone": "Asked a question for an answer, saved nothing",
     "no_deck_aside": "Saved no cards with create_cards, outside any topic",
 }
@@ -47,7 +47,7 @@ def score(opener, events):
     learn = opener["learn"]
     return {
         "started": float(started) if learn else None,
-        "carded": float(carded) if learn else None,
+        "carded": float(carded) if opener.get("overview") else None,
         "left_alone": None if learn else float(not saves and not aside),
         "no_deck_aside": float(not aside),
     }

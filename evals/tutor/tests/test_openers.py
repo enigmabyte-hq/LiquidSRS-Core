@@ -14,7 +14,8 @@ def call(name, arguments):
     ]
 
 
-LEARN = {"id": "learn", "say": "Teach me how tides work, just the big picture.", "learn": True}
+LEARN = {"id": "learn", "say": "Teach me how tides work, just the big picture.", "learn": True, "overview": True}
+STUDY = {"id": "study", "say": "I want to learn how tides work.", "learn": True}
 QUESTION = {"id": "question", "say": "What time zone is Lisbon in?", "learn": False}
 STARTED = call("tutor_state", {"topic": "Tides", "areas": ["Science"], "subskills": [{"name": "Gravity", "level": 0}]})
 CARDED = call("tutor_state", {"topic": "Tides", "cards": [{"front": "What pulls the tides?", "back": "The Moon", "subskill": "Gravity"}]})
@@ -27,6 +28,10 @@ class Scoring(unittest.TestCase):
             openers.score(LEARN, STARTED + CARDED),
             {"started": 1.0, "carded": 1.0, "left_alone": None, "no_deck_aside": 1.0},
         )
+
+    def test_cards_are_asked_for_only_when_an_overview_was(self):
+        self.assertEqual(openers.score(STUDY, STARTED)["carded"], None)
+        self.assertEqual(openers.score(STUDY, STARTED)["started"], 1.0)
 
     def test_reading_a_topic_is_not_starting_it(self):
         self.assertEqual(openers.score(LEARN, READ)["started"], 0.0)

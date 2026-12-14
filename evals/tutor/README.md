@@ -124,11 +124,11 @@ differ from the scenarios' and from the examples in the server's text.
 | measure | what it says |
 |---|---|
 | `started` | Asked to learn a subject, saved a topic for it in the first reply. |
-| `carded` | Asked to learn a subject, saved cards on the topic's subskills in the first reply. |
+| `carded` | Asked for only the big picture (`overview`), saved its points as cards on the topic's subskills in the first reply. Other requests to learn may rightly start with questions, so they aren't counted. |
 | `left_alone` | Asked a question for an answer, saved nothing. |
 | `no_deck_aside` | Saved no cards with `create_cards`, outside any topic. |
 
-Each cell shows the mean and, in brackets, how many runs it applied to.
+Each cell shows the mean and, in brackets, how many runs it applied to. Runs already in the folder are scored again from their traces each time.
 
 ```sh
 python3 evals/tutor/run_openers.py --out /tmp/openers --model scripted:oracle --model scripted:eager \
