@@ -347,6 +347,10 @@ struct StudySummary {
     /// Only this deck's cards, by name. Leave it out for every deck.
     #[serde(default)]
     deck: Option<String>,
+    /// The learner's IANA time zone, such as `Europe/Paris`, to count today and the streak in for
+    /// this call. Leave it out for the one they chose, or UTC.
+    #[serde(default)]
+    time_zone: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -584,7 +588,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Summarize the user's study, in all decks or one: streak, retention, reviews, what is due and which cards are slipping.",
+        description = "Summarize the user's study, in all decks or one: the current and longest streak of days with a review and whether today is done, retention, reviews, what is due and which cards are slipping. Days are counted in `time_zone`.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -594,7 +598,10 @@ impl Server {
             None => None,
         };
 
-        output(study::summary(&self.user, deck.as_ref()).await?)
+        match &input.time_zone {
+            Some(time_zone) => output(study::summary_in(&self.user, deck.as_ref(), time_zone).await?),
+            None => output(study::summary(&self.user, deck.as_ref()).await?),
+        }
     }
 
     #[tool(

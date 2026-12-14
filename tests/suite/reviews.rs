@@ -1,6 +1,6 @@
 //! Model-based test of reviewing: random sequences of grades and waits, played through the MCP
 //! tools, agree at every step with a model built from the FSRS scheduler and the plain rules of
-//! the study summary (streak, retention, what is due and what is slipping), for all the learner's
+//! the study summary (current and longest streak, retention, what is due and what is slipping), for all the learner's
 //! cards and for each of their decks.
 
 use std::collections::BTreeSet;
@@ -123,6 +123,9 @@ impl Model {
             "reviews_today": since(now.start_of_day().unwrap()).count(),
             "reviews_last_7_days": since(now.minus(7.days())).count(),
             "streak_days": Self::streak(&reviews, now.date()),
+            "longest_streak_days": Self::longest_streak(&reviews),
+            "studied_today": reviews.iter().any(|review| review.at.date() == now.date()),
+            "time_zone": "UTC",
             "retention_last_30_days": (!recalls.is_empty()).then(|| remembered as f64 / recalls.len() as f64),
             "slipping": slipping,
         })
@@ -144,6 +147,23 @@ impl Model {
         }
 
         streak
+    }
+
+    fn longest_streak(reviews: &[&ReviewModel]) -> u32 {
+        let days: BTreeSet<Date> = reviews.iter().map(|review| review.at.date()).collect();
+
+        days.iter()
+            .map(|&day| {
+                let mut run = 1;
+                let mut next = day.tomorrow().unwrap();
+                while days.contains(&next) {
+                    run += 1;
+                    next = next.tomorrow().unwrap();
+                }
+                run
+            })
+            .max()
+            .unwrap_or(0)
     }
 }
 

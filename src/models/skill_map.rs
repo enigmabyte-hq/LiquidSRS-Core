@@ -181,6 +181,8 @@ pub struct LearnerChoice {
     pub id: u64,
     pub user_id: u64,
     pub keeps_answers: Option<bool>,
+    /// The IANA name of the time zone the learner's study days are counted in.
+    pub time_zone: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

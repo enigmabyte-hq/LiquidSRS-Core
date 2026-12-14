@@ -32,6 +32,7 @@ mod revisions;
 mod rounds;
 mod row_level_security;
 mod storage_limits;
+mod streaks;
 mod sync;
 mod sync_edges;
 mod tokens;
