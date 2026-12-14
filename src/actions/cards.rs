@@ -354,6 +354,26 @@ pub async fn delete(user: &User, card_id: u64) -> laravel::Result<bool> {
     .await
 }
 
+/// Move one of the learner's cards into another of their decks. It keeps its schedule and
+/// history. Says whether both the card and the deck were theirs.
+pub async fn move_to(user: &User, card_id: u64, deck_id: u64) -> laravel::Result<bool> {
+    db::transaction(async |_| {
+        let deck = Deck::first_where(Deck::id.eq(deck_id) & Deck::user_id.eq(user.id)).await?;
+        let card = Card::query()
+            .filter(Card::id.eq(card_id) & Card::user_id.eq(user.id))
+            .first()
+            .await?;
+        let (Some(deck), Some(mut card)) = (deck, card) else {
+            return Ok(false);
+        };
+
+        save!(card { deck_id: deck.id }).await?;
+
+        Ok(true)
+    })
+    .await
+}
+
 /// New sides for a card. The card keeps its kind and its schedule.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 pub struct CardEdit {

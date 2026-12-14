@@ -163,6 +163,40 @@ async fn another_learners_card_or_deck_is_not_found(app: Application) {
     assert_eq!(Card::find(card.id).await.unwrap().unwrap().front, "hola");
 }
 
+#[laravel::test]
+async fn a_card_moves_only_between_its_learners_decks_and_keeps_its_schedule(app: Application) {
+    let _ = &app;
+    let owner = User::factory().create().await.unwrap();
+    let other = User::factory().create().await.unwrap();
+    let card = made_cards(&owner).await.remove(0);
+    let verbs = decks::create(&owner, &name("Verbs"), None).await.unwrap();
+    let theirs = decks::create(&other, &name("Theirs"), None).await.unwrap();
+    let before = CardState::query()
+        .filter(CardState::card_id.eq(card.id))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(!cards::move_to(&owner, card.id, theirs.id).await.unwrap());
+    assert!(!cards::move_to(&other, card.id, theirs.id).await.unwrap());
+    assert_eq!(Card::find(card.id).await.unwrap().unwrap().deck_id, card.deck_id);
+
+    assert!(cards::move_to(&owner, card.id, verbs.id).await.unwrap());
+    let moved = Card::find(card.id).await.unwrap().unwrap();
+    assert_eq!(moved.deck_id, verbs.id);
+    let after = CardState::query()
+        .filter(CardState::card_id.eq(card.id))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (after.due_at, after.reps, after.stability),
+        (before.due_at, before.reps, before.stability)
+    );
+}
+
 fn app_with_few_bytes() -> Application {
     app::testing::configure()
         .with_envs([("MOST_CARD_BYTES_PER_LEARNER", "20")])
