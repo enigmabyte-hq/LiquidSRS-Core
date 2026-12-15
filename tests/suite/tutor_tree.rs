@@ -215,7 +215,7 @@ async fn shapes_a_topic_cannot_take_are_refused_and_nothing_is_saved(app: Applic
 
     let cases = [
         (
-            json!([{ "name": "Five", "level": 1, "parent": "Four" }]),
+            json!([{ "name": "Five", "level": 1, "parent": "Four", "new": true }]),
             "\"Five\" would be more than 4 levels deep",
         ),
         (
@@ -255,7 +255,7 @@ async fn shapes_a_topic_cannot_take_are_refused_and_nothing_is_saved(app: Applic
             "need itself first",
         ),
         (
-            json!([{ "name": "New", "level": 5 }, { "name": "Other", "level": 5, "parent": "Four" }]),
+            json!([{ "name": "New", "level": 5, "new": true }, { "name": "Other", "level": 5, "parent": "Four" }]),
             "more than 4 levels deep",
         ),
     ];
@@ -927,7 +927,7 @@ async fn the_shape_of_a_topic_agrees_with_the_model(app: Application) {
         let mut taken = 0;
 
         for report in &reports {
-            let mut entry = json!({ "name": report.name, "level": report.level });
+            let mut entry = json!({ "name": report.name, "level": report.level, "new": true });
             if let Some(parent) = report.parent {
                 entry["parent"] = json!(parent);
             }
@@ -1013,7 +1013,7 @@ async fn a_topic_is_complete_exactly_when_every_part_is_at_the_target(app: Appli
             }) else {
                 unreachable!("levels alone are never refused");
             };
-            let saved = save(&app, &token, json!([{ "name": name, "level": level }])).await;
+            let saved = save(&app, &token, json!([{ "name": name, "level": level, "new": true }])).await;
             let every_part_at_target = next
                 .0
                 .iter()

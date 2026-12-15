@@ -676,6 +676,10 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
         ));
     }
 
+    if let Some(skill_map) = &existing {
+        check_known(skill_map, &progress.subskills).await?;
+    }
+
     let mut entries = existing
         .as_ref()
         .map(|skill_map| skill_map.subskills.0.clone())
@@ -880,6 +884,47 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
         changed,
         overview,
     })
+}
+
+/// Refuses a subskill the topic's map doesn't have unless the save marks it `new`, naming the
+/// map's subskills it is closest to.
+async fn check_known(skill_map: &SkillMap, reported: &[SubskillEntry]) -> laravel::Result<()> {
+    let names: Vec<String> = Subskill::query()
+        .filter(Subskill::skill_map_id.eq(skill_map.id))
+        .order_by(Subskill::id)
+        .get()
+        .await?
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    let known = |key: &str| {
+        names.iter().any(|name| name_key(name) == key)
+            || reported.iter().any(|entry| entry.new && name_key(&entry.name) == key)
+    };
+    let Some(unknown) = reported.iter().find(|entry| !known(&name_key(&entry.name))) else {
+        return Ok(());
+    };
+
+    let key = name_key(&unknown.name);
+    let close: Vec<String> = names
+        .iter()
+        .filter(|name| {
+            let other = name_key(name);
+            key.contains(&other) || other.contains(&key)
+        })
+        .take(3)
+        .map(|name| format!("\"{name}\""))
+        .collect();
+    let hint = match close.as_slice() {
+        [] => String::new(),
+        close => format!(" Did you mean {}?", close.join(" or ")),
+    };
+
+    Err(refuse(format!(
+        "\"{}\" isn't a subskill of \"{}\".{hint} To add it to the map, send it with `new: true`.",
+        unknown.name.trim(),
+        skill_map.topic
+    )))
 }
 
 struct SavedRows {

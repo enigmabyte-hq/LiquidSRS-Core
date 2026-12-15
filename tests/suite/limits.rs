@@ -64,7 +64,7 @@ impl Call {
     fn subskills(&self) -> Value {
         self.subskills
             .iter()
-            .map(|subskill| json!({ "name": subskill.name, "level": subskill.level, "notes": subskill.notes }))
+            .map(|subskill| json!({ "name": subskill.name, "level": subskill.level, "notes": subskill.notes, "new": true }))
             .collect()
     }
 
@@ -345,7 +345,7 @@ async fn a_topic_may_hold_up_to_two_hundred_subskills(app: Application) {
     let (_, token) = learner().await;
     let subskills = |from: usize, count: usize| -> Value {
         (from..from + count)
-            .map(|index| json!({ "name": format!("Subskill {index}"), "level": 1 }))
+            .map(|index| json!({ "name": format!("Subskill {index}"), "level": 1, "new": true }))
             .collect()
     };
 

@@ -421,8 +421,8 @@ async fn topics_hold_notes_up_to_the_servers_limit_in_bytes(app: Application) {
             let mut arguments = json!({
                 "topic": format!("T{}", save.topic),
                 "subskills": save.subskills.iter().map(|&(subskill, notes)| match notes {
-                    Some(notes) => json!({ "name": format!("S{subskill}"), "level": 1, "notes": written(notes) }),
-                    None => json!({ "name": format!("S{subskill}"), "level": 1 }),
+                    Some(notes) => json!({ "name": format!("S{subskill}"), "level": 1, "notes": written(notes), "new": true }),
+                    None => json!({ "name": format!("S{subskill}"), "level": 1, "new": true }),
                 }).collect::<Vec<_>>(),
                 "target_level": 4,
             });

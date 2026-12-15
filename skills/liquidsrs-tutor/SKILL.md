@@ -140,6 +140,9 @@ the user asks for progress, with `overall_progress` as the overall figure and
 Use solid/light block characters (U+2588 / U+2591) for the bars when rendering.
 
 Save every level change with `tutor_state`, sending only the subskills that changed.
+Name each subskill exactly as the map has it. Once a topic has a map, a subskill you add
+to it is sent with `new: true`; a name the map doesn't have is refused otherwise, so a
+misspelled name isn't saved as a new subskill.
 A save answers with what it changed, how far the topic is and the subskill to work on
 next. Keep the map you read at the start up to date from that, and read the topic again,
 or send `full: true` with a save, only when you need the whole map back.

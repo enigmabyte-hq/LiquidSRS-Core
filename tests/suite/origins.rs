@@ -203,7 +203,7 @@ async fn a_tutor_save_stamps_the_subskills_and_cards_it_adds(app: Application) {
         json!({
             "topic": "Rust",
             "model": "model-2",
-            "subskills": [{ "name": "Ownership", "level": 2 }, { "name": "Borrowing", "level": 0 }],
+            "subskills": [{ "name": "Ownership", "level": 2 }, { "name": "Borrowing", "level": 0, "new": true }],
         }),
     )
     .await;

@@ -93,11 +93,11 @@ async fn kept_answers_come_back_with_their_subskill(app: Application) {
         &app,
         &token,
         json!({ "subskills": [
-            { "name": "Moves", "level": 2, "answers": [
+            { "name": "Moves", "level": 2, "new": true, "answers": [
                 { "question": "  What happens to `a` after `let b = a;`?  ", "answer": " It is copied ", "result": "wrong" },
                 answer("And for an i32?", "right"),
             ] },
-            { "name": "Traits", "level": 1, "answers": [{ "question": "What is a trait?", "result": "partly" }] },
+            { "name": "Traits", "level": 1, "new": true, "answers": [{ "question": "What is a trait?", "result": "partly" }] },
         ] }),
     )
     .await;
@@ -151,9 +151,9 @@ async fn answers_stay_with_a_subskill_that_gets_parts_and_count_toward_it(app: A
         &app,
         &token,
         json!({ "subskills": [
-            { "name": "Moves", "level": 2, "parent": "Ownership", "answers": [answer("m1", "right"), answer("m2", "partly")] },
-            { "name": "Borrowing", "level": 1, "parent": "Ownership", "answers": [answer("b1", "right")] },
-            { "name": "Lifetimes", "level": 0, "parent": "Borrowing", "answers": [answer("l1", "wrong")] },
+            { "name": "Moves", "level": 2, "new": true, "parent": "Ownership", "answers": [answer("m1", "right"), answer("m2", "partly")] },
+            { "name": "Borrowing", "level": 1, "new": true, "parent": "Ownership", "answers": [answer("b1", "right")] },
+            { "name": "Lifetimes", "level": 0, "new": true, "parent": "Borrowing", "answers": [answer("l1", "wrong")] },
         ] }),
     )
     .await;
@@ -235,7 +235,7 @@ async fn each_subskill_keeps_its_latest_answers(app: Application) {
         save(
             &app,
             &token,
-            json!({ "subskills": [{ "name": "Moves", "level": 2, "answers": batch(from) }] }),
+            json!({ "subskills": [{ "name": "Moves", "level": 2, "new": true, "answers": batch(from) }] }),
         )
         .await;
     }

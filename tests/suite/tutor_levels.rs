@@ -53,7 +53,7 @@ async fn levels_and_their_history_agree_with_the_model(app: Application) {
                 &app,
                 &token,
                 "tutor_state",
-                json!({ "topic": "Rust", "subskills": [{ "name": name, "level": level_sent, "source": source }] }),
+                json!({ "topic": "Rust", "subskills": [{ "name": name, "level": level_sent, "source": source, "new": true }] }),
             )
             .await;
 
@@ -281,7 +281,7 @@ async fn concepts_and_areas_link_what_the_learner_knows_across_topics(app: Appli
         &app,
         &token,
         "tutor_state",
-        json!({ "topic": "Rust", "subskills": [{ "name": "Closures in Rust", "level": 1, "concept": "closures" }] }),
+        json!({ "topic": "Rust", "subskills": [{ "name": "Closures in Rust", "level": 1, "concept": "closures", "new": true }] }),
     )
     .await;
     assert_eq!(subskill(&rust, "Closures in Rust")["concept"], "Closures");
@@ -550,8 +550,8 @@ async fn a_map_says_its_overall_progress_and_next_subskill_as_its_card_shows_the
         json!({
             "topic": "Sandboxing",
             "subskills": [
-                { "name": "Globs", "level": 4, "parent": "Path rules" },
-                { "name": "Links", "level": 0, "parent": "Path rules" },
+                { "name": "Globs", "level": 4, "parent": "Path rules", "new": true },
+                { "name": "Links", "level": 0, "parent": "Path rules", "new": true },
             ],
         }),
     )

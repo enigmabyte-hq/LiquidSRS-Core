@@ -520,7 +520,13 @@ async fn prerequisites_across_topics_agree_with_the_model(app: Application) {
         let mut model = Model::default();
         for (index, name) in NAMES.into_iter().enumerate() {
             let topic = TOPICS[index % 2];
-            save(&app, &token, topic, json!([{ "name": name, "level": index % 5 }])).await;
+            save(
+                &app,
+                &token,
+                topic,
+                json!([{ "name": name, "level": index % 5, "new": true }]),
+            )
+            .await;
             model.topic.insert(name, topic);
         }
 
