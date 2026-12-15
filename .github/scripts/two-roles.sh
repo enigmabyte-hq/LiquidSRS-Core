@@ -139,5 +139,8 @@ psql "$accounts" -Atc 'SELECT count(*) FROM decks' 2>/dev/null && fail "app_liqu
 python3 evals/tutor/run.py --model scripted:oracle --check --out "$(mktemp -d)" --mcp-url "$base/mcp" \
     --new-learner 'cargo run --locked --quiet --features oauth -- tokens:create {email}' >/dev/null \
     || fail "the tutor eval's dry run"
+python3 evals/tutor/run_openers.py --model scripted:oracle --check --out "$(mktemp -d)" --mcp-url "$base/mcp" \
+    --new-learner 'cargo run --locked --quiet --features oauth -- tokens:create {email}' >/dev/null \
+    || fail "the opener eval's dry run"
 
 echo "two-role run passed"

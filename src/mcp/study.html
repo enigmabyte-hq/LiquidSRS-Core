@@ -1354,7 +1354,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         const target = map.target_level || 4;
         const rated = subskills.filter((s) => !s.has_parts);
         const mastered = rated.filter((s) => s.level >= target).length;
-        const overall = rated.length ? Math.round(rated.reduce((sum, s) => sum + Math.min(s.level, target), 0) / (target * rated.length) * 100) : 0;
+        const overall = typeof data.overall_progress === "number" ? Math.round(data.overall_progress * 100) : rated.length ? Math.round(rated.reduce((sum, s) => sum + Math.min(s.level, target), 0) / (target * rated.length) * 100) : 0;
         const areas = Array.isArray(map.areas) ? map.areas : [];
         const related = (data.related && Array.isArray(data.related.topics)) ? data.related.topics : [];
         const back = { name: "tutor_state", args: { topic: map.topic } };

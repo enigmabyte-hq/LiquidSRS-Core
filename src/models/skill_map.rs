@@ -26,7 +26,7 @@ pub struct SubskillEntry {
     #[serde(default, skip_serializing)]
     pub source: Option<LevelSource>,
     /// The subskill on this topic this one is a part of. An empty name moves it back to the top.
-    /// Leave it out to keep where it is. A subskill with parts takes its level from them.
+    /// Where it is now when left out. A subskill with parts takes its level from them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     /// Subskills on this topic to learn before this one. Replaces the saved list.

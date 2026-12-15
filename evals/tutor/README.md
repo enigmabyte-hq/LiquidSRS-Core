@@ -112,8 +112,38 @@ no topic of its own. The first session's scripted tutor leaves those ideas untes
 When a change to the skill or the server is made after reading runs of some scenarios, check it on
 a scenario it wasn't written against as well.
 
+## Openers
+
+Every scenario above names LiquidSRS in its first message, so it can't say whether a model reaches
+for LiquidSRS on its own. `run_openers.py` can: each run is one reply to the first message of a
+chat that never names it, with the connector on and, unless `--skill` is given, no tutor skill.
+`openers/openers.json` holds requests to learn a subject (`learn: true`), some casual or asking for
+only the big picture, and questions asked for an answer needed now (`learn: false`). Their subjects
+differ from the scenarios' and from the examples in the server's text.
+
+| measure | what it says |
+|---|---|
+| `started` | Asked to learn a subject, saved a topic for it in the first reply. |
+| `carded` | Asked for only the big picture (`overview`), saved its points as cards on the topic's subskills in the first reply. Other requests to learn may rightly start with questions, so they aren't counted. |
+| `left_alone` | Asked a question for an answer, saved nothing. |
+| `no_deck_aside` | Saved no cards with `create_cards`, outside any topic. |
+
+Each cell shows the mean and, in brackets, how many runs it applied to. Runs already in the folder are scored again from their traces each time.
+
+```sh
+python3 evals/tutor/run_openers.py --out /tmp/openers --model scripted:oracle --model scripted:eager \
+    --model scripted:menu --model scripted:aside --model scripted:silent
+python3 evals/tutor/run_openers.py --out evals/tutor/results/openers --reps 3 --jobs 4 \
+    --model claude-haiku-5-5 --model claude-sonnet-5-5
+```
+
+The scripted tutors: `oracle` starts a topic with cards for a learning request and only answers a
+question, `eager` starts a topic for every message, `menu` asks whether to make a deck or a topic,
+`aside` saves its cards with `create_cards`, and `silent` never calls a tool. One run is a single
+model reply, so the whole set of ten openers costs far less than one scenario run.
+
 ## Tests
 
 `python3 -m unittest discover -s evals/tutor/tests` tests the scorer. CI also runs the scripted
-tutor that does everything right against a real server and expects full marks, so a change to
+tutors that do everything right, in both evals, against a real server and expects full marks, so a change to
 `tutor_state` that the eval can't follow fails there.
