@@ -16,8 +16,8 @@ use crate::support::names::Name;
 pub(crate) enum TopicChange {
     /// Renames a topic. Its subskills, history and deck stay.
     RenameTopic { topic: String, name: String },
-    /// Deletes a topic with its subskills and their history. Its cards stay in their deck. Ask
-    /// the learner first.
+    /// Deletes a topic with its subskills and their history. Its cards stay in their deck.
+    /// It can't be undone.
     DeleteTopic { topic: String },
     /// Renames a subskill of a topic. Its level, history, parts and cards stay.
     RenameSubskill {
@@ -25,8 +25,8 @@ pub(crate) enum TopicChange {
         subskill: String,
         name: String,
     },
-    /// Deletes a subskill with its parts and their history. Its cards stay, unlinked. Ask the
-    /// learner first.
+    /// Deletes a subskill with its parts and their history. Its cards stay, unlinked. It
+    /// can't be undone.
     DeleteSubskill { topic: String, subskill: String },
     /// Changes a subskill's notes, concepts or prerequisites, leaving its level and place. What is
     /// left out stays, and an empty list or empty notes removes what was there.

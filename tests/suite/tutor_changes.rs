@@ -67,7 +67,7 @@ async fn a_save_answers_without_the_map_unless_asked_for_it(app: Application) {
         json!({ "id": saved["skill_map"]["id"], "topic": "Rust", "target_level": 4, "areas": [] })
     );
     assert_eq!((&saved["subskills_rated"], &saved["at_target"]), (&json!(3), &json!(1)));
-    assert_eq!(saved["progress"], (1.0 + 0.25 + 0.5) / 3.0);
+    assert_eq!(saved["overall_progress"], (1.0 + 0.25 + 0.5) / 3.0);
     assert_eq!(names(&saved["changed"]), ["Ownership", "Moves", "Borrows", "Traits"]);
     let ownership = &saved["changed"][0];
     assert_eq!(
@@ -75,8 +75,8 @@ async fn a_save_answers_without_the_map_unless_asked_for_it(app: Application) {
         (&json!(true), &json!(0.625))
     );
     assert_eq!(saved["changed"][1]["parent_id"], ownership["id"]);
-    assert_eq!(saved["next_subskill"]["name"], "Borrows");
-    assert_eq!(saved["next"], saved["next_subskill"]["id"]);
+    assert_eq!(saved["next_subskill"], "Borrows");
+    assert_eq!(saved["next"], saved["changed"][2]["id"]);
     assert_eq!(saved["keep_answers"], "ask");
     assert!(!saved.to_string().contains("Solid."), "{saved}");
 
@@ -84,6 +84,51 @@ async fn a_save_answers_without_the_map_unless_asked_for_it(app: Application) {
     assert_eq!(whole["subskills"].as_array().unwrap().len(), 4);
     assert_eq!(whole["next"], saved["next"]);
     assert_eq!(names(&whole["changed"]), Vec::<&str>::new());
+}
+
+#[laravel::test]
+async fn a_brief_read_gives_each_subskill_its_place_and_level_only(app: Application) {
+    let (_, token) = learner().await;
+    save(
+        &app,
+        &token,
+        json!({
+            "notes": "Long notes that an outline leaves out.",
+            "subskills": [
+                { "name": "Ownership", "level": 0, "notes": "Solid." },
+                { "name": "Moves", "level": 4, "parent": "Ownership", "concept": "ownership" },
+                { "name": "Borrows", "level": 1, "parent": "Ownership", "requires": ["Moves"] },
+            ],
+        }),
+    )
+    .await;
+
+    let whole = save(&app, &token, json!({})).await;
+    let brief = save(&app, &token, json!({ "brief": true })).await;
+    let ids: Vec<&Value> = whole["subskills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["id"])
+        .collect();
+
+    assert_eq!(
+        brief["subskills"],
+        json!([
+            { "id": ids[0], "name": "Ownership", "depth": 1, "has_parts": true, "level": 2 },
+            { "id": ids[1], "name": "Moves", "parent_id": ids[0], "depth": 2, "level": 4 },
+            { "id": ids[2], "name": "Borrows", "parent_id": ids[0], "depth": 2, "level": 1, "requires": [ids[1]] },
+        ])
+    );
+    assert_eq!(
+        brief["skill_map"],
+        json!({ "id": whole["skill_map"]["id"], "topic": "Rust", "target_level": 4, "areas": [] })
+    );
+    for same in ["next", "next_subskill", "overall_progress", "keep_answers"] {
+        assert_eq!(brief[same], whole[same], "{same}");
+    }
+    assert_eq!(brief["related"], Value::Null);
+    assert!(!brief.to_string().contains("notes"), "{brief}");
 }
 
 #[laravel::test]

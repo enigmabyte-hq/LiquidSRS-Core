@@ -37,7 +37,7 @@ pub(crate) enum Change {
     },
     /// Moves cards into a deck, made if the learner has none of that name.
     Move { card_ids: Vec<u64>, deck: String },
-    /// Deletes cards with their history. Ask the learner first.
+    /// Deletes cards with their history, which can't be undone.
     Delete { card_ids: Vec<u64> },
     /// Marks cards as reviewed and kept as they are, so the next review can skip them.
     Keep { card_ids: Vec<u64> },
@@ -55,9 +55,9 @@ pub(crate) enum Change {
         #[serde(default)]
         description: Option<String>,
     },
-    /// Moves every card of `deck` into `into` and deletes `deck`. Ask the learner first.
+    /// Moves every card of `deck` into `into` and deletes `deck`, which can't be undone.
     MergeDecks { deck: String, into: String },
-    /// Deletes a deck with all of its cards and their history. Ask the learner first.
+    /// Deletes a deck with all of its cards and their history, which can't be undone.
     DeleteDeck { deck: String },
 }
 

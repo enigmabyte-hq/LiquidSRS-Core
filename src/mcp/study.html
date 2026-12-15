@@ -1001,7 +1001,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                     ]) : null,
                     el("div", { class: "meta" }, [
                         hasParts ? el("span", { text: tree.standing(s) }) : null,
-                        el("span", { text: cardsLine(s.cards) }),
+                        s.cards ? el("span", { text: cardsLine(s.cards) }) : null,
                         moved(s),
                         answersLine(s.answers) ? el("span", { text: answersLine(s.answers) }) : null,
                         known.length ? el("span", { class: "elsewhere", text: `Known from ${known[0].topic} · ${known[0].level}/5` }) : null,
@@ -1355,7 +1355,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             partsOf: (s) => s.has_parts ? [s] : [],
             share: (s) => typeof s.progress === "number" ? s.progress : Math.min(s.level, target) / target,
         };
-        const overall = Math.round((data.progress || 0) * 100);
+        const overall = Math.round((data.overall_progress || 0) * 100);
         const next = data.next_subskill;
 
         render(
@@ -1365,7 +1365,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                 el("div", { class: "meter", "aria-hidden": "true" }, el("i", { style: `width:${overall}%` })),
                 el("div", { class: "meta" }, [
                     el("span", { text: `${data.at_target || 0} of ${plural(data.subskills_rated || 0, "subskill")} at your target, ${target}/5` }),
-                    next ? el("span", { text: `Next: ${next.name}` }) : null,
+                    next ? el("span", { text: `Next: ${next}` }) : null,
                     data.complete ? el("span", { class: "pill", text: "Complete" }) : null,
                 ]),
             ]),
@@ -1403,7 +1403,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         const target = map.target_level || 4;
         const rated = subskills.filter((s) => !s.has_parts);
         const mastered = rated.filter((s) => s.level >= target).length;
-        const overall = rated.length ? Math.round(rated.reduce((sum, s) => sum + Math.min(s.level, target), 0) / (target * rated.length) * 100) : 0;
+        const overall = typeof data.overall_progress === "number" ? Math.round(data.overall_progress * 100) : rated.length ? Math.round(rated.reduce((sum, s) => sum + Math.min(s.level, target), 0) / (target * rated.length) * 100) : 0;
         const areas = Array.isArray(map.areas) ? map.areas : [];
         const related = (data.related && Array.isArray(data.related.topics)) ? data.related.topics : [];
         const back = { name: "tutor_state", args: { topic: map.topic } };
