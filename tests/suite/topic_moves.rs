@@ -165,7 +165,7 @@ async fn a_topic_moves_into_a_new_topic_with_everything_it_holds(app: Applicatio
         &app,
         &token,
         "Linux security",
-        json!({ "subskills": [{ "name": "SELinux", "level": 0 }, { "name": "Tooling", "level": 2 }] }),
+        json!({ "subskills": [{ "name": "SELinux", "level": 0, "new": true }, { "name": "Tooling", "level": 2 }] }),
     )
     .await;
     assert_eq!(subskill(&more, "Tooling")["id"], subskill(&before, "Tooling")["id"]);
@@ -267,7 +267,7 @@ async fn a_topic_keeps_a_deck_another_topic_uses(app: Application) {
         &token,
         "AppArmor",
         json!({
-            "subskills": [{ "name": "Landlock", "level": 1 }],
+            "subskills": [{ "name": "Landlock", "level": 1, "new": true }],
             "cards": [{ "front": "What does Landlock restrict?", "back": "A process's own access", "subskill": "Landlock" }],
         }),
     )
@@ -564,7 +564,7 @@ async fn a_move_past_two_hundred_subskills_is_refused(app: Application) {
     let (_, token) = learner().await;
     let many = |prefix: &str, count: usize| {
         let subskills: Vec<Value> = (0..count)
-            .map(|number| json!({ "name": format!("{prefix} {number}"), "level": 1 }))
+            .map(|number| json!({ "name": format!("{prefix} {number}"), "level": 1, "new": true }))
             .collect();
         json!({ "subskills": subskills })
     };

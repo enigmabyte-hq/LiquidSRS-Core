@@ -13,6 +13,10 @@ pub const MASTERY_LEVEL: u8 = 4;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SubskillEntry {
     pub name: String,
+    /// Adds this subskill to a topic that already has a map. Without it, a name the map doesn't
+    /// have is refused, so a misspelled name isn't saved as a new subskill.
+    #[serde(default, skip_serializing)]
+    pub new: bool,
     /// From 0 (not started) to 5.
     pub level: u8,
     /// Misconceptions and what has been covered.

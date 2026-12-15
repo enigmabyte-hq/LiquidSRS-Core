@@ -257,7 +257,7 @@ async fn changes_agree_with_the_model(app: Application) {
             for one in batch {
                 latest.insert(one.name, one);
             }
-            let subskills: Vec<Value> = std::iter::once(json!({ "name": "Ownership", "level": 0 }))
+            let subskills: Vec<Value> = std::iter::once(json!({ "name": "Ownership", "level": 0, "new": true }))
                 .chain(batch.iter().map(|one| {
                     let answers: Vec<Value> = (0..one.answers)
                         .map(|n| json!({ "question": format!("{} {n}?", one.name), "result": "right" }))
@@ -267,7 +267,7 @@ async fn changes_agree_with_the_model(app: Application) {
                     } else {
                         json!("Ownership")
                     };
-                    json!({ "name": one.name, "level": one.level, "parent": parent, "answers": answers })
+                    json!({ "name": one.name, "level": one.level, "new": true, "parent": parent, "answers": answers })
                 }))
                 .collect();
             let cards: Vec<Value> = batch

@@ -60,7 +60,7 @@ async fn the_list_summarizes_every_topic_as_the_model_does(app: Application) {
             let subskills: Vec<Value> = save
                 .subskills
                 .iter()
-                .map(|(subskill, level)| json!({ "name": format!("Subskill {subskill}"), "level": level }))
+                .map(|(subskill, level)| json!({ "name": format!("Subskill {subskill}"), "level": level, "new": true }))
                 .collect();
             let mut arguments = json!({ "topic": format!("Topic {}", save.topic), "subskills": subskills });
             if let Some(target_level) = save.target_level {
@@ -194,7 +194,7 @@ async fn a_learner_may_keep_up_to_a_thousand_concepts(app: Application) {
         .unwrap();
     }
 
-    let save = |concept: &'static str| json!({ "topic": "Rust", "subskills": [{ "name": concept, "level": 1, "concept": concept }] });
+    let save = |concept: &'static str| json!({ "topic": "Rust", "subskills": [{ "name": concept, "level": 1, "concept": concept, "new": true }] });
 
     call(&app, &token, "tutor_state", save("Closures")).await;
     call(&app, &token, "tutor_state", save(" closures ")).await;

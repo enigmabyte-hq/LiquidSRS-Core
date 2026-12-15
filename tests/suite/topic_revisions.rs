@@ -251,7 +251,7 @@ async fn a_deleted_subskill_takes_its_parts_and_its_parent_levels_up_again(app: 
         &app,
         &token,
         "Rust",
-        json!({ "subskills": [{ "name": "Borrowing", "level": 0 }] }),
+        json!({ "subskills": [{ "name": "Borrowing", "level": 0, "new": true }] }),
     )
     .await;
     assert_eq!(

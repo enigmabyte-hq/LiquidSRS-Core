@@ -1,5 +1,7 @@
 //! Model-based test of the tutor's skill maps: random saves, reads and listings across a few
 //! topics, played through `tutor_state`, agree at every step with a plain model of the rules.
+//! A save to a topic that has a map adds only the subskills it marks `new`, and refuses any other
+//! name the map doesn't have.
 
 use std::collections::BTreeMap;
 
@@ -8,7 +10,7 @@ use laravel::time::ToSpan;
 use proptest::prelude::*;
 use serde_json::Value;
 
-use crate::common::{call, learner, samples};
+use crate::common::{call, learner, refused, samples, try_call};
 
 const MASTERY: u8 = 4;
 const DEFAULT_TARGET: u8 = 4;
@@ -22,6 +24,7 @@ struct Reported {
     name: &'static str,
     level: u8,
     notes: Option<String>,
+    new: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -42,8 +45,14 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         prop::sample::select(SUBSKILLS.to_vec()),
         0u8..=7,
         prop::option::of("[a-z]{1,6}"),
+        any::<bool>(),
     )
-        .prop_map(|(name, level, notes)| Reported { name, level, notes });
+        .prop_map(|(name, level, notes, new)| Reported {
+            name,
+            level,
+            notes,
+            new,
+        });
     let save = (
         prop::sample::select(TOPICS.to_vec()),
         prop::collection::vec(reported, 0..4),
@@ -107,6 +116,25 @@ impl Map {
             }).collect::<Vec<_>>(),
         })
     }
+}
+
+/// The name a save to a mapped topic sends without `new` that the map doesn't have, if any.
+fn unknown(maps: &BTreeMap<String, Map>, step: &Step) -> Option<&'static str> {
+    let Step::Save { topic, subskills, .. } = step else {
+        unreachable!()
+    };
+    let map = maps.get(topic.trim())?;
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+
+    subskills
+        .iter()
+        .find(|reported| {
+            !map.subskills.iter().any(|known| same(&known.name, reported.name))
+                && !subskills
+                    .iter()
+                    .any(|other| other.new && same(other.name, reported.name))
+        })
+        .map(|reported| reported.name)
 }
 
 /// Saving merges reported subskills into the known ones by name, ignoring case, and caps levels at 5.
@@ -213,18 +241,26 @@ async fn skill_maps_agree_with_the_model(app: Application) {
                 } => {
                     let sent: Vec<Value> = subskills
                         .iter()
-                        .map(|reported| json!({ "name": reported.name, "level": reported.level, "notes": reported.notes }))
+                        .map(|reported| json!({ "name": reported.name, "level": reported.level, "notes": reported.notes, "new": reported.new }))
                         .collect();
                     let cards: Vec<Value> = (0..*cards)
                         .map(|index| json!({ "front": format!("Missed {index}"), "back": "Answer" }))
                         .collect();
-                    let got = call(
-                        &app,
-                        &token,
-                        "tutor_state",
-                        json!({ "topic": topic, "subskills": sent, "notes": notes, "target_level": target_level, "cards": cards }),
-                    )
-                    .await;
+                    let arguments = json!({ "topic": topic, "subskills": sent, "notes": notes, "target_level": target_level, "cards": cards });
+
+                    if let Some(name) = unknown(&maps, step) {
+                        let result = try_call(&app, &token, "tutor_state", arguments).await;
+                        let message = result["content"][0]["text"].as_str().unwrap_or_default();
+
+                        assert!(refused(&result), "{step:?} in {steps:#?}: {result}");
+                        assert!(
+                            message.contains(name.trim()) && message.contains("`new: true`"),
+                            "{message}"
+                        );
+                        continue;
+                    }
+
+                    let got = call(&app, &token, "tutor_state", arguments).await;
                     let listed: Vec<&str> = got["subskills"]
                         .as_array()
                         .unwrap()
@@ -317,4 +353,51 @@ async fn a_topic_without_subskills_is_never_complete(app: Application) {
     assert_eq!(saved["complete"], false);
     assert_eq!(listed["topics"][0]["subskills"], 0);
     assert_eq!(listed["topics"][0]["complete"], false, "{listed}");
+}
+
+#[laravel::test]
+async fn a_misspelled_subskill_is_refused_and_the_map_keeps_its_own(app: Application) {
+    let (_, token) = learner().await;
+    let map = json!({
+        "topic": "Azure storage",
+        "subskills": [
+            { "name": "Redundancy", "level": 1 },
+            { "name": "LRS", "level": 2, "parent": "Redundancy" },
+        ],
+    });
+    call(&app, &token, "tutor_state", map).await;
+    let before = call(&app, &token, "tutor_state", json!({ "topic": "Azure storage" })).await;
+
+    let typo = try_call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Azure storage", "subskills": [{ "name": "Redundancy, GZRS", "level": 3 }] }),
+    )
+    .await;
+    let message = typo["content"][0]["text"].as_str().unwrap_or_default();
+
+    assert!(refused(&typo), "{typo}");
+    assert!(message.contains("Did you mean \"Redundancy\"?"), "{message}");
+    assert_eq!(
+        call(&app, &token, "tutor_state", json!({ "topic": "Azure storage" })).await["skill_map"],
+        before["skill_map"],
+        "nothing was saved"
+    );
+
+    let added = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Azure storage", "subskills": [{ "name": "GZRS", "level": 0, "parent": "Redundancy", "new": true }] }),
+    )
+    .await;
+    let names: Vec<&str> = added["subskills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|subskill| subskill["name"].as_str().unwrap())
+        .collect();
+
+    assert_eq!(names, ["Redundancy", "LRS", "GZRS"]);
 }
