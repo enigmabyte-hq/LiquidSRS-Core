@@ -3,10 +3,16 @@
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-use crate::common::{call, learner};
+use crate::common::{call, learner, try_call};
 
-const VIEW: &str = "ui://liquidsrs/study.html";
+const FIRST_VIEW: &str = "ui://liquidsrs/study.html";
 const MIME_TYPE: &str = "text/html;profile=mcp-app";
+
+async fn view(app: &Application, token: &str) -> String {
+    let listed = rpc(app, token, "resources/list", json!({})).await;
+
+    listed["result"]["resources"][0]["uri"].as_str().unwrap().to_owned()
+}
 
 async fn rpc(app: &Application, token: &str, method: &str, params: Value) -> Value {
     let response = app
@@ -47,19 +53,25 @@ async fn the_server_offers_the_apps_extension_and_its_view(app: Application) {
     let resources = listed["result"]["resources"].as_array().unwrap();
 
     assert_eq!(resources.len(), 1);
-    assert_eq!(resources[0]["uri"], VIEW);
+    assert!(
+        resources[0]["uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("ui://liquidsrs/study-")
+    );
     assert_eq!(resources[0]["mimeType"], MIME_TYPE);
 }
 
 #[laravel::test]
 async fn the_view_is_one_self_contained_page(app: Application) {
     let (_, token) = learner().await;
+    let view = view(&app, &token).await;
 
-    let read = rpc(&app, &token, "resources/read", json!({ "uri": VIEW })).await;
+    let read = rpc(&app, &token, "resources/read", json!({ "uri": view })).await;
     let contents = &read["result"]["contents"][0];
     let html = contents["text"].as_str().unwrap();
 
-    assert_eq!(contents["uri"], VIEW);
+    assert_eq!(contents["uri"], view);
     assert_eq!(contents["mimeType"], MIME_TYPE);
     assert!(html.starts_with("<!doctype html>"));
     assert!(html.contains("ui/initialize"));
@@ -71,6 +83,26 @@ async fn the_view_is_one_self_contained_page(app: Application) {
 }
 
 #[laravel::test]
+async fn earlier_addresses_of_the_view_read_the_current_page(app: Application) {
+    let (_, token) = learner().await;
+    let current = rpc(
+        &app,
+        &token,
+        "resources/read",
+        json!({ "uri": view(&app, &token).await }),
+    )
+    .await;
+
+    for earlier in [FIRST_VIEW, "ui://liquidsrs/study-0123456789ab.html"] {
+        let read = rpc(&app, &token, "resources/read", json!({ "uri": earlier })).await;
+        let contents = &read["result"]["contents"][0];
+
+        assert_eq!(contents["uri"], earlier);
+        assert_eq!(contents["text"], current["result"]["contents"][0]["text"]);
+    }
+}
+
+#[laravel::test]
 async fn an_unknown_resource_is_not_found(app: Application) {
     let (_, token) = learner().await;
 
@@ -78,7 +110,7 @@ async fn an_unknown_resource_is_not_found(app: Application) {
         &app,
         &token,
         "resources/read",
-        json!({ "uri": "ui://liquidsrs/other.html" }),
+        json!({ "uri": "ui://liquidsrs/study-other.html" }),
     )
     .await;
 
@@ -86,13 +118,14 @@ async fn an_unknown_resource_is_not_found(app: Application) {
         read["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("ui://liquidsrs/other.html")
+            .contains("ui://liquidsrs/study-other.html")
     );
 }
 
 #[laravel::test]
 async fn study_tools_name_the_view_and_the_rest_do_not(app: Application) {
     let (_, token) = learner().await;
+    let view_uri = view(&app, &token).await;
 
     let listed = rpc(&app, &token, "tools/list", json!({})).await;
 
@@ -101,7 +134,7 @@ async fn study_tools_name_the_view_and_the_rest_do_not(app: Application) {
         let view = &tool["_meta"]["ui"]["resourceUri"];
 
         if ["get_due_cards", "study_summary", "list_decks", "tutor_state"].contains(&name) {
-            assert_eq!(view, VIEW, "{name}");
+            assert_eq!(view, view_uri.as_str(), "{name}");
         } else {
             assert!(view.is_null(), "{name} names a view");
         }
@@ -140,4 +173,40 @@ async fn due_cards_carry_what_the_view_shows(app: Application) {
         assert!(days.windows(2).all(|pair| pair[0] <= pair[1]), "{intervals}");
         assert!(days[0] > 0.0);
     }
+}
+
+#[laravel::test]
+async fn results_with_a_skill_map_say_the_card_shows_them(app: Application) {
+    let (_, token) = learner().await;
+    let says_card = |result: &Value| {
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Hosts with MCP Apps show this result in the LiquidSRS card")
+    };
+    let save = json!({
+        "topic": "Rust",
+        "areas": ["Programming"],
+        "subskills": [{ "name": "Ownership", "level": 2, "source": "diagnostic" }],
+    });
+
+    for arguments in [
+        save.clone(),
+        json!({ "topic": "Rust", "full": true, "subskills": [{ "name": "Ownership", "level": 3, "source": "review" }] }),
+        json!({ "topic": "Rust" }),
+        json!({ "topic": "Rust", "brief": true }),
+    ] {
+        let mut arguments = arguments;
+        arguments["full"] = arguments.get("full").cloned().unwrap_or(json!(false));
+        let result = try_call(&app, &token, "tutor_state", arguments.clone()).await;
+
+        assert_eq!(result["isError"], false, "{arguments}: {result}");
+        assert!(says_card(&result), "{arguments}: {result}");
+        assert!(result["structuredContent"]["skill_map"].is_object(), "{arguments}");
+        let json: Value = serde_json::from_str(result["content"][1]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(json, result["structuredContent"], "{arguments}");
+    }
+
+    let topics = try_call(&app, &token, "tutor_state", json!({})).await;
+    assert!(!says_card(&topics));
 }
