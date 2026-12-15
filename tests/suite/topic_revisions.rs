@@ -415,13 +415,21 @@ impl Model {
             .collect()
     }
 
-    /// The lowest level among a subskill's leaves, or its own when it has no parts.
+    /// What a subskill's leaves roll up to, or its own level when it has no parts.
     fn level(&self, name: &str) -> i16 {
         let parts = self.parts(name);
         if parts.is_empty() {
             return self.subskills[name].1;
         }
-        parts.iter().map(|part| self.level(part)).min().unwrap()
+        crate::common::rolled_up(&self.leaf_levels(name)) as i16
+    }
+
+    fn leaf_levels(&self, name: &str) -> Vec<i64> {
+        let parts = self.parts(name);
+        if parts.is_empty() {
+            return vec![i64::from(self.subskills[name].1)];
+        }
+        parts.iter().flat_map(|part| self.leaf_levels(part)).collect()
     }
 
     fn remove(&mut self, name: &str) -> usize {

@@ -1,4 +1,3 @@
-use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -199,11 +198,98 @@ pub struct Saved {
     pub overview: Overview,
 }
 
+impl Saved {
+    /// The save without the map: what it changed, where the topic stands, and what comes next.
+    pub fn brief(&self) -> SavedBrief {
+        let rated: Vec<&SubskillView> = self
+            .overview
+            .subskills
+            .iter()
+            .filter(|subskill| !subskill.has_parts)
+            .collect();
+        let target = self.skill_map.target_level;
+
+        SavedBrief {
+            skill_map: TopicBrief {
+                id: self.skill_map.id,
+                topic: self.skill_map.topic.clone(),
+                target_level: target,
+                areas: self.skill_map.areas.0.clone(),
+            },
+            subskills_rated: rated.len(),
+            at_target: rated.iter().filter(|subskill| subskill.level >= target).count(),
+            progress: rated.iter().map(|subskill| subskill.progress).sum::<f64>() / rated.len().max(1) as f64,
+            next: self.overview.next,
+            next_subskill: self
+                .overview
+                .subskills
+                .iter()
+                .find(|subskill| Some(subskill.id) == self.overview.next)
+                .map(|subskill| NextSubskill {
+                    id: subskill.id,
+                    name: subskill.name.clone(),
+                    level: subskill.level,
+                }),
+            cards_created: self.cards_created,
+            newly_mastered: self.newly_mastered.clone(),
+            complete: self.complete,
+            cards_credited: self.cards_credited,
+            answers_saved: self.answers_saved,
+            changed: self.changed.clone(),
+            keep_answers: self.overview.keep_answers,
+        }
+    }
+}
+
+/// What a save changed and where its topic stands, without the map.
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct SavedBrief {
+    pub skill_map: TopicBrief,
+    /// Subskills without parts, which hold the levels.
+    pub subskills_rated: usize,
+    pub at_target: usize,
+    /// How far those subskills are toward the target level, from 0 to 1.
+    pub progress: f64,
+    /// The subskill to work on next, by id and then in brief.
+    pub next: Option<u64>,
+    pub next_subskill: Option<NextSubskill>,
+    pub cards_created: usize,
+    pub newly_mastered: Vec<String>,
+    pub complete: bool,
+    pub cards_credited: usize,
+    pub answers_saved: usize,
+    pub changed: Vec<Change>,
+    pub keep_answers: AnswerKeeping,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct TopicBrief {
+    pub id: u64,
+    pub topic: String,
+    pub target_level: i16,
+    pub areas: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct NextSubskill {
+    pub id: u64,
+    pub name: String,
+    pub level: i16,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
 pub struct Change {
     pub id: u64,
     pub name: String,
+    /// The subskill this one is a part of.
+    pub parent_id: Option<u64>,
+    /// Whether it has parts, and so shows their `progress` instead of a level of its own.
+    pub has_parts: bool,
+    pub progress: f64,
     /// The level before this save, or none for a subskill it added.
     pub from: Option<i16>,
     pub level: i16,
@@ -685,6 +771,9 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
             let change = Change {
                 id: subskill.id,
                 name: subskill.name.clone(),
+                parent_id: subskill.parent_id,
+                has_parts: subskill.has_parts,
+                progress: subskill.progress,
                 from: before.get(&subskill.id).copied(),
                 level: subskill.level,
                 cards_created: cards_on.get(&subskill.id).copied().unwrap_or_default(),
@@ -828,6 +917,7 @@ async fn save_subskills(
         .into_iter()
         .map(|row| (row.key.clone(), row))
         .collect();
+    let earlier: HashMap<u64, i16> = rows.values().map(|row| (row.id, row.level)).collect();
     let mut added = HashSet::new();
     let mut origin_id = None;
 
@@ -926,10 +1016,21 @@ async fn save_subskills(
         rows.insert(key, row);
     }
 
-    for (id, level, name) in roll_up(&shape, &mut rows).await? {
-        raised.push((id, level));
-        if level >= i16::from(MASTERY_LEVEL) {
-            newly_mastered.push(name);
+    roll_up(&shape, &mut rows).await?;
+
+    // A subskill with parts has its own cards known up to the lowest of its parts.
+    let now: HashMap<u64, i16> = rows.values().map(|row| (row.id, row.level)).collect();
+    let mut with_parts: Vec<&Subskill> = rows.values().filter(|row| parts.contains_key(&row.id)).collect();
+    with_parts.sort_unstable_by_key(|row| row.id);
+
+    for row in with_parts {
+        let (before, after) = (shape.lowest(row.id, &earlier), shape.lowest(row.id, &now));
+
+        if after > before {
+            raised.push((row.id, after));
+            if after >= i16::from(MASTERY_LEVEL) && before < i16::from(MASTERY_LEVEL) {
+                newly_mastered.push(row.name.clone());
+            }
         }
     }
 
@@ -984,34 +1085,25 @@ async fn save_shape(
     Ok(())
 }
 
-/// Gives each subskill with parts the lowest level among them. Returns those whose level rose.
-async fn roll_up(shape: &Shape, rows: &mut HashMap<String, Subskill>) -> laravel::Result<Vec<(u64, i16, String)>> {
+/// Gives each subskill with parts the level its parts add up to.
+async fn roll_up(shape: &Shape, rows: &mut HashMap<String, Subskill>) -> laravel::Result<()> {
     let levels: HashMap<u64, i16> = rows.values().map(|row| (row.id, row.level)).collect();
-    let rolled = shape.rolled_up(&levels);
-    let mut raised = Vec::new();
+    let rolled = shape.rolled_up(&levels, i16::from(MASTERY_LEVEL));
 
     for row in rows.values_mut() {
         let Some(&level) = rolled.get(&row.id) else {
             continue;
         };
-        let rose = match level.cmp(&row.level) {
-            Ordering::Equal => continue,
-            Ordering::Greater => true,
-            Ordering::Less => false,
-        };
+        if level == row.level {
+            continue;
+        }
         let mastered_at =
             (level >= i16::from(MASTERY_LEVEL)).then(|| row.mastered_at.unwrap_or_else(|| laravel::now().timestamp()));
 
         update!(row { level, mastered_at }).await?;
-
-        if rose {
-            raised.push((row.id, level, row.name.clone()));
-        }
     }
 
-    raised.sort_unstable();
-
-    Ok(raised)
+    Ok(())
 }
 
 async fn drop_old_changes(subskill_id: u64) -> laravel::Result<()> {
@@ -1121,6 +1213,8 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
     let order = shape.in_order(|id| (positions.get(&id).copied().unwrap_or(usize::MAX), id));
     let parts = shape.parts();
     let levels: HashMap<u64, i16> = rows.iter().map(|row| (row.id, row.level)).collect();
+    // Read from the parts each time, so a subskill with parts is right before its row is next saved.
+    let rolled = shape.rolled_up(&levels, i16::from(MASTERY_LEVEL));
     let target = skill_map.target_level.max(1);
     let next = shape.next(&levels, skill_map.target_level, &order);
 
@@ -1177,7 +1271,7 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
                 has_parts: parts.contains_key(&row.id),
                 requires: shape.requires.get(&row.id).cloned().unwrap_or_default(),
                 progress: reached.iter().sum::<f64>() / reached.len().max(1) as f64,
-                level: row.level,
+                level: rolled.get(&row.id).copied().unwrap_or(row.level),
                 diagnosed_level: row.diagnosed_level,
                 concept: row.concept.as_ref().map(|concept| concept.name.clone()),
                 notes: row.notes.clone(),

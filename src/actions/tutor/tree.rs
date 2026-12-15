@@ -135,28 +135,60 @@ impl Shape {
         parts
     }
 
-    /// Each subskill's level, where a subskill with parts has the lowest level among them.
-    pub fn rolled_up(&self, levels: &HashMap<u64, i16>) -> HashMap<u64, i16> {
+    /// The subskills without parts in a subskill's branch, which hold its levels.
+    fn leaves(&self, top: u64, parts: &HashMap<u64, Vec<u64>>) -> Vec<u64> {
+        self.branch(top)
+            .into_iter()
+            .filter(|subskill| !parts.contains_key(subskill))
+            .collect()
+    }
+
+    /// Each subskill's level, where a subskill with parts has the average level of the parts
+    /// under it that have none, rounded down. It is below `mastery` until every one of them is
+    /// there, so one strong part doesn't make the whole look learned, and parts not yet started
+    /// don't hide the ones that are.
+    pub fn rolled_up(&self, levels: &HashMap<u64, i16>, mastery: i16) -> HashMap<u64, i16> {
         let parts = self.parts();
         let mut rolled = levels.clone();
-        let mut deepest_first = self.ids.clone();
 
-        deepest_first.sort_by_key(|&subskill| std::cmp::Reverse(self.depth(subskill)));
+        for &subskill in parts.keys() {
+            let held: Vec<i64> = self
+                .leaves(subskill, &parts)
+                .iter()
+                .filter_map(|leaf| levels.get(leaf).copied().map(i64::from))
+                .collect();
+            let Some(lowest) = held.iter().copied().min() else {
+                continue;
+            };
+            let count = i64::try_from(held.len()).unwrap_or(i64::MAX);
+            let average = held.iter().sum::<i64>().checked_div(count).unwrap_or_default();
+            let level = if lowest < i64::from(mastery) {
+                average.min(i64::from(mastery).saturating_sub(1))
+            } else {
+                average
+            };
 
-        for subskill in deepest_first {
-            let lowest = parts
-                .get(&subskill)
-                .into_iter()
-                .flatten()
-                .filter_map(|part| rolled.get(part).copied())
-                .min();
-
-            if let Some(lowest) = lowest {
-                rolled.insert(subskill, lowest);
-            }
+            rolled.insert(subskill, i16::try_from(level).unwrap_or_default());
         }
 
         rolled
+    }
+
+    /// The lowest level among the parts under a subskill that have none, or its own.
+    pub fn lowest(&self, subskill: u64, levels: &HashMap<u64, i16>) -> i16 {
+        self.leaves(subskill, &self.parts())
+            .iter()
+            .filter_map(|leaf| levels.get(leaf).copied())
+            .min()
+            .unwrap_or_default()
+    }
+
+    /// Whether a subskill is at `target`: itself when it has no parts, else every part under it
+    /// that has none.
+    pub fn reached(&self, subskill: u64, levels: &HashMap<u64, i16>, target: i16) -> bool {
+        self.leaves(subskill, &self.parts())
+            .iter()
+            .all(|leaf| levels.get(leaf).copied().unwrap_or_default() >= target)
     }
 
     /// Every subskill, each parent before its parts, siblings in `rank` order.
@@ -199,13 +231,13 @@ impl Shape {
     /// is ready, because no subskill needs itself first.
     pub fn next(&self, levels: &HashMap<u64, i16>, target: i16, order: &[u64]) -> Option<u64> {
         let parts = self.parts();
-        let rolled = self.rolled_up(levels);
-        let level = |subskill: &u64| rolled.get(subskill).copied().unwrap_or_default();
+        let level = |subskill: &u64| levels.get(subskill).copied().unwrap_or_default();
         let ready = |subskill: u64| {
-            self.line(subskill)
-                .unwrap_or_default()
-                .into_iter()
-                .all(|above| self.required(above).iter().all(|required| level(required) >= target))
+            self.line(subskill).unwrap_or_default().into_iter().all(|above| {
+                self.required(above)
+                    .iter()
+                    .all(|&required| self.reached(required, levels, target))
+            })
         };
 
         order

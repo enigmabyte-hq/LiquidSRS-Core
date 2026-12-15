@@ -106,7 +106,7 @@ async fn a_topic_moves_into_a_new_topic_with_everything_it_holds(app: Applicatio
     let head = subskill(&after, "AppArmor");
     assert_eq!(head["depth"], 1);
     assert_eq!(head["has_parts"], true);
-    assert_eq!(head["level"], 1, "the lowest of its leaves");
+    assert_eq!(head["level"], 2, "the average of its leaves, rounded down");
     assert_eq!(head["notes"], "Knows enforce and complain modes.");
     assert_eq!(parent_of(&after, "Profiles").as_deref(), Some("AppArmor"));
     assert_eq!(parent_of(&after, "Modes").as_deref(), Some("Profiles"));
@@ -197,7 +197,7 @@ async fn a_topic_moves_under_a_subskill_of_a_topic_that_exists(app: Application)
     assert_eq!(subskill(&after, "Modes")["depth"], 4, "four levels fit");
     assert_eq!(
         subskill(&after, "Security")["level"],
-        1,
+        2,
         "Security rolls up from AppArmor now"
     );
     assert_eq!(subskill(&after, "Processes")["level"], 4);
@@ -540,7 +540,15 @@ impl Model {
         if parts.is_empty() {
             return self.subskills[name].2;
         }
-        parts.iter().map(|part| self.level(part)).min().unwrap()
+        crate::common::rolled_up(&self.leaf_levels(name)) as i16
+    }
+
+    fn leaf_levels(&self, name: &str) -> Vec<i64> {
+        let parts = self.parts(name);
+        if parts.is_empty() {
+            return vec![i64::from(self.subskills[name].2)];
+        }
+        parts.iter().flat_map(|part| self.leaf_levels(part)).collect()
     }
 
     fn in_topic(&self, topic: &str) -> Vec<String> {

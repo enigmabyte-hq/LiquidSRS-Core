@@ -43,6 +43,50 @@ async fn a_new_subskill_is_changed_from_nothing(app: Application) {
 }
 
 #[laravel::test]
+async fn a_save_answers_without_the_map_unless_asked_for_it(app: Application) {
+    let (_, token) = learner().await;
+    let sent = json!({
+        "notes": "Long notes that a save has no reason to send back.",
+        "subskills": [
+            { "name": "Ownership", "level": 0 },
+            { "name": "Moves", "level": 4, "parent": "Ownership", "notes": "Solid." },
+            { "name": "Borrows", "level": 1, "parent": "Ownership" },
+            { "name": "Traits", "level": 2, "requires": ["Ownership"] },
+        ],
+    });
+    let mut brief = sent.clone();
+    brief["full"] = json!(false);
+
+    let saved = save(&app, &token, brief).await;
+
+    for left_out in ["subskills", "related"] {
+        assert_eq!(saved[left_out], Value::Null, "{left_out}");
+    }
+    assert_eq!(
+        saved["skill_map"],
+        json!({ "id": saved["skill_map"]["id"], "topic": "Rust", "target_level": 4, "areas": [] })
+    );
+    assert_eq!((&saved["subskills_rated"], &saved["at_target"]), (&json!(3), &json!(1)));
+    assert_eq!(saved["progress"], (1.0 + 0.25 + 0.5) / 3.0);
+    assert_eq!(names(&saved["changed"]), ["Ownership", "Moves", "Borrows", "Traits"]);
+    let ownership = &saved["changed"][0];
+    assert_eq!(
+        (&ownership["has_parts"], &ownership["progress"]),
+        (&json!(true), &json!(0.625))
+    );
+    assert_eq!(saved["changed"][1]["parent_id"], ownership["id"]);
+    assert_eq!(saved["next_subskill"]["name"], "Borrows");
+    assert_eq!(saved["next"], saved["next_subskill"]["id"]);
+    assert_eq!(saved["keep_answers"], "ask");
+    assert!(!saved.to_string().contains("Solid."), "{saved}");
+
+    let whole = save(&app, &token, sent).await;
+    assert_eq!(whole["subskills"].as_array().unwrap().len(), 4);
+    assert_eq!(whole["next"], saved["next"]);
+    assert_eq!(names(&whole["changed"]), Vec::<&str>::new());
+}
+
+#[laravel::test]
 async fn only_what_moved_or_gained_is_changed(app: Application) {
     let (_, token) = learner().await;
 
@@ -154,7 +198,7 @@ fn sent() -> impl Strategy<Value = Sent> {
 }
 
 /// Over any run of saves, `changed` names exactly the parts the model says were added, moved,
-/// or given cards or answers, plus "Ownership" when the lowest of its parts moved.
+/// or given cards or answers, plus "Ownership" when its parts moved its level.
 #[laravel::test]
 async fn changes_agree_with_the_model(app: Application) {
     for saves in samples(prop::collection::vec(prop::collection::vec(sent(), 1..4), 1..6)) {
@@ -239,12 +283,17 @@ async fn changes_agree_with_the_model(app: Application) {
     }
 }
 
-/// "Ownership" takes the lowest level among its parts, and is 0 while it has none.
+/// "Ownership" takes its level from its parts, and is 0 while it has none.
 fn ownership(levels: &BTreeMap<&str, u8>) -> u8 {
-    ["Moves", "Borrows"]
+    let parts: Vec<i64> = ["Moves", "Borrows"]
         .iter()
         .filter_map(|name| levels.get(name))
-        .min()
-        .copied()
-        .unwrap_or(0)
+        .map(|level| i64::from(*level))
+        .collect();
+
+    if parts.is_empty() {
+        0
+    } else {
+        crate::common::rolled_up(&parts) as u8
+    }
 }

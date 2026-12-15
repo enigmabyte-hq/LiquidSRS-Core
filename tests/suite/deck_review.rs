@@ -68,6 +68,10 @@ fn the_upgrade_guide_has_a_section_per_release_in_order() {
 
     let newest = all.last().unwrap().version.clone();
     assert!(deck_review::upgrade_guide(Some(&newest)).is_empty());
+    assert!(
+        deck_review::upgrade_guide(Some(env!("CARGO_PKG_VERSION"))).is_empty(),
+        "the guide has a section for a release newer than this build: raise the version in Cargo.toml with it"
+    );
     proptest!(|(major in 0u64..2, minor in 0u64..6, patch in 0u64..3)| {
         let oldest = format!("{major}.{minor}.{patch}");
         let given = deck_review::upgrade_guide(Some(&oldest));

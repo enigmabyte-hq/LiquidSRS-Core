@@ -438,6 +438,9 @@ struct TutorState {
     #[serde(default)]
     #[schemars(description = MODEL)]
     model: Option<String>,
+    /// With a save, return the whole map as a read does, instead of only what changed.
+    #[serde(default)]
+    full: bool,
     #[serde(flatten)]
     progress: Progress,
 }
@@ -474,7 +477,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the user's decks with how many cards each has and how many are due now.",
+        description = "List the user's decks with how many cards each has, how many reviews are `due` now and how many cards are `new`, never studied.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -607,7 +610,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change the learner's cards and decks, such as after review_decks: `edit` a card's sides, `move` cards to a deck, `delete` cards, `keep` cards you checked and left as they are, `create_deck`, `rename_deck` (a new name, a description, or both), `merge_decks`, or `delete_deck` with all of its cards. Edited and moved cards keep their schedule and history, so prefer editing a card to deleting and recreating it. Show the learner the plan first, and only delete or merge with their yes. Send `keep` for cards you reviewed and left alone, so the next review can skip them.",
+        description = "Change the learner's cards and decks, such as after review_decks: `edit` a card's front, back or both, keeping the side left out, `move` cards to a deck, `delete` cards, `keep` cards you checked and left as they are, `create_deck`, `rename_deck` (a new name, a description, or both), `merge_decks`, or `delete_deck` with all of its cards. Edited and moved cards keep their schedule and history, so prefer editing a card to deleting and recreating it. Show the learner the plan first, and only delete or merge with their yes. Send `keep` for cards you reviewed and left alone, so the next review can skip them.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -657,7 +660,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Summarize the user's study, in all decks or one: the current and longest streak of days with a review and whether today is done, retention, reviews, what is due and which cards are slipping. Days are counted in `time_zone`.",
+        description = "Summarize the user's study, in all decks or one: the current and longest streak of days with a review and whether today is done, retention, reviews, how many reviews are due and how many cards are new, and which cards are slipping. Days are counted in `time_zone`.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -674,7 +677,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, the result names the learner's other topics: if the request is one of them under another name, or a part of one, work in that topic, and otherwise start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 4 levels; a subskill with parts takes the lowest level among them), `requires` for subskills of the topic to learn first, and `cards` to save each idea the learner settled in the session (a miss they resolved, or new material they then answered right) and each newly mastered subskill as flashcards, without waiting to be asked, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far. With every save, send your full model id, version included, as `model`.",
+        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, the result names the learner's other topics: if the request is one of them under another name, or a part of one, work in that topic, and otherwise start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 4 levels; a subskill with parts has the average level of its parts, rounded down, and is below 4 until every part is there), `requires` for subskills of the topic to learn first, and `cards` to save each idea the learner settled in the session (a miss they resolved, or new material they then answered right) and each newly mastered subskill as flashcards, without waiting to be asked, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far. With every save, send your full model id, version included, as `model`.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -730,7 +733,13 @@ impl Server {
         let maker = self.maker(input.model.as_deref()).await?;
         let progress = tutor::checked(topic, progress).map_err(invalid)?.made_by(maker);
 
-        output(tutor::save(&self.user, progress).await?)
+        let saved = tutor::save(&self.user, progress).await?;
+
+        if input.full {
+            output(saved)
+        } else {
+            output(saved.brief())
+        }
     }
 }
 

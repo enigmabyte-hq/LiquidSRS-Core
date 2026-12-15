@@ -118,7 +118,13 @@ impl Model {
                 .cards
                 .iter()
                 .enumerate()
-                .filter(|&(index, card)| in_scope(index) && card.due_at.is_none_or(|due| due <= now.timestamp()))
+                .filter(|&(index, card)| in_scope(index) && card.due_at.is_some_and(|due| due <= now.timestamp()))
+                .count(),
+            "new_cards": self
+                .cards
+                .iter()
+                .enumerate()
+                .filter(|&(index, card)| in_scope(index) && card.due_at.is_none())
                 .count(),
             "reviews_today": since(now.start_of_day().unwrap()).count(),
             "reviews_last_7_days": since(now.minus(7.days())).count(),

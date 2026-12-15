@@ -30,8 +30,13 @@ pub async fn learner() -> (User, String) {
     (user, token)
 }
 
-/// Calls a tool and returns its result, whether or not the tool accepted the call.
-pub async fn try_call(app: &Application, token: &str, name: &str, arguments: Value) -> Value {
+/// Calls a tool and returns its result, whether or not the tool accepted the call. A tutor save
+/// is asked for the whole map unless the test says otherwise, since most tests read the map back.
+pub async fn try_call(app: &Application, token: &str, name: &str, mut arguments: Value) -> Value {
+    if name == "tutor_state" && arguments.get("full").is_none() {
+        arguments["full"] = json!(true);
+    }
+
     let response = app
         .post("/mcp/v1")
         .token(token)
@@ -46,6 +51,18 @@ pub async fn try_call(app: &Application, token: &str, name: &str, arguments: Val
 
     response.assert_ok();
     response.json()["result"].clone()
+}
+
+/// The level of a subskill with parts, from the levels of the parts under it that have none:
+/// their average, rounded down, and below mastery until every one of them is there.
+pub fn rolled_up(leaves: &[i64]) -> i64 {
+    let average = leaves.iter().sum::<i64>() / leaves.len() as i64;
+
+    if leaves.iter().any(|level| *level < 4) {
+        average.min(3)
+    } else {
+        average
+    }
 }
 
 /// Calls a tool that must accept the call and returns its structured output.

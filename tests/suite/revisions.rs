@@ -95,6 +95,42 @@ async fn an_edit_keeps_the_schedule_and_stamps_the_card(app: Application) {
 }
 
 #[laravel::test]
+async fn an_edit_keeps_the_side_it_leaves_out(app: Application) {
+    let (_, token) = learner().await;
+    let ids = make(&app, &token, "Spanish", &["hola", "adios"]).await;
+    let sides = async |id: u64| {
+        let card = Card::find(id).await.unwrap().unwrap();
+        (card.front, card.back)
+    };
+
+    let result = revise(
+        &app,
+        &token,
+        json!([
+            { "action": "edit", "card_id": ids[0], "front": "¡Hola!" },
+            { "action": "edit", "card_id": ids[1], "back": "goodbye" },
+        ]),
+    )
+    .await;
+
+    assert_eq!(result["structuredContent"]["edited"], 2, "{result}");
+    assert_eq!(sides(ids[0]).await, ("¡Hola!".to_owned(), "answer".to_owned()));
+    assert_eq!(sides(ids[1]).await, ("adios".to_owned(), "goodbye".to_owned()));
+
+    let emptied = revise(
+        &app,
+        &token,
+        json!([{ "action": "edit", "card_id": ids[0], "back": "" }]),
+    )
+    .await;
+    assert!(!refused(&emptied), "{emptied}");
+    assert_eq!(sides(ids[0]).await, ("¡Hola!".to_owned(), String::new()));
+
+    let nothing = revise(&app, &token, json!([{ "action": "edit", "card_id": ids[1] }])).await;
+    assert!(refused(&nothing), "{nothing}");
+}
+
+#[laravel::test]
 async fn keeping_cards_marks_them_reviewed_without_changing_them(app: Application) {
     let (user, token) = learner().await;
     let ids = make(&app, &token, "Spanish", &["uno", "dos"]).await;

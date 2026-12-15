@@ -150,7 +150,8 @@ async fn cards_made_in_chat_can_be_quizzed_and_graded(app: Application) -> larav
     let decks = call(&app, &token, "list_decks", json!({})).await;
     assert_eq!(decks["decks"][0]["name"], "Biology");
     assert_eq!(decks["decks"][0]["cards"], 5);
-    assert_eq!(decks["decks"][0]["due"], 5);
+    assert_eq!(decks["decks"][0]["due"], 0);
+    assert_eq!(decks["decks"][0]["new"], 5);
 
     let due = call(
         &app,
@@ -186,7 +187,8 @@ async fn cards_made_in_chat_can_be_quizzed_and_graded(app: Application) -> larav
     .await;
 
     let decks = call(&app, &token, "list_decks", json!({})).await;
-    assert_eq!(decks["decks"][0]["due"], 4);
+    assert_eq!(decks["decks"][0]["due"], 0);
+    assert_eq!(decks["decks"][0]["new"], 4);
 
     let summary = call(&app, &token, "study_summary", json!({})).await;
     assert_eq!(summary["reviews_today"], 1);
@@ -442,7 +444,7 @@ async fn a_tutoring_session_resumes_and_turns_misses_into_cards(app: Application
         &app,
         &token,
         "tutor_state",
-        json!({ "topic": "SQL joins", "subskills": [{ "name": "inner joins", "level": 4 }, { "name": "Outer joins", "level": 4 }] }),
+        json!({ "topic": "SQL joins", "full": true, "subskills": [{ "name": "inner joins", "level": 4 }, { "name": "Outer joins", "level": 4 }] }),
     )
     .await;
     assert_eq!(advanced["newly_mastered"], json!(["Inner joins", "Outer joins"]));

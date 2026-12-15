@@ -184,28 +184,59 @@ async fn new_cards_started_today(user: &User) -> laravel::Result<u64> {
 }
 
 #[derive(db::FromRow)]
-struct DeckDue {
+struct DeckWaiting {
     deck_id: i64,
     due: i64,
+    new: i64,
 }
 
+/// How many of a deck's cards wait to be studied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Waiting {
+    /// Cards studied before whose time for a review has come.
+    pub due: i64,
+    /// Cards never studied.
+    pub new: i64,
+}
+
+/// Each deck's reviews that are due now. A card never studied is new, not due.
 pub async fn due_counts(user: &User) -> laravel::Result<HashMap<u64, i64>> {
+    Ok(waiting_counts(user)
+        .await?
+        .into_iter()
+        .map(|(deck_id, waiting)| (deck_id, waiting.due))
+        .collect())
+}
+
+/// Each deck's due reviews and new cards, for the decks that have either.
+pub async fn waiting_counts(user: &User) -> laravel::Result<HashMap<u64, Waiting>> {
     let user_id = user.id;
     let now = laravel::now().timestamp();
 
     let rows = db::query!(
-        "SELECT cards.deck_id AS deck_id, COUNT(*) AS due
+        "SELECT cards.deck_id AS deck_id,
+                COUNT(*) FILTER (WHERE card_state.reps > 0 AND card_state.due_at <= {now}) AS due,
+                COUNT(*) FILTER (WHERE card_state.reps = 0) AS new
          FROM card_state
          JOIN cards ON cards.id = card_state.card_id
-         WHERE card_state.user_id = {user_id} AND card_state.due_at <= {now}
+         WHERE card_state.user_id = {user_id} AND (card_state.reps = 0 OR card_state.due_at <= {now})
          GROUP BY cards.deck_id"
     )
-    .select_as::<DeckDue>()
+    .select_as::<DeckWaiting>()
     .await?;
 
     Ok(rows
         .into_iter()
-        .map(|row| (row.deck_id.unsigned_abs(), row.due))
+        .map(|row| {
+            (
+                row.deck_id.unsigned_abs(),
+                Waiting {
+                    due: row.due,
+                    new: row.new,
+                },
+            )
+        })
         .collect())
 }
 
@@ -216,11 +247,14 @@ pub struct DeckOverview {
     pub name: String,
     pub description: Option<String>,
     pub cards: u64,
+    /// Reviews due now: cards studied before whose time has come.
     pub due: i64,
+    /// Cards never studied.
+    pub new: i64,
 }
 
 pub async fn decks(user: &User) -> laravel::Result<Vec<DeckOverview>> {
-    let due = due_counts(user).await?;
+    let waiting = waiting_counts(user).await?;
     let decks = Deck::query()
         .filter(Deck::user_id.eq(user.id))
         .with_count(Deck::cards)
@@ -230,12 +264,17 @@ pub async fn decks(user: &User) -> laravel::Result<Vec<DeckOverview>> {
 
     Ok(decks
         .into_iter()
-        .map(|deck| DeckOverview {
-            id: deck.id,
-            due: due.get(&deck.id).copied().unwrap_or(0),
-            cards: deck.cards.count(),
-            name: deck.name,
-            description: deck.description,
+        .map(|deck| {
+            let waiting = waiting.get(&deck.id).copied().unwrap_or_default();
+
+            DeckOverview {
+                id: deck.id,
+                due: waiting.due,
+                new: waiting.new,
+                cards: deck.cards.count(),
+                name: deck.name,
+                description: deck.description,
+            }
         })
         .collect())
 }
@@ -252,7 +291,10 @@ pub struct Slipping {
 #[non_exhaustive]
 pub struct Summary {
     pub total_cards: u64,
+    /// Reviews due now: cards studied before whose time has come.
     pub due_now: u64,
+    /// Cards never studied.
+    pub new_cards: u64,
     pub reviews_today: u64,
     pub reviews_last_7_days: u64,
     /// Days in a row with a review, ending today or, before today's first review, yesterday.
@@ -328,7 +370,11 @@ async fn summarize(user: &User, deck: Option<&Deck>, time_zone: String) -> larav
 
     Ok(Summary {
         total_cards: cards().count().await?,
-        due_now: states().filter(CardState::due_at.le(&now)).count().await?,
+        due_now: states()
+            .filter(CardState::reps.gt(0) & CardState::due_at.le(&now))
+            .count()
+            .await?,
+        new_cards: states().filter(CardState::reps.eq(0)).count().await?,
         reviews_today: reviews()
             .filter(Review::reviewed_at.ge(today.starts_at))
             .count()
