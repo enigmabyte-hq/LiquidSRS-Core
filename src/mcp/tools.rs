@@ -221,8 +221,8 @@ impl ServerHandler for Server {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        if request.uri == study_app::URI {
-            Ok(study_app::contents().into())
+        if study_app::is_view(&request.uri) {
+            Ok(study_app::contents(&request.uri).into())
         } else {
             Err(ErrorData::resource_not_found(
                 format!("There is no resource `{}`.", request.uri),
@@ -330,6 +330,17 @@ fn output(value: impl serde::Serialize) -> ToolResult {
     let value = serde_json::to_value(value).map_err(|error| ToolError::Internal(error.into()))?;
 
     Ok(CallToolResult::structured(value))
+}
+
+const SHOWN_IN_CARD: &str = "Hosts with MCP Apps show this result in the LiquidSRS card: \
+     the topic's progress, the next subskill, what a save changed, and the whole skill map.";
+
+/// A result with a skill map, which the study view draws, told so ahead of its JSON.
+fn skill_map_output(value: impl serde::Serialize) -> ToolResult {
+    let mut result = output(value)?;
+    result.content.insert(0, ContentBlock::text(SHOWN_IN_CARD));
+
+    Ok(result)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -748,7 +759,7 @@ impl Server {
             let overview = tutor::overview(&self.user, &skill_map).await?;
 
             if input.brief {
-                return output(json!({
+                return skill_map_output(json!({
                     "skill_map": tutor::TopicBrief::of(&skill_map),
                     "subskills": overview.subskills.iter().map(tutor::SubskillView::outline).collect::<Vec<_>>(),
                     "next": overview.next,
@@ -758,7 +769,7 @@ impl Server {
                 }));
             }
 
-            return output(json!({
+            return skill_map_output(json!({
                 "skill_map": skill_map,
                 "subskills": overview.subskills,
                 "related": overview.related,
@@ -779,9 +790,9 @@ impl Server {
         let saved = tutor::save(&self.user, progress).await?;
 
         if input.full {
-            output(saved)
+            skill_map_output(saved)
         } else {
-            output(saved.brief())
+            skill_map_output(saved.brief())
         }
     }
 }

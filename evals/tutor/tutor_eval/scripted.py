@@ -135,7 +135,11 @@ class ScriptedTutor:
 
 
 def _data(content):
+    """The JSON a tool result carries, after any line of text that comes ahead of it."""
+    if not isinstance(content, str):
+        return {}
+    start = content.find("{")
     try:
-        return json.loads(content)
-    except (TypeError, ValueError):
+        return json.loads(content[start:]) if start >= 0 else {}
+    except ValueError:
         return {}

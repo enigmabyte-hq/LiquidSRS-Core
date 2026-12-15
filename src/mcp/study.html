@@ -1409,9 +1409,11 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         const back = { name: "tutor_state", args: { topic: map.topic } };
         const tree = skillTreeOf(subskills, target, data.next);
         const mode = subskills.length > 1 ? mapView.mode : "tree";
-        // A save leads with what it changed; the whole map is a click away. A read shows it all.
+        // A save leads with what it changed and a brief read with the overview; the whole map is
+        // a click away. A full read shows it all.
         const saved = Array.isArray(data.changed);
-        const full = !saved || mapView.full;
+        const compact = saved || !("related" in data);
+        const full = !compact || mapView.full;
         const nextUp = tree.byId.get(data.next);
 
         const overview = el("section", { class: "panel overview" }, [
@@ -1469,7 +1471,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
 
         const allTopics = el("button", { class: "btn quiet", type: "button", text: "All topics", onclick: () => switchTo("tutor_state", {}) });
         const showAll = (open) => () => { mapView.full = open; mapView.refocus = "full"; showSkillMap(lastMap); };
-        const disclosure = saved && subskills.length
+        const disclosure = compact && subskills.length
             ? el("button", { class: "btn quiet", type: "button", "data-full": "", "aria-expanded": String(full), text: full ? "Show less" : "Show full map", onclick: showAll(!full) })
             : null;
 
@@ -1534,7 +1536,8 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
     // ---- Routing --------------------------------------------------------------------------
 
     const show = (name, data) => {
-        if ("skill_map" in data && ("related" in data || "changed" in data)) return showSkillMap(data);
+        if (data.skill_map && typeof data.skill_map === "object") return showSkillMap(data);
+        if ("skill_map" in data && "related" in data) return showSkillMap(data);
         if (Array.isArray(data.topics) && "skill_maps" in data) return showTopics(data);
         if (name === "study_summary" || "streak_days" in data) return showSummary(data);
         if (name === "list_decks" || (Array.isArray(data.decks) && !data.cards)) return showDecks(data);
