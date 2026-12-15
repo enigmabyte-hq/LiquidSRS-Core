@@ -15,13 +15,21 @@ merging anything.
 - Every card and subskill records the Core version that saved it and the model that wrote it.
   `review_decks` can show the items of one model, and `revise_decks` edits, moves, merges and
   deletes them, and marks the ones it checked and kept.
-- A subskill can have parts, up to four levels deep, and prerequisites within its topic.
+- A subskill can have parts, up to four levels deep, and prerequisites, in its topic
+  (`requires`) and in the learner's other topics (`requires_elsewhere`). A subskill with parts
+  has the average level of its parts, rounded down, and is below 4 until every part is there.
+- A subskill can build on several general `concepts`, and each one carries over from the
+  learner's other topics.
 - The tutor makes a card for each idea the learner settles in a session, linked to its subskill
   and its level, not only for what they missed.
 - Every query takes an optional deck.
-- `revise_decks` also makes, describes and deletes decks, and `revise_topics` renames, moves and
-  deletes topics and subskills. A move takes a subskill with its parts, or a whole topic, to any
-  place in any topic with its levels, history, answers and cards.
+- `revise_decks` also makes, describes and deletes decks, and `revise_topics` renames, edits,
+  moves and deletes topics and subskills. A move takes a subskill with its parts, or a whole
+  topic, to any place in any topic with its levels, history, answers and prerequisites, and
+  puts its cards in the deck of the topic it joins. `edit_subskill` replaces a subskill's notes,
+  concepts or prerequisites and leaves its level alone.
+- `list_decks` and `study_summary` count reviews that are due apart from cards never studied.
+- A `tutor_state` save answers with what it changed. `full: true` returns the whole map.
 
 ### Improving older items
 
@@ -36,4 +44,7 @@ merging anything.
 - Tutor topics with many subskills side by side: group them into parts with `tutor_state`, and
   add the prerequisites the learner should learn first.
 - Tutor topics that are parts of one larger subject: move them into a topic for that subject with
-  `move` in `revise_topics`, so their progress counts toward it.
+  `move` in `revise_topics`, so their progress counts toward it. Rewrite the `carried_notes` the
+  move reports, which were written about the topic as it stood.
+- Subskills whose notes say what they build on: put those ideas in `concepts`, and what has to be
+  learned first in `requires` or `requires_elsewhere`, with `edit_subskill`.

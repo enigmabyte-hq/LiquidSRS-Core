@@ -172,6 +172,133 @@ async fn a_topic_moves_into_a_new_topic_with_everything_it_holds(app: Applicatio
     assert_eq!(subskill(&more, "SELinux")["depth"], 1);
 }
 
+async fn deck_names(app: &Application, token: &str) -> Vec<(String, u64)> {
+    call(app, token, "list_decks", json!({})).await["decks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|deck| {
+            (
+                deck["name"].as_str().unwrap().to_owned(),
+                deck["cards"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn linux() -> Value {
+    json!({
+        "subskills": [{ "name": "Processes", "level": 4 }, { "name": "Security", "level": 0 }],
+        "cards": [{ "front": "What is a PID?", "back": "A process's number", "subskill": "Processes" }],
+    })
+}
+
+#[laravel::test]
+async fn a_topic_that_joins_another_puts_its_cards_in_that_topics_deck(app: Application) {
+    let (_, token) = learner().await;
+    let mut topic = apparmor();
+    topic["cards"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "front": "Who wrote AppArmor?", "back": "Immunix" }));
+    save(&app, &token, "AppArmor", topic).await;
+    save(&app, &token, "Linux", linux()).await;
+
+    let result = revise(
+        &app,
+        &token,
+        json!([{ "action": "move", "topic": "AppArmor", "to_topic": "Linux", "under": "Security" }]),
+    )
+    .await;
+    let moved = &result["structuredContent"];
+
+    assert_eq!(
+        (&moved["cards_moved"], &moved["decks_merged"]),
+        (&json!(2), &json!(1)),
+        "{result}"
+    );
+    assert_eq!(
+        moved["carried_notes"],
+        json!([{ "topic": "Linux", "subskill": "AppArmor", "notes": "Knows enforce and complain modes." }])
+    );
+    assert_eq!(deck_names(&app, &token).await, [("Tutor: Linux".to_owned(), 3)]);
+    let after = read(&app, &token, "Linux").await;
+    assert_eq!(subskill(&after, "Modes")["cards"]["total"], 1);
+}
+
+#[laravel::test]
+async fn a_branch_that_joins_another_topic_takes_only_its_own_cards(app: Application) {
+    let (_, token) = learner().await;
+    let mut topic = apparmor();
+    topic["cards"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "front": "What does aa-status show?", "back": "Loaded profiles", "subskill": "Tooling" }));
+    save(&app, &token, "AppArmor", topic).await;
+    save(&app, &token, "Linux", linux()).await;
+
+    let result = revise(
+        &app,
+        &token,
+        json!([{ "action": "move", "topic": "AppArmor", "subskill": "Profiles", "to_topic": "Linux" }]),
+    )
+    .await;
+    let moved = &result["structuredContent"];
+
+    assert_eq!(
+        (&moved["cards_moved"], &moved["decks_merged"]),
+        (&json!(1), &json!(0)),
+        "{result}"
+    );
+    assert_eq!(moved["carried_notes"], Value::Null);
+    assert_eq!(
+        deck_names(&app, &token).await,
+        [("Tutor: AppArmor".to_owned(), 1), ("Tutor: Linux".to_owned(), 2)]
+    );
+}
+
+#[laravel::test]
+async fn a_topic_keeps_a_deck_another_topic_uses(app: Application) {
+    let (_, token) = learner().await;
+    save(&app, &token, "AppArmor", apparmor()).await;
+    // Landlock starts in AppArmor and leaves for a topic of its own, which shares AppArmor's deck.
+    save(
+        &app,
+        &token,
+        "AppArmor",
+        json!({
+            "subskills": [{ "name": "Landlock", "level": 1 }],
+            "cards": [{ "front": "What does Landlock restrict?", "back": "A process's own access", "subskill": "Landlock" }],
+        }),
+    )
+    .await;
+    revise(
+        &app,
+        &token,
+        json!([{ "action": "move", "topic": "AppArmor", "subskill": "Landlock", "to_topic": "Landlock sandboxing" }]),
+    )
+    .await;
+    save(&app, &token, "Linux", linux()).await;
+
+    let result = revise(
+        &app,
+        &token,
+        json!([{ "action": "move", "topic": "AppArmor", "to_topic": "Linux" }]),
+    )
+    .await;
+    let moved = &result["structuredContent"];
+
+    assert_eq!(
+        (&moved["cards_moved"], &moved["decks_merged"]),
+        (&json!(1), &json!(0)),
+        "{result}"
+    );
+    assert_eq!(
+        deck_names(&app, &token).await,
+        [("Tutor: AppArmor".to_owned(), 1), ("Tutor: Linux".to_owned(), 2)]
+    );
+}
+
 #[laravel::test]
 async fn a_topic_moves_under_a_subskill_of_a_topic_that_exists(app: Application) {
     let (_, token) = learner().await;

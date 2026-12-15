@@ -88,7 +88,11 @@ async fn a_renamed_topic_keeps_its_map_and_its_deck(app: Application) {
 
     assert_eq!(
         result["structuredContent"],
-        json!({ "topics_renamed": 1, "topics_deleted": 0, "subskills_renamed": 0, "subskills_deleted": 0, "topics_moved": 0, "subskills_moved": 0 })
+        json!({
+            "topics_renamed": 1, "topics_deleted": 0, "subskills_renamed": 0, "subskills_edited": 0,
+            "subskills_deleted": 0, "topics_moved": 0, "subskills_moved": 0, "cards_moved": 0, "decks_merged": 0,
+            "topics": ["Rust language"],
+        })
     );
     assert_eq!(read(&app, &token, "Rust").await["skill_map"], Value::Null);
     let renamed = read(&app, &token, "Rust language").await;

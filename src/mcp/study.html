@@ -904,10 +904,14 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             }
         }
         const share = (s) => typeof s.progress === "number" ? s.progress : Math.min(s.level, target) / target;
-        const needs = (s) => (s.requires || []).map((id) => byId.get(id)).filter(Boolean);
+        // What to learn first: subskills of this topic, then ones of other topics, named with their topic.
+        const needs = (s) => [
+            ...(s.requires || []).map((id) => byId.get(id)).filter(Boolean),
+            ...(s.requires_elsewhere || []).map((other) => ({ name: `${other.subskill} in ${other.topic}`, level: other.level, elsewhere: true, ready: other.ready })),
+        ];
         const waitingFor = (s) => {
             const waiting = [];
-            for (let at = s; at; at = byId.get(at.parent_id)) waiting.push(...needs(at).filter((other) => other.level < target));
+            for (let at = s; at; at = byId.get(at.parent_id)) waiting.push(...needs(at).filter((other) => (other.elsewhere ? !other.ready : other.level < target)));
             return waiting;
         };
         const partsOf = (s) => parts.get(s.id) || [];
@@ -991,7 +995,10 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                         hasParts ? el("button", { class: "twist", type: "button", tabindex: "-1", "aria-hidden": "true", onclick: () => toggle(s) }, icon('<path d="m9 6 6 6-6 6"/>')) : null,
                         s.id === tree.next ? el("span", { class: "pill", text: "Next" }) : null,
                     ]),
-                    s.concept ? el("div", { class: "meta concept" }, ["General concept: ", el("b", { text: s.concept })]) : null,
+                    s.concept ? el("div", { class: "meta concept" }, [
+                        Array.isArray(s.concepts) && s.concepts.length > 1 ? "General concepts: " : "General concept: ",
+                        el("b", { text: Array.isArray(s.concepts) && s.concepts.length > 1 ? s.concepts.join(", ") : s.concept }),
+                    ]) : null,
                     el("div", { class: "meta" }, [
                         hasParts ? el("span", { text: tree.standing(s) }) : null,
                         el("span", { text: cardsLine(s.cards) }),
@@ -1135,7 +1142,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             const parent = byId.get(s.parent_id);
             return svgEl("path", { class: "link", d: parent ? elbow(x(parent) + WIDE, y(parent), x(s), y(s)) : elbow(18, rootY, x(s), y(s)) });
         });
-        const needs = subskills.flatMap((s) => tree.needs(s).map((other) => {
+        const needs = subskills.flatMap((s) => tree.needs(s).filter((other) => !other.elsewhere).map((other) => {
             const d = rounded(route(other, s));
             return svgEl("path", { class: "need", d, "marker-end": "url(#need-arrow)", "data-first": other.id, "data-then": s.id });
         }));

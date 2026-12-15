@@ -429,6 +429,16 @@ struct ReviseDecks {
 struct ReviseTopics {
     /// Up to 100 changes, made in order. If one can't be made, none are.
     changes: Vec<TopicChange>,
+    /// Return the whole map of each topic the changes touched, instead of only the counts.
+    #[serde(default)]
+    full: bool,
+}
+
+#[derive(serde::Serialize)]
+struct RevisedWithMaps {
+    #[serde(flatten)]
+    revised: topic_revisions::RevisedTopics,
+    maps: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -626,7 +636,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Rename, move or delete the learner's tutoring topics and subskills: `rename_topic`, `delete_topic`, `rename_subskill`, `delete_subskill`, which also deletes its parts, or `move`, which puts a subskill with its parts, or a whole topic, at any place in any topic, keeping its levels, history and cards. Deleting removes the subskills' levels and history; their cards stay in their decks, and delete_deck in revise_decks removes those. A renamed topic or subskill keeps everything it had. Show the learner the plan first, and only delete with their yes. Use tutor_state to add subskills or change their levels, parents and prerequisites.",
+        description = "Rearrange the learner's tutoring topics and subskills without changing a level: `rename_topic`, `delete_topic`, `rename_subskill`, `delete_subskill`, which also deletes its parts, `edit_subskill`, which replaces a subskill's notes, its `concepts`, or what it `requires` first in its topic or, with `requires_elsewhere`, in other topics, and `move`, which puts a subskill with its parts, or a whole topic, at any place in any topic, keeping its levels, history, answers and prerequisites. Moved subskills' cards go to the deck of the topic they join, and a topic moved whole has its deck emptied into that one. `carried_notes` in the result are a moved topic's notes, now on the subskill of its name. Deleting removes the subskills' levels and history; their cards stay in their decks, and delete_deck in revise_decks removes those. A renamed topic or subskill keeps everything it had. The result counts what changed and names the topics touched; `full: true` adds each of those topics' whole map. Show the learner the plan first, and only delete with their yes. Use tutor_state to add subskills or change their levels.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -637,7 +647,21 @@ impl Server {
     async fn revise_topics(&self, Parameters(input): Parameters<ReviseTopics>) -> ToolResult {
         topic_revisions::check(&input.changes).map_err(invalid)?;
 
-        output(topic_revisions::apply(&self.user, input.changes).await?)
+        let revised = topic_revisions::apply(&self.user, input.changes).await?;
+
+        if !input.full {
+            return output(revised);
+        }
+
+        let mut maps = Vec::new();
+        for topic in &revised.topics {
+            if let Some(skill_map) = tutor::find(&self.user, topic).await? {
+                let overview = tutor::overview(&self.user, &skill_map).await?;
+
+                maps.push(json!({ "skill_map": skill_map, "subskills": overview.subskills, "next": overview.next }));
+            }
+        }
+        output(RevisedWithMaps { revised, maps })
     }
 
     // TODO: bring back add_public_deck, pulling decks from the liquidsrs.com library. One learner
@@ -677,7 +701,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, the result names the learner's other topics: if the request is one of them under another name, or a part of one, work in that topic, and otherwise start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept` and `source`), `parent` to make a subskill a part of another (up to 4 levels; a subskill with parts has the average level of its parts, rounded down, and is below 4 until every part is there), `requires` for subskills of the topic to learn first, and `cards` to save each idea the learner settled in the session (a miss they resolved, or new material they then answered right) and each newly mastered subskill as flashcards, without waiting to be asked, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far. With every save, send your full model id, version included, as `model`.",
+        description = "Read or update the tutor skill map for a topic. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. When the topic has no map yet, the result names the learner's other topics: if the request is one of them under another name, or a part of one, work in that topic, and otherwise start one right away without asking the learner: their asking to be tutored is the go-ahead. Send `areas` when starting a topic, `subskills` to save levels (with `concept`, or `concepts` when it builds on several general ideas, and `source`), `parent` to make a subskill a part of another (up to 4 levels; a subskill with parts has the average level of its parts, rounded down, and is below 4 until every part is there), `requires` for subskills of the topic to learn first and `requires_elsewhere` for subskills of other topics, and `cards` to save each idea the learner settled in the session (a miss they resolved, or new material they then answered right) and each newly mastered subskill as flashcards, without waiting to be asked, each with its `subskill` and `level`. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: when it is `ask`, ask them once and send their choice as `keep_answers`; when it is `on`, send each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) with its level, and read them back per subskill; when it is `off`, send none. Sending `keep_answers: false` also removes the answers kept so far. A save answers with what it changed, where the topic stands and what comes next; send `full: true` to get the whole map back as a read gives it. With every save, send your full model id, version included, as `model`.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]

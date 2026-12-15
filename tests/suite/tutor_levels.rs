@@ -287,7 +287,7 @@ async fn concepts_and_areas_link_what_the_learner_knows_across_topics(app: Appli
     assert_eq!(subskill(&rust, "Closures in Rust")["concept"], "Closures");
     assert_eq!(
         subskill(&rust, "Closures in Rust")["known_elsewhere"],
-        json!([{ "topic": "PHP", "subskill": "Closures in PHP", "level": 4 }])
+        json!([{ "concept": "Closures", "topic": "PHP", "subskill": "Closures in PHP", "level": 4 }])
     );
 
     let discrete = call(

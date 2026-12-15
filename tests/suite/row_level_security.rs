@@ -184,7 +184,7 @@ async fn subskills_and_their_levels_stay_with_their_learner(_app: Application) -
 }
 
 #[laravel::test]
-async fn parts_and_prerequisites_stay_with_their_learner_and_topic(_app: Application) -> laravel::Result<()> {
+async fn parts_stay_in_their_topic_and_prerequisites_with_their_learner(_app: Application) -> laravel::Result<()> {
     let ada = User::factory().create().await?;
     let grace = User::factory().create().await?;
     let subskill_on = async |user: &User, topic: &'static str, name: &'static str| {
@@ -247,10 +247,7 @@ async fn parts_and_prerequisites_stay_with_their_learner_and_topic(_app: Applica
         needing(graces.id, borrowing.id).await.is_err(),
         "before another learner's subskill"
     );
-    assert!(
-        needing(borrowing.id, closures.id).await.is_err(),
-        "another topic's subskill first"
-    );
+    needing(borrowing.id, closures.id).await?;
     assert!(needing(borrowing.id, borrowing.id).await.is_err(), "itself first");
     needing(borrowing.id, moves.id).await?;
 

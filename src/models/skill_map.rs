@@ -22,6 +22,10 @@ pub struct SubskillEntry {
     /// for both "Closures in PHP" and "Closures in Rust". Reuse names from `concepts`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concept: Option<String>,
+    /// Every general idea this subskill builds on, when it is more than one, the main one first.
+    /// Replaces the saved list, and `concept` is then the first of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concepts: Option<Vec<String>>,
     /// How this level was found. `session` by default.
     #[serde(default, skip_serializing)]
     pub source: Option<LevelSource>,
@@ -32,10 +36,20 @@ pub struct SubskillEntry {
     /// Subskills on this topic to learn before this one. Replaces the saved list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<Vec<String>>,
+    /// Subskills of the learner's other topics to learn before this one. Replaces the saved list.
+    #[serde(default, skip_serializing)]
+    pub requires_elsewhere: Option<Vec<Elsewhere>>,
     /// What the learner answered on this subskill since the last save, oldest first. Kept only
     /// for a learner who chose to keep answers.
     #[serde(default, skip_serializing)]
     pub answers: Vec<AnswerEntry>,
+}
+
+/// A subskill of another topic, by the two names.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Elsewhere {
+    pub topic: String,
+    pub subskill: String,
 }
 
 /// One question of a session and what the learner answered.
@@ -116,6 +130,7 @@ pub struct Subskill {
     pub skill_map_id: u64,
     /// The subskill this one is a part of, on the same topic.
     pub parent_id: Option<u64>,
+    /// The first of its concepts. All of them are its [`SubskillConcept`] rows.
     pub concept_id: Option<u64>,
     pub name: String,
     #[serde(skip)]
@@ -151,11 +166,22 @@ pub struct SubskillLevel {
     pub created_at: Timestamp,
 }
 
-/// A subskill to learn before another one of the same topic.
+/// A concept a subskill teaches. A subskill may teach several.
+#[model]
+pub struct SubskillConcept {
+    pub id: u64,
+    pub user_id: u64,
+    pub subskill_id: u64,
+    pub concept_id: u64,
+    pub created_at: Timestamp,
+}
+
+/// A subskill to learn before another one, in the same topic or another of the learner's.
 #[model]
 pub struct SubskillPrerequisite {
     pub id: u64,
     pub user_id: u64,
+    /// The topic of the subskill that needs the other.
     pub skill_map_id: u64,
     pub subskill_id: u64,
     pub required_id: u64,

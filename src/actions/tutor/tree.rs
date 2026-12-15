@@ -228,15 +228,24 @@ impl Shape {
 
     /// The part to work on next: the lowest one below the target whose prerequisites, and its
     /// parents' prerequisites, are at the target. While any part is below the target one of them
-    /// is ready, because no subskill needs itself first.
-    pub fn next(&self, levels: &HashMap<u64, i16>, target: i16, order: &[u64]) -> Option<u64> {
+    /// is ready, because no subskill needs itself first, unless what is left is `held_back` by a
+    /// prerequisite in another topic.
+    pub fn next(
+        &self,
+        levels: &HashMap<u64, i16>,
+        target: i16,
+        order: &[u64],
+        held_back: &HashSet<u64>,
+    ) -> Option<u64> {
         let parts = self.parts();
         let level = |subskill: &u64| levels.get(subskill).copied().unwrap_or_default();
         let ready = |subskill: u64| {
             self.line(subskill).unwrap_or_default().into_iter().all(|above| {
-                self.required(above)
-                    .iter()
-                    .all(|&required| self.reached(required, levels, target))
+                !held_back.contains(&above)
+                    && self
+                        .required(above)
+                        .iter()
+                        .all(|&required| self.reached(required, levels, target))
             })
         };
 
