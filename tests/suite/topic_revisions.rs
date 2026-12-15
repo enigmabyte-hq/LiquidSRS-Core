@@ -437,13 +437,13 @@ impl Model {
     }
 
     fn remove(&mut self, name: &str) -> usize {
+        // A subskill with parts keeps the level its parts last gave it.
+        let kept = self.subskills[name].0.clone().map(|parent| self.level(&parent));
         let mut removed = 1;
         for part in self.parts(name) {
             removed += self.remove(&part);
         }
-        // A subskill with parts keeps the level its parts last gave it.
-        if let Some(parent) = self.subskills[name].0.clone() {
-            let level = self.level(&parent);
+        if let (Some(parent), Some(level)) = (self.subskills[name].0.clone(), kept) {
             self.subskills.remove(name);
             if self.parts(&parent).is_empty() {
                 self.subskills.get_mut(&parent).unwrap().1 = level;
