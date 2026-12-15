@@ -432,6 +432,16 @@ struct ReviseDecks {
 struct ReviseTopics {
     /// Up to 100 changes, made in order. If one can't be made, none are.
     changes: Vec<TopicChange>,
+    /// Return the whole map of each topic the changes touched, instead of only the counts.
+    #[serde(default)]
+    full: bool,
+}
+
+#[derive(serde::Serialize)]
+struct RevisedWithMaps {
+    #[serde(flatten)]
+    revised: topic_revisions::RevisedTopics,
+    maps: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -441,6 +451,12 @@ struct TutorState {
     #[serde(default)]
     #[schemars(description = MODEL)]
     model: Option<String>,
+    /// With a save, return the whole map as a read does, instead of only what changed.
+    #[serde(default)]
+    full: bool,
+    /// With a read, return each subskill's name, level and links only.
+    #[serde(default)]
+    brief: bool,
     #[serde(flatten)]
     progress: Progress,
 }
@@ -477,7 +493,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists the user's decks with how many cards each has and how many are due now.",
+        description = "Lists the user's decks with how many cards each has, how many reviews are `due` now and how many cards are `new`, never studied.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -610,7 +626,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change the learner's cards and decks, such as after review_decks: `edit` a card's sides, `move` cards to a deck, `delete` cards, `keep` cards that were checked and left as they are, so the next review can skip them, `create_deck`, `rename_deck` (a new name, a description, or both), `merge_decks`, or `delete_deck` with all of its cards. Edited and moved cards keep their schedule and history, which deleting and recreating a card loses. Deleting and merging can't be undone, so they are for changes the learner said yes to.",
+        description = "Change the learner's cards and decks, such as after review_decks: `edit` a card's front, back or both, keeping the side left out, `move` cards to a deck, `delete` cards, `keep` cards that were checked and left as they are, so the next review can skip them, `create_deck`, `rename_deck` (a new name, a description, or both), `merge_decks`, or `delete_deck` with all of its cards. Edited and moved cards keep their schedule and history, which deleting and recreating a card loses. Deleting and merging can't be undone, so they are for changes the learner said yes to.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -626,7 +642,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Renames, moves or deletes the learner's tutoring topics and subskills: `rename_topic`, `delete_topic`, `rename_subskill`, `delete_subskill`, which also deletes its parts, or `move`, which puts a subskill with its parts, or a whole topic, at any place in any topic, keeping its levels, history and cards. Deleting removes the subskills' levels and history; their cards stay in their decks, and delete_deck in revise_decks removes those. A renamed topic or subskill keeps everything it had. Deleting can't be undone, so it is for changes the learner said yes to. tutor_state adds subskills and changes their levels, parents and prerequisites.",
+        description = "Rearranges the learner's tutoring topics and subskills without changing a level: `rename_topic`, `delete_topic`, `rename_subskill`, `delete_subskill`, which also deletes its parts, `edit_subskill`, which replaces a subskill's notes, its `concepts`, or what it `requires` first in its topic or, with `requires_elsewhere`, in other topics, and `move`, which puts a subskill with its parts, or a whole topic, at any place in any topic, keeping its levels, history, answers and prerequisites. Moved subskills' cards go to the deck of the topic they join, and a topic moved whole has its deck emptied into that one. `carried_notes` in the result are a moved topic's notes, now on the subskill of its name, written about the topic as it stood. Deleting removes the subskills' levels and history; their cards stay in their decks, and delete_deck in revise_decks removes those. A renamed topic or subskill keeps everything it had. The result counts what changed and names the topics touched, and `full: true` adds each of those topics' whole map. Deleting can't be undone, so it is for changes the learner said yes to. tutor_state adds subskills and changes their levels and parents.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -637,7 +653,21 @@ impl Server {
     async fn revise_topics(&self, Parameters(input): Parameters<ReviseTopics>) -> ToolResult {
         topic_revisions::check(&input.changes).map_err(invalid)?;
 
-        output(topic_revisions::apply(&self.user, input.changes).await?)
+        let revised = topic_revisions::apply(&self.user, input.changes).await?;
+
+        if !input.full {
+            return output(revised);
+        }
+
+        let mut maps = Vec::new();
+        for topic in &revised.topics {
+            if let Some(skill_map) = tutor::find(&self.user, topic).await? {
+                let overview = tutor::overview(&self.user, &skill_map).await?;
+
+                maps.push(json!({ "skill_map": skill_map, "subskills": overview.subskills, "next": overview.next }));
+            }
+        }
+        output(RevisedWithMaps { revised, maps })
     }
 
     // TODO: bring back add_public_deck, pulling decks from the liquidsrs.com library. One learner
@@ -660,7 +690,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Summarizes the user's study, in all decks or one: the current and longest streak of days with a review and whether today is done, retention, reviews, what is due and which cards are slipping. Days are counted in `time_zone`.",
+        description = "Summarizes the user's study, in all decks or one: the current and longest streak of days with a review and whether today is done, retention, reviews, how many reviews are due and how many cards are new, and which cards are slipping. Days are counted in `time_zone`.",
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -677,7 +707,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Keeps a subject the learner is learning as a topic: its skill map of subskills with levels 0-5, how each level was found and its history, and the cards made while learning it, saved to the topic's deck on its subskills. A request to learn or be taught a subject, a short overview included, is the learner's go-ahead to keep it here. Hosts with MCP Apps show the map in a card beside the result, with `overall_progress`, each subskill's level and `next_subskill`. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from. For a topic with no map yet it returns the learner's other topics and a `next_step`: a subject that is one of them under another name, or a part of one, belongs in that topic. `areas` is sent when starting a topic, `subskills` saves levels (with `concept` and `source`), `parent` makes a subskill a part of another (up to 4 levels; a subskill with parts takes the lowest level among them), and `requires` names subskills of the topic to learn first. `cards` saves flashcards on the topic's subskills, each with its `subskill` and `level`: the main points of an overview the learner asked for, each idea they settled in the session (a miss they resolved, or new material they then answered right), and each newly mastered subskill. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: `ask` means they haven't chosen, and their choice goes in `keep_answers`; `on` means each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) are kept with its level and read back per subskill; `off` means none are kept. Sending `keep_answers: false` also removes the answers kept so far. Every save records `model`, the full id of the model making it.",
+        description = "Keeps a subject the learner is learning as a topic: its skill map of subskills with levels 0-5, how each level was found and its history, and the cards made while learning it, saved to the topic's deck on its subskills. A request to learn or be taught a subject, a short overview included, is the learner's go-ahead to keep it here. Hosts with MCP Apps show the map in a card beside the result, with `overall_progress`, each subskill's level and `next_subskill`. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from; with `brief: true` it returns each subskill's name, level, parent and prerequisites only. For a topic with no map yet it returns the learner's other topics and a `next_step`: a subject that is one of them under another name, or a part of one, belongs in that topic. `areas` is sent when starting a topic, `subskills` saves levels (with `concept`, or `concepts` for a subskill that builds on several general ideas, and `source`), `parent` makes a subskill a part of another (up to 4 levels; a subskill with parts has the average level of its parts, rounded down, and is below 4 until every part is there), `requires` names subskills of the topic to learn first, and `requires_elsewhere` names subskills of other topics. `cards` saves flashcards on the topic's subskills, each with its `subskill` and `level`: the main points of an overview the learner asked for, each idea they settled in the session (a miss they resolved, or new material they then answered right), and each newly mastered subskill. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: `ask` means they haven't chosen, and their choice goes in `keep_answers`; `on` means each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) are kept with its level and read back per subskill; `off` means none are kept. Sending `keep_answers: false` also removes the answers kept so far. A save returns what it changed, how far the topic is and the next subskill, and with `full: true` the whole map as a read gives it. Every save records `model`, the full id of the model making it.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         meta = study_app::tool_meta()
     )]
@@ -717,6 +747,17 @@ impl Server {
             };
             let overview = tutor::overview(&self.user, &skill_map).await?;
 
+            if input.brief {
+                return output(json!({
+                    "skill_map": tutor::TopicBrief::of(&skill_map),
+                    "subskills": overview.subskills.iter().map(tutor::SubskillView::outline).collect::<Vec<_>>(),
+                    "next": overview.next,
+                    "next_subskill": overview.next_subskill,
+                    "overall_progress": overview.overall_progress,
+                    "keep_answers": overview.keep_answers,
+                }));
+            }
+
             return output(json!({
                 "skill_map": skill_map,
                 "subskills": overview.subskills,
@@ -735,7 +776,13 @@ impl Server {
         let maker = self.maker(input.model.as_deref()).await?;
         let progress = tutor::checked(topic, progress).map_err(invalid)?.made_by(maker);
 
-        output(tutor::save(&self.user, progress).await?)
+        let saved = tutor::save(&self.user, progress).await?;
+
+        if input.full {
+            output(saved)
+        } else {
+            output(saved.brief())
+        }
     }
 }
 

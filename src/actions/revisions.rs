@@ -23,12 +23,14 @@ pub(crate) const MOST_CARDS_PER_CHANGE: usize = 100;
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(crate) enum Change {
-    /// New sides for a card. It keeps its kind, schedule and history.
+    /// New sides for a card. It keeps its kind, schedule and history, and any side left out.
     Edit {
         card_id: u64,
-        front: String,
         #[serde(default)]
-        back: String,
+        front: Option<String>,
+        /// An empty back removes it.
+        #[serde(default)]
+        back: Option<String>,
         /// For custom cards only.
         #[serde(default)]
         html: Option<String>,
@@ -100,6 +102,12 @@ pub(crate) fn check(changes: &[Change]) -> Result<(), String> {
                 Some("merge two different decks".to_owned())
             }
             Change::MergeDecks { deck, into } => name(deck).and(name(into)).err(),
+            Change::Edit {
+                front: None,
+                back: None,
+                html: None,
+                ..
+            } => Some("give the card a new front, back or HTML".to_owned()),
             Change::Edit { .. } | Change::Delete { .. } | Change::Keep { .. } => None,
         };
         if let Some(problem) = problem {
@@ -138,11 +146,15 @@ pub(crate) async fn apply(user: &User, changes: Vec<Change>, maker: &Maker) -> l
                     back,
                     html,
                 } => {
-                    let edit = CardEdit { front, back, html };
-                    let edited = cards::update_by(user, card_id, &edit, maker).await.map_err(named)?;
-                    if edited.is_none() {
+                    let Some(card) = Card::first_where(Card::id.eq(card_id) & Card::user_id.eq(user.id)).await? else {
                         return Err(at(format!("the learner has no card {card_id}.")));
-                    }
+                    };
+                    let edit = CardEdit {
+                        front: front.unwrap_or(card.front),
+                        back: back.unwrap_or(card.back),
+                        html: html.or(card.html),
+                    };
+                    cards::update_by(user, card_id, &edit, maker).await.map_err(named)?;
                     mark_reviewed(user, &[card_id], origin_id).await?;
                     revised.edited = revised.edited.saturating_add(1);
                 }

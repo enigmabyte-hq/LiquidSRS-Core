@@ -88,7 +88,11 @@ async fn a_renamed_topic_keeps_its_map_and_its_deck(app: Application) {
 
     assert_eq!(
         result["structuredContent"],
-        json!({ "topics_renamed": 1, "topics_deleted": 0, "subskills_renamed": 0, "subskills_deleted": 0, "topics_moved": 0, "subskills_moved": 0 })
+        json!({
+            "topics_renamed": 1, "topics_deleted": 0, "subskills_renamed": 0, "subskills_edited": 0,
+            "subskills_deleted": 0, "topics_moved": 0, "subskills_moved": 0, "cards_moved": 0, "decks_merged": 0,
+            "topics": ["Rust language"],
+        })
     );
     assert_eq!(read(&app, &token, "Rust").await["skill_map"], Value::Null);
     let renamed = read(&app, &token, "Rust language").await;
@@ -415,13 +419,21 @@ impl Model {
             .collect()
     }
 
-    /// The lowest level among a subskill's leaves, or its own when it has no parts.
+    /// What a subskill's leaves roll up to, or its own level when it has no parts.
     fn level(&self, name: &str) -> i16 {
         let parts = self.parts(name);
         if parts.is_empty() {
             return self.subskills[name].1;
         }
-        parts.iter().map(|part| self.level(part)).min().unwrap()
+        crate::common::rolled_up(&self.leaf_levels(name)) as i16
+    }
+
+    fn leaf_levels(&self, name: &str) -> Vec<i64> {
+        let parts = self.parts(name);
+        if parts.is_empty() {
+            return vec![i64::from(self.subskills[name].1)];
+        }
+        parts.iter().flat_map(|part| self.leaf_levels(part)).collect()
     }
 
     fn remove(&mut self, name: &str) -> usize {

@@ -772,6 +772,8 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             ? "Study today to keep it"
             : longest > streak ? `Longest ${plural(longest, "day")}` : streak > 1 ? "Your longest yet" : "";
         const due = data.due_now || 0;
+        const fresh = data.new_cards || 0;
+        const waiting = [due ? plural(due, "due card") : null, fresh ? plural(fresh, "new card") : null].filter(Boolean).join(" and ");
         const slipping = Array.isArray(data.slipping) ? data.slipping : [];
         const deck = (toolInput && toolInput.deck) || null;
 
@@ -779,7 +781,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             el("div", { class: "tile hero" }, [
                 el("span", { class: "label" }, [icon(ICONS.clock), "Due now"]),
                 el("span", { class: "value", text: String(due) }),
-                el("span", { class: "sub", text: `${plural(data.total_cards || 0, "card")} in all` }),
+                el("span", { class: "sub", text: [fresh ? `${fresh} new` : null, `${plural(data.total_cards || 0, "card")} in all`].filter(Boolean).join(", ") }),
             ]),
             el("div", { class: "tile" }, [
                 el("span", { class: "label" }, [icon(ICONS.flame), "Streak"]),
@@ -812,8 +814,8 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         render(
             masthead(deck || "Progress"),
             tiles,
-            due > 0
-                ? el("button", { class: "btn primary", type: "button", onclick: () => switchTo("get_due_cards", deck ? { deck } : {}) }, `Study ${plural(due, "due card")}`)
+            waiting
+                ? el("button", { class: "btn primary", type: "button", onclick: () => switchTo("get_due_cards", deck ? { deck } : {}) }, `Study ${waiting}`)
                 : null,
             slippingPanel,
             ...footer(),
@@ -826,6 +828,8 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         screen = "decks";
         const decks = Array.isArray(data.decks) ? data.decks : [];
         const due = decks.reduce((sum, deck) => sum + (deck.due || 0), 0);
+        const fresh = decks.reduce((sum, deck) => sum + (deck.new || 0), 0);
+        const waiting = [due ? plural(due, "due card") : null, fresh ? plural(fresh, "new card") : null].filter(Boolean).join(" and ");
 
         render(
             masthead("Decks", plural(decks.length, "deck")),
@@ -836,14 +840,14 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                             el("div", { class: "title", text: deck.name }),
                             el("div", { class: "meta", text: deck.description || plural(deck.cards || 0, "card") }),
                         ]),
-                        deck.due > 0
-                            ? el("span", { class: "badge due", text: `${deck.due} due` })
-                            : el("span", { class: "badge" }, [icon(ICONS.check, 12), " Up to date"]),
-                        deck.due > 0 ? el("button", { class: "btn", type: "button", text: "Study", onclick: () => switchTo("get_due_cards", { deck: deck.name }) }) : null,
+                        deck.due > 0 ? el("span", { class: "badge due", text: `${deck.due} due` }) : null,
+                        deck.new > 0 ? el("span", { class: "badge", text: `${deck.new} new` }) : null,
+                        deck.due > 0 || deck.new > 0 ? null : el("span", { class: "badge" }, [icon(ICONS.check, 12), " Up to date"]),
+                        deck.due > 0 || deck.new > 0 ? el("button", { class: "btn", type: "button", text: "Study", onclick: () => switchTo("get_due_cards", { deck: deck.name }) }) : null,
                     ])))
                     : el("div", { class: "empty", text: "No decks yet. Ask Claude to make cards from something you're learning." }),
             ]),
-            due > 0 ? el("button", { class: "btn primary", type: "button", onclick: () => switchTo("get_due_cards", {}) }, `Study ${plural(due, "due card")}`) : null,
+            waiting ? el("button", { class: "btn primary", type: "button", onclick: () => switchTo("get_due_cards", {}) }, `Study ${waiting}`) : null,
             ...footer(),
         );
     };
@@ -900,10 +904,14 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             }
         }
         const share = (s) => typeof s.progress === "number" ? s.progress : Math.min(s.level, target) / target;
-        const needs = (s) => (s.requires || []).map((id) => byId.get(id)).filter(Boolean);
+        // What to learn first: subskills of this topic, then ones of other topics, named with their topic.
+        const needs = (s) => [
+            ...(s.requires || []).map((id) => byId.get(id)).filter(Boolean),
+            ...(s.requires_elsewhere || []).map((other) => ({ name: `${other.subskill} in ${other.topic}`, level: other.level, elsewhere: true, ready: other.ready })),
+        ];
         const waitingFor = (s) => {
             const waiting = [];
-            for (let at = s; at; at = byId.get(at.parent_id)) waiting.push(...needs(at).filter((other) => other.level < target));
+            for (let at = s; at; at = byId.get(at.parent_id)) waiting.push(...needs(at).filter((other) => (other.elsewhere ? !other.ready : other.level < target)));
             return waiting;
         };
         const partsOf = (s) => parts.get(s.id) || [];
@@ -987,10 +995,13 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                         hasParts ? el("button", { class: "twist", type: "button", tabindex: "-1", "aria-hidden": "true", onclick: () => toggle(s) }, icon('<path d="m9 6 6 6-6 6"/>')) : null,
                         s.id === tree.next ? el("span", { class: "pill", text: "Next" }) : null,
                     ]),
-                    s.concept ? el("div", { class: "meta concept" }, ["General concept: ", el("b", { text: s.concept })]) : null,
+                    s.concept ? el("div", { class: "meta concept" }, [
+                        Array.isArray(s.concepts) && s.concepts.length > 1 ? "General concepts: " : "General concept: ",
+                        el("b", { text: Array.isArray(s.concepts) && s.concepts.length > 1 ? s.concepts.join(", ") : s.concept }),
+                    ]) : null,
                     el("div", { class: "meta" }, [
                         hasParts ? el("span", { text: tree.standing(s) }) : null,
-                        el("span", { text: cardsLine(s.cards) }),
+                        s.cards ? el("span", { text: cardsLine(s.cards) }) : null,
                         moved(s),
                         answersLine(s.answers) ? el("span", { text: answersLine(s.answers) }) : null,
                         known.length ? el("span", { class: "elsewhere", text: `Known from ${known[0].topic} · ${known[0].level}/5` }) : null,
@@ -1131,7 +1142,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             const parent = byId.get(s.parent_id);
             return svgEl("path", { class: "link", d: parent ? elbow(x(parent) + WIDE, y(parent), x(s), y(s)) : elbow(18, rootY, x(s), y(s)) });
         });
-        const needs = subskills.flatMap((s) => tree.needs(s).map((other) => {
+        const needs = subskills.flatMap((s) => tree.needs(s).filter((other) => !other.elsewhere).map((other) => {
             const d = rounded(route(other, s));
             return svgEl("path", { class: "need", d, "marker-end": "url(#need-arrow)", "data-first": other.id, "data-then": s.id });
         }));
@@ -1235,7 +1246,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
     const answersPanel = (data, topic) => {
         const keeping = data.keep_answers;
         if (!keeping || !topic) return null;
-        const choose = (keep) => () => { removing = false; switchTo("tutor_state", { topic, keep_answers: keep }); };
+        const choose = (keep) => () => { removing = false; switchTo("tutor_state", { topic, keep_answers: keep, full: true }); };
         const subskills = Array.isArray(data.subskills) ? data.subskills : [];
         const missed = subskills
             .flatMap((s) => ((s.answers && s.answers.recent) || []).map((answer) => ({ ...answer, subskill: s.name })))
@@ -1331,8 +1342,46 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         ]);
     };
 
+    // A save answers with what it changed and where the topic stands. The map is a read away.
+    const showSaved = (data) => {
+        screen = "skill-map";
+        const map = data.skill_map;
+        const target = map.target_level || 4;
+        const changed = Array.isArray(data.changed) ? data.changed : [];
+        const byId = new Map(changed.map((change) => [change.id, change]));
+        const tree = {
+            byId,
+            target,
+            partsOf: (s) => s.has_parts ? [s] : [],
+            share: (s) => typeof s.progress === "number" ? s.progress : Math.min(s.level, target) / target,
+        };
+        const overall = Math.round((data.overall_progress || 0) * 100);
+        const next = data.next_subskill;
+
+        render(
+            masthead(map.topic, "Tutor"),
+            el("section", { class: "panel overview" }, [
+                el("span", { class: "big" }, [String(overall), el("small", { text: "%" })]),
+                el("div", { class: "meter", "aria-hidden": "true" }, el("i", { style: `width:${overall}%` })),
+                el("div", { class: "meta" }, [
+                    el("span", { text: `${data.at_target || 0} of ${plural(data.subskills_rated || 0, "subskill")} at your target, ${target}/5` }),
+                    next ? el("span", { text: `Next: ${next}` }) : null,
+                    data.complete ? el("span", { class: "pill", text: "Complete" }) : null,
+                ]),
+            ]),
+            data.keep_answers === "ask" ? answersPanel(data, map.topic) : null,
+            changesPanel(data, tree),
+            el("div", { class: "row" }, [
+                el("button", { class: "btn quiet", type: "button", "data-full": "", text: "Show full map", onclick: () => switchTo("tutor_state", { topic: map.topic }) }),
+                el("button", { class: "btn quiet", type: "button", text: "All topics", onclick: () => switchTo("tutor_state", {}) }),
+            ]),
+            ...footer(),
+        );
+    };
+
     const showSkillMap = (data) => {
         const map = data.skill_map;
+        if (map && Array.isArray(data.changed) && !Array.isArray(data.subskills)) return showSaved(data);
         if (!map) {
             screen = "skill-map";
             const topic = data.topic || toolInput.topic;
@@ -1485,7 +1534,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
     // ---- Routing --------------------------------------------------------------------------
 
     const show = (name, data) => {
-        if ("skill_map" in data && "related" in data) return showSkillMap(data);
+        if ("skill_map" in data && ("related" in data || "changed" in data)) return showSkillMap(data);
         if (Array.isArray(data.topics) && "skill_maps" in data) return showTopics(data);
         if (name === "study_summary" || "streak_days" in data) return showSummary(data);
         if (name === "list_decks" || (Array.isArray(data.decks) && !data.cards)) return showDecks(data);

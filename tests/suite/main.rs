@@ -40,6 +40,7 @@ mod sync;
 mod sync_edges;
 mod tokens;
 mod tool_text;
+mod topic_links;
 mod topic_moves;
 mod topic_revisions;
 mod transfers;

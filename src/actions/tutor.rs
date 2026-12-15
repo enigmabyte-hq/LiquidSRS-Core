@@ -1,4 +1,3 @@
-use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -22,12 +21,16 @@ use crate::support::{counts, limits, storage};
 
 mod answers;
 mod edits;
+mod links;
 mod tree;
 
 pub use answers::{
     AnswerKeeping, AnswerSummary, AnswerView, choose as choose_answer_keeping, keeping as answer_keeping,
 };
-pub use edits::{delete, delete_subskill, move_subskill, move_topic, rename, rename_subskill};
+pub use edits::{
+    Moved, SubskillEdit, delete, delete_subskill, edit_subskill, move_subskill, move_topic, rename, rename_subskill,
+};
+pub use links::RequiredElsewhere;
 use tree::{DEEPEST, Problem, Shape};
 
 const HIGHEST_LEVEL: u8 = 5;
@@ -50,6 +53,7 @@ const SIMILAR_TOPICS_NAMED: usize = 5;
 const STRONGEST_SHOWN: usize = 10;
 const MOST_CREDITED_PER_SAVE: usize = 1_000;
 const MOST_REQUIRED: usize = 10;
+pub const MOST_CONCEPTS_PER_SUBSKILL: usize = 5;
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub struct TutorCard {
@@ -137,8 +141,14 @@ pub fn checked(topic: &str, progress: Progress) -> Result<CheckedProgress, Strin
         || progress.subskills.iter().any(|subskill| {
             too_long_name(&subskill.name)
                 || subskill.concept.as_deref().is_some_and(too_long_name)
+                || subskill.concepts.iter().flatten().any(|name| too_long_name(name))
                 || subskill.parent.as_deref().is_some_and(too_long_name)
                 || subskill.requires.iter().flatten().any(|name| too_long_name(name))
+                || subskill
+                    .requires_elsewhere
+                    .iter()
+                    .flatten()
+                    .any(|other| too_long_name(&other.topic) || too_long_name(&other.subskill))
                 || too_long_notes(&subskill.notes)
         });
 
@@ -164,8 +174,32 @@ pub fn checked(topic: &str, progress: Progress) -> Result<CheckedProgress, Strin
             .requires
             .as_ref()
             .is_some_and(|names| names.len() > MOST_REQUIRED)
+            || subskill
+                .requires_elsewhere
+                .as_ref()
+                .is_some_and(|others| others.len() > MOST_REQUIRED)
     }) {
-        return Err(format!("A subskill may need up to {MOST_REQUIRED} others first."));
+        return Err(format!(
+            "A subskill may need up to {MOST_REQUIRED} others of its topic first, and {MOST_REQUIRED} of other topics."
+        ));
+    }
+    if progress
+        .subskills
+        .iter()
+        .flat_map(|subskill| subskill.requires_elsewhere.iter().flatten())
+        .any(|other| other.topic.trim().is_empty() || other.subskill.trim().is_empty())
+    {
+        return Err("Each of `requires_elsewhere` names a `topic` and a `subskill` in it.".to_owned());
+    }
+    if progress.subskills.iter().any(|subskill| {
+        subskill
+            .concepts
+            .as_ref()
+            .is_some_and(|names| names.len() > MOST_CONCEPTS_PER_SUBSKILL)
+    }) {
+        return Err(format!(
+            "A subskill may have up to {MOST_CONCEPTS_PER_SUBSKILL} concepts."
+        ));
     }
     if let Some(problem) = answers::problem(&progress.subskills) {
         return Err(problem);
@@ -200,11 +234,87 @@ pub struct Saved {
     pub overview: Overview,
 }
 
+impl Saved {
+    /// The save without the map: what it changed, where the topic stands, and what comes next.
+    pub fn brief(&self) -> SavedBrief {
+        let rated: Vec<&SubskillView> = self
+            .overview
+            .subskills
+            .iter()
+            .filter(|subskill| !subskill.has_parts)
+            .collect();
+        let target = self.skill_map.target_level;
+
+        SavedBrief {
+            skill_map: TopicBrief::of(&self.skill_map),
+            subskills_rated: rated.len(),
+            at_target: rated.iter().filter(|subskill| subskill.level >= target).count(),
+            overall_progress: self.overview.overall_progress,
+            next: self.overview.next,
+            next_subskill: self.overview.next_subskill.clone(),
+            cards_created: self.cards_created,
+            newly_mastered: self.newly_mastered.clone(),
+            complete: self.complete,
+            cards_credited: self.cards_credited,
+            answers_saved: self.answers_saved,
+            changed: self.changed.clone(),
+            keep_answers: self.overview.keep_answers,
+        }
+    }
+}
+
+/// What a save changed and where its topic stands, without the map.
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct SavedBrief {
+    pub skill_map: TopicBrief,
+    /// Subskills without parts, which hold the levels.
+    pub subskills_rated: usize,
+    pub at_target: usize,
+    /// How far those subskills are toward the target level, from 0 to 1.
+    pub overall_progress: f64,
+    /// The subskill to work on next, by id and by name.
+    pub next: Option<u64>,
+    pub next_subskill: Option<String>,
+    pub cards_created: usize,
+    pub newly_mastered: Vec<String>,
+    pub complete: bool,
+    pub cards_credited: usize,
+    pub answers_saved: usize,
+    pub changed: Vec<Change>,
+    pub keep_answers: AnswerKeeping,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct TopicBrief {
+    pub id: u64,
+    pub topic: String,
+    pub target_level: i16,
+    pub areas: Vec<String>,
+}
+
+impl TopicBrief {
+    pub fn of(skill_map: &SkillMap) -> Self {
+        Self {
+            id: skill_map.id,
+            topic: skill_map.topic.clone(),
+            target_level: skill_map.target_level,
+            areas: skill_map.areas.0.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
 pub struct Change {
     pub id: u64,
     pub name: String,
+    /// The subskill this one is a part of.
+    pub parent_id: Option<u64>,
+    /// Whether it has parts, and so shows their `progress` instead of a level of its own.
+    pub has_parts: bool,
+    pub progress: f64,
     /// The level before this save, or none for a subskill it added.
     pub from: Option<i16>,
     pub level: i16,
@@ -241,14 +351,21 @@ pub struct SubskillView {
     pub depth: u8,
     /// Whether this subskill has parts, and so takes its level from them.
     pub has_parts: bool,
-    /// Subskills to learn before this one.
+    /// Subskills of this topic to learn before this one.
     pub requires: Vec<u64>,
+    /// Subskills of the learner's other topics to learn before this one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub requires_elsewhere: Vec<RequiredElsewhere>,
     /// How far its parts are toward the target level, from 0 to 1.
     pub progress: f64,
     pub level: i16,
     /// Where the latest diagnostic placed it.
     pub diagnosed_level: Option<i16>,
+    /// The first of its concepts.
     pub concept: Option<String>,
+    /// Every general idea it builds on, when it is more than one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub concepts: Vec<String>,
     pub notes: Option<String>,
     pub mastered_at: Option<Timestamp>,
     /// Level changes, oldest first.
@@ -259,6 +376,41 @@ pub struct SubskillView {
     pub known_elsewhere: Vec<KnownElsewhere>,
     /// What the learner answered here, when they keep answers.
     pub answers: AnswerSummary,
+}
+
+impl SubskillView {
+    /// The subskill's place in the map and its level, without its history, cards or answers.
+    pub fn outline(&self) -> SubskillOutline {
+        SubskillOutline {
+            id: self.id,
+            name: self.name.clone(),
+            parent_id: self.parent_id,
+            depth: self.depth,
+            has_parts: self.has_parts,
+            level: self.level,
+            requires: self.requires.clone(),
+            requires_elsewhere: self.requires_elsewhere.clone(),
+        }
+    }
+}
+
+/// Where a subskill sits in its map, and its level.
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct SubskillOutline {
+    pub id: u64,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<u64>,
+    /// 1 at the top of the topic.
+    pub depth: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_parts: bool,
+    pub level: i16,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub requires_elsewhere: Vec<RequiredElsewhere>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -283,6 +435,7 @@ pub struct CardStats {
 #[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
 pub struct KnownElsewhere {
+    pub concept: String,
     pub topic: String,
     pub subskill: String,
     pub level: i16,
@@ -536,6 +689,7 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
             .concept
             .map(|concept| concept.trim().to_owned())
             .filter(|concept| !concept.is_empty());
+        reported.concepts = named_concepts(&reported);
         reported.parent = reported.parent.map(|parent| parent.trim().to_owned());
         reported.requires = reported.requires.map(|names| distinct_names(&names));
 
@@ -546,11 +700,21 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
             Some(known) => {
                 known.level = reported.level;
                 known.notes = reported.notes.clone().or(known.notes.take());
-                known.concept = reported.concept.clone().or(known.concept.take());
+                if let Some(concepts) = &reported.concepts {
+                    known.concept = concepts.first().cloned();
+                    known.concepts = Some(concepts.clone()).filter(|concepts| concepts.len() > 1);
+                }
                 known.parent = reported.parent.clone().or(known.parent.take());
                 known.requires = reported.requires.clone().or(known.requires.take());
             }
-            None => entries.push(reported.clone()),
+            None => entries.push(SubskillEntry {
+                concept: reported
+                    .concepts
+                    .as_ref()
+                    .and_then(|concepts| concepts.first().cloned()),
+                concepts: reported.concepts.clone().filter(|concepts| concepts.len() > 1),
+                ..reported.clone()
+            }),
         }
 
         reported_entries.push(reported);
@@ -607,6 +771,7 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
         raised,
         newly_mastered,
     } = save_subskills(user, &skill_map, &reported_entries, &maker).await?;
+    links::check_order(user, skill_map.id).await?;
 
     for entry in &mut entries {
         if let Some(row) = rows.get(&name_key(&entry.name)) {
@@ -691,6 +856,9 @@ async fn write(user: &User, checked: CheckedProgress) -> laravel::Result<Saved> 
             let change = Change {
                 id: subskill.id,
                 name: subskill.name.clone(),
+                parent_id: subskill.parent_id,
+                has_parts: subskill.has_parts,
+                progress: subskill.progress,
                 from: before.get(&subskill.id).copied(),
                 level: subskill.level,
                 cards_created: cards_on.get(&subskill.id).copied().unwrap_or_default(),
@@ -808,7 +976,11 @@ fn shape_of<'a>(rows: impl Iterator<Item = &'a Subskill>, prerequisites: &[Subsk
         }
     }
     shape.ids.sort_unstable();
-    for prerequisite in prerequisites {
+    // A prerequisite in another topic isn't part of this shape.
+    for prerequisite in prerequisites
+        .iter()
+        .filter(|prerequisite| shape.ids.binary_search(&prerequisite.required_id).is_ok())
+    {
         shape
             .requires
             .entry(prerequisite.subskill_id)
@@ -834,6 +1006,7 @@ async fn save_subskills(
         .into_iter()
         .map(|row| (row.key.clone(), row))
         .collect();
+    let earlier: HashMap<u64, i16> = rows.values().map(|row| (row.id, row.level)).collect();
     let mut added = HashSet::new();
     let mut origin_id = None;
 
@@ -875,8 +1048,8 @@ async fn save_subskills(
             continue;
         };
         let is_new = added.remove(&row.id);
-        let concept_id = match &entry.concept {
-            Some(name) => Some(concept(user, name).await?.id),
+        let concept_id = match &entry.concepts {
+            Some(names) => links::set_concepts(user, row.id, names).await?,
             None => row.concept_id,
         };
         let notes = entry.notes.clone().or(row.notes.clone());
@@ -932,10 +1105,21 @@ async fn save_subskills(
         rows.insert(key, row);
     }
 
-    for (id, level, name) in roll_up(&shape, &mut rows).await? {
-        raised.push((id, level));
-        if level >= i16::from(MASTERY_LEVEL) {
-            newly_mastered.push(name);
+    roll_up(&shape, &mut rows).await?;
+
+    // A subskill with parts has its own cards known up to the lowest of its parts.
+    let now: HashMap<u64, i16> = rows.values().map(|row| (row.id, row.level)).collect();
+    let mut with_parts: Vec<&Subskill> = rows.values().filter(|row| parts.contains_key(&row.id)).collect();
+    with_parts.sort_unstable_by_key(|row| row.id);
+
+    for row in with_parts {
+        let (before, after) = (shape.lowest(row.id, &earlier), shape.lowest(row.id, &now));
+
+        if after > before {
+            raised.push((row.id, after));
+            if after >= i16::from(MASTERY_LEVEL) && before < i16::from(MASTERY_LEVEL) {
+                newly_mastered.push(row.name.clone());
+            }
         }
     }
 
@@ -967,21 +1151,14 @@ async fn save_shape(
         }
 
         if entry.requires.is_some() {
-            SubskillPrerequisite::query()
-                .filter(SubskillPrerequisite::subskill_id.eq(row.id))
-                .delete()
-                .await?;
+            let required = shape.requires.get(&row.id).cloned().unwrap_or_default();
 
-            for &required_id in shape.requires.get(&row.id).into_iter().flatten() {
-                create!(SubskillPrerequisite {
-                    user_id: user.id,
-                    skill_map_id: skill_map.id,
-                    subskill_id: row.id,
-                    required_id,
-                    created_at: laravel::now().timestamp(),
-                })
-                .await?;
-            }
+            links::replace_required(user, &row, &required, false).await?;
+        }
+        if let Some(others) = &entry.requires_elsewhere {
+            let required = links::elsewhere(user, skill_map, &entry.name, others).await?;
+
+            links::replace_required(user, &row, &required, true).await?;
         }
 
         rows.insert(key, row);
@@ -990,34 +1167,25 @@ async fn save_shape(
     Ok(())
 }
 
-/// Gives each subskill with parts the lowest level among them. Returns those whose level rose.
-async fn roll_up(shape: &Shape, rows: &mut HashMap<String, Subskill>) -> laravel::Result<Vec<(u64, i16, String)>> {
+/// Gives each subskill with parts the level its parts add up to.
+async fn roll_up(shape: &Shape, rows: &mut HashMap<String, Subskill>) -> laravel::Result<()> {
     let levels: HashMap<u64, i16> = rows.values().map(|row| (row.id, row.level)).collect();
-    let rolled = shape.rolled_up(&levels);
-    let mut raised = Vec::new();
+    let rolled = shape.rolled_up(&levels, i16::from(MASTERY_LEVEL));
 
     for row in rows.values_mut() {
         let Some(&level) = rolled.get(&row.id) else {
             continue;
         };
-        let rose = match level.cmp(&row.level) {
-            Ordering::Equal => continue,
-            Ordering::Greater => true,
-            Ordering::Less => false,
-        };
+        if level == row.level {
+            continue;
+        }
         let mastered_at =
             (level >= i16::from(MASTERY_LEVEL)).then(|| row.mastered_at.unwrap_or_else(|| laravel::now().timestamp()));
 
         update!(row { level, mastered_at }).await?;
-
-        if rose {
-            raised.push((row.id, level, row.name.clone()));
-        }
     }
 
-    raised.sort_unstable();
-
-    Ok(raised)
+    Ok(())
 }
 
 async fn drop_old_changes(subskill_id: u64) -> laravel::Result<()> {
@@ -1106,7 +1274,6 @@ async fn credit(user: &User, raised: &[(u64, i16)], created: &HashSet<u64>) -> l
 pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Overview> {
     let rows = Subskill::query()
         .filter(Subskill::skill_map_id.eq(skill_map.id))
-        .with(Subskill::concept)
         .get()
         .await?;
     let prerequisites = SubskillPrerequisite::query()
@@ -1127,12 +1294,21 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
     let order = shape.in_order(|id| (positions.get(&id).copied().unwrap_or(usize::MAX), id));
     let parts = shape.parts();
     let levels: HashMap<u64, i16> = rows.iter().map(|row| (row.id, row.level)).collect();
+    // Read from the parts each time, so a subskill with parts is right before its row is next saved.
+    let rolled = shape.rolled_up(&levels, i16::from(MASTERY_LEVEL));
     let target = skill_map.target_level.max(1);
-    let next = shape.next(&levels, skill_map.target_level, &order);
+    let mut elsewhere_required = links::required_elsewhere(skill_map.id).await?;
+    let held_back: HashSet<u64> = elsewhere_required
+        .iter()
+        .filter(|(_, required)| required.iter().any(|other| !other.ready))
+        .map(|(subskill, _)| *subskill)
+        .collect();
+    let next = shape.next(&levels, skill_map.target_level, &order, &held_back);
 
     let mut history: HashMap<u64, Vec<LevelChange>> = HashMap::new();
     let mut tallies = HashMap::new();
     let mut elsewhere: HashMap<u64, Vec<KnownElsewhere>> = HashMap::new();
+    let mut concepts = HashMap::new();
     let keep_answers = answers::keeping(user).await?;
     let mut answered = HashMap::new();
 
@@ -1145,7 +1321,9 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
 
         tallies = card_tallies(skill_map.id).await?;
 
-        if rows.iter().any(|row| row.concept_id.is_some()) {
+        concepts = links::concepts_of_topic(skill_map.id).await?;
+
+        if !concepts.is_empty() {
             elsewhere = known_elsewhere(user, skill_map.id).await?;
         }
     }
@@ -1176,24 +1354,32 @@ pub async fn overview(user: &User, skill_map: &SkillMap) -> laravel::Result<Over
                     AnswerSummary::counting,
                 );
 
+            let own_concepts = concepts.remove(&row.id).unwrap_or_default();
+
             SubskillView {
                 id: row.id,
                 parent_id: row.parent_id,
                 depth: u8::try_from(shape.depth(row.id)).unwrap_or(u8::MAX),
                 has_parts: parts.contains_key(&row.id),
                 requires: shape.requires.get(&row.id).cloned().unwrap_or_default(),
+                requires_elsewhere: elsewhere_required.remove(&row.id).unwrap_or_default(),
                 progress: reached.iter().sum::<f64>() / reached.len().max(1) as f64,
-                level: row.level,
+                level: rolled.get(&row.id).copied().unwrap_or(row.level),
                 diagnosed_level: row.diagnosed_level,
-                concept: row.concept.as_ref().map(|concept| concept.name.clone()),
+                concept: own_concepts.first().map(|(_, name)| name.clone()),
+                concepts: if own_concepts.len() > 1 {
+                    own_concepts.iter().map(|(_, name)| name.clone()).collect()
+                } else {
+                    Vec::new()
+                },
                 notes: row.notes.clone(),
                 mastered_at: row.mastered_at,
                 history: history.remove(&row.id).unwrap_or_default(),
                 cards,
-                known_elsewhere: row
-                    .concept_id
-                    .and_then(|concept_id| elsewhere.get(&concept_id).cloned())
-                    .unwrap_or_default(),
+                known_elsewhere: own_concepts
+                    .iter()
+                    .flat_map(|(concept_id, _)| elsewhere.get(concept_id).cloned().unwrap_or_default())
+                    .collect(),
                 answers,
                 name: row.name,
             }
@@ -1297,6 +1483,7 @@ async fn strongest(skill_map_ids: Vec<u64>) -> laravel::Result<HashMap<u64, Vec<
 #[derive(db::FromRow)]
 struct ElsewhereRow {
     concept_id: i64,
+    concept: String,
     topic: String,
     subskill: String,
     level: i16,
@@ -1308,17 +1495,23 @@ async fn known_elsewhere(user: &User, skill_map_id: u64) -> laravel::Result<Hash
     let user_id = user.id;
     let shown = KNOWN_ELSEWHERE_SHOWN as u64;
     let rows = db::query!(
-        "SELECT concept_id, topic, subskill, level FROM (
-             SELECT subskills.concept_id, skill_maps.topic, subskills.name AS subskill, subskills.level,
+        "SELECT concept_id, concept, topic, subskill, level FROM (
+             SELECT links.concept_id, concepts.name AS concept, skill_maps.topic, subskills.name AS subskill,
+                    subskills.level,
                     row_number() OVER (
-                        PARTITION BY subskills.concept_id ORDER BY subskills.level DESC, subskills.id
+                        PARTITION BY links.concept_id ORDER BY subskills.level DESC, subskills.id
                     ) AS place
-             FROM subskills
+             FROM subskill_concepts AS links
+             JOIN subskills ON subskills.id = links.subskill_id
+             JOIN concepts ON concepts.id = links.concept_id
              JOIN skill_maps ON skill_maps.id = subskills.skill_map_id
-             WHERE subskills.user_id = {user_id}
+             WHERE links.user_id = {user_id}
                AND subskills.skill_map_id <> {skill_map_id}
-               AND subskills.concept_id IN (
-                   SELECT concept_id FROM subskills WHERE skill_map_id = {skill_map_id} AND concept_id IS NOT NULL
+               AND links.concept_id IN (
+                   SELECT here.concept_id
+                   FROM subskill_concepts AS here
+                   JOIN subskills AS own ON own.id = here.subskill_id
+                   WHERE own.skill_map_id = {skill_map_id}
                )
          ) AS ranked
          WHERE place <= {shown}
@@ -1333,6 +1526,7 @@ async fn known_elsewhere(user: &User, skill_map_id: u64) -> laravel::Result<Hash
             .entry(row.concept_id.unsigned_abs())
             .or_default()
             .push(KnownElsewhere {
+                concept: row.concept,
                 topic: row.topic,
                 subskill: row.subskill,
                 level: row.level,
@@ -1357,7 +1551,8 @@ async fn concepts(user: &User) -> laravel::Result<Vec<ConceptSummary>> {
                 bool_or(subskills.level > 0 OR subskills.diagnosed_level IS NOT NULL) AS tested,
                 jsonb_agg(DISTINCT skill_maps.topic)::text AS topics
          FROM concepts
-         JOIN subskills ON subskills.concept_id = concepts.id
+         JOIN subskill_concepts ON subskill_concepts.concept_id = concepts.id
+         JOIN subskills ON subskills.id = subskill_concepts.subskill_id
          JOIN skill_maps ON skill_maps.id = subskills.skill_map_id
          WHERE concepts.user_id = {user_id}
          GROUP BY concepts.id, concepts.name
@@ -1526,4 +1721,15 @@ fn distinct_names(names: &[String]) -> Vec<String> {
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty() && seen.insert(name_key(name)))
         .collect()
+}
+
+/// The concepts an entry names: `concepts` with `concept` first, or `concept` alone. `None` when
+/// it names neither, which keeps the ones saved.
+fn named_concepts(entry: &SubskillEntry) -> Option<Vec<String>> {
+    let main = entry.concept.iter().cloned();
+
+    match &entry.concepts {
+        Some(names) => Some(distinct_names(&main.chain(names.iter().cloned()).collect::<Vec<_>>())),
+        None => entry.concept.as_ref().map(|name| vec![name.clone()]),
+    }
 }

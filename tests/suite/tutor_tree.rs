@@ -105,7 +105,7 @@ async fn parts_are_listed_under_their_subskill(app: Application) {
 }
 
 #[laravel::test]
-async fn a_subskill_with_parts_has_the_lowest_level_among_them(app: Application) {
+async fn a_subskill_with_parts_has_the_average_level_of_its_parts(app: Application) {
     let (_, token) = learner().await;
 
     let saved = save(
@@ -120,12 +120,12 @@ async fn a_subskill_with_parts_has_the_lowest_level_among_them(app: Application)
     .await;
     let ownership = subskill(&saved, "Ownership");
 
-    assert_eq!(ownership["level"], 2, "the level sent for it is not kept");
+    assert_eq!(ownership["level"], 3, "4 and 2, and the level sent for it is not kept");
     assert_eq!(ownership["diagnosed_level"], Value::Null);
     assert_eq!(ownership["history"], json!([]));
     assert_eq!(ownership["progress"], 0.75, "4 of 4 and 2 of 4");
     assert_eq!(subskill(&saved, "Moves")["progress"], 1.0);
-    assert_eq!(saved["skill_map"]["subskills"][0]["level"], 2);
+    assert_eq!(saved["skill_map"]["subskills"][0]["level"], 3);
     assert_eq!(saved["newly_mastered"], json!(["Moves"]));
     assert_eq!(saved["complete"], false);
 
@@ -551,6 +551,41 @@ async fn cards_of_a_subskill_with_parts_are_credited_when_its_parts_pass_them(ap
 }
 
 #[laravel::test]
+async fn parts_not_started_leave_a_subskill_the_level_its_other_parts_earned(app: Application) {
+    let (_, token) = learner().await;
+
+    let saved = save(
+        &app,
+        &token,
+        json!([
+            { "name": "Security modules", "level": 0 },
+            { "name": "AppArmor", "level": 5, "parent": "Security modules" },
+            { "name": "Landlock", "level": 0, "parent": "Security modules" },
+            { "name": "SELinux", "level": 0, "parent": "Security modules" },
+            { "name": "Filesystems", "level": 0 },
+            { "name": "Inodes", "level": 5, "parent": "Filesystems" },
+            { "name": "Journals", "level": 5, "parent": "Filesystems" },
+            { "name": "Mounts", "level": 2, "parent": "Filesystems" },
+        ]),
+    )
+    .await;
+
+    assert_eq!(subskill(&saved, "Security modules")["level"], 1, "5, 0 and 0");
+    let filesystems = subskill(&saved, "Filesystems");
+    assert_eq!(
+        filesystems["level"], 3,
+        "5, 5 and 2 average 4, and one part is below it"
+    );
+    assert_eq!(filesystems["mastered_at"], Value::Null);
+    assert_eq!(saved["newly_mastered"], json!(["AppArmor", "Inodes", "Journals"]));
+
+    let saved = save(&app, &token, json!([{ "name": "Mounts", "level": 4 }])).await;
+    assert_eq!(subskill(&saved, "Filesystems")["level"], 4);
+    assert_eq!(saved["newly_mastered"], json!(["Mounts", "Filesystems"]));
+    assert_eq!(read(&app, &token).await["subskills"], saved["subskills"]);
+}
+
+#[laravel::test]
 async fn the_topic_list_counts_the_subskills_that_hold_levels(app: Application) {
     let (_, token) = learner().await;
 
@@ -748,8 +783,13 @@ impl Model {
                 if self.line(name).unwrap().len() != depth {
                     continue;
                 }
-                if let Some(lowest) = self.parts(name).iter().map(|part| self.node(part).level).min() {
-                    self.0[at].level = lowest;
+                if !self.parts(name).is_empty() {
+                    let leaves: Vec<i64> = self
+                        .leaves(name)
+                        .iter()
+                        .map(|leaf| i64::from(self.node(leaf).level))
+                        .collect();
+                    self.0[at].level = crate::common::rolled_up(&leaves) as _;
                 }
             }
         }

@@ -79,16 +79,21 @@ saving progress.
    or deep topics, give a subskill with more than about six distinct parts its own
    parts instead of making it one giant subskill: send each part with `parent` set to
    the subskill's name, up to 4 levels deep. Rate the parts, not the parent: a subskill
-   with parts takes the lowest level among them, and a level sent for it is ignored.
+   with parts has the average level of its parts, rounded down, staying below 4 until
+   every part is there, and a level sent for it is ignored.
    When one subskill truly can't be learned before another, list that one in its
-   `requires`, and teach in that order. Leave `requires` out otherwise. Parts and
+   `requires`, and teach in that order. When what it needs first is a subskill of
+   another of the user's topics, list that one in `requires_elsewhere`, with its
+   `topic` and `subskill`. Leave both out otherwise. Parts and
    concepts are different things: a subskill with parts groups this topic's material,
    while a concept is the general idea the user would recognise in another topic. Give each
    subskill a `concept`: the general idea it teaches, independent of this topic
    ("closures", "recursion", "big-O"). Name the idea, not this topic's word for it:
    Python dictionaries and JavaScript objects used as lookups are both "hash maps".
    Reuse a name from `related.concepts` whenever it is the same idea, even when this
-   topic calls it something else, so knowledge links across topics. A concept with
+   topic calls it something else, so knowledge links across topics. A subskill that
+   builds on several general ideas takes them all in `concepts`, the main one first,
+   so each carries over. A concept with
    `tested: false` was never checked, so its level says nothing yet.
 4. If the result's `keep_answers` is `ask`, ask the user once, before the first
    question, whether to keep what they answer (see "Keeping the user's answers").
@@ -135,6 +140,11 @@ the user asks for progress, with `overall_progress` as the overall figure and
 Use solid/light block characters (U+2588 / U+2591) for the bars when rendering.
 
 Save every level change with `tutor_state`, sending only the subskills that changed.
+A save answers with what it changed, how far the topic is and the subskill to work on
+next. Keep the map you read at the start up to date from that, and read the topic again,
+or send `full: true` with a save, only when you need the whole map back.
+To change what a subskill requires, its concepts or its notes without rating it again, or
+to rename, move or delete subskills and topics, use `revise_topics`.
 With every save, send your full model id as `model`, version included (`claude-haiku-5-5`,
 not `Haiku`), so a later review knows what made each subskill and card.
 To split a subskill later, send its new parts with `parent`. Its old level is your
