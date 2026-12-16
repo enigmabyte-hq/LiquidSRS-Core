@@ -63,6 +63,79 @@ fn progress_within_every_limit_is_taken_and_keeps_its_trimmed_topic() {
     assert_eq!(checked.topic().as_str(), "Rust");
 }
 
+/// Every input at its limit, all at once: the random test below pushes one at a time and may not
+/// land on each limit exactly.
+fn at_every_limit() -> Progress {
+    let name = || text(Name::LONGEST, '語');
+    let mut entry = subskill(name());
+    entry.concept = Some(name());
+    entry.concepts = Some(
+        (0..MOST_CONCEPTS_PER_SUBSKILL)
+            .map(|index| format!("concept {index}"))
+            .collect(),
+    );
+    entry.notes = Some(text(LONGEST_TEXT, '語'));
+    entry.parent = Some(name());
+    entry.requires = Some((0..MOST_REQUIRED).map(|index| format!("part {index}")).collect());
+    entry.requires_elsewhere = Some(
+        (0..MOST_REQUIRED)
+            .map(|index| Elsewhere {
+                topic: name(),
+                subskill: format!("part {index}"),
+            })
+            .collect(),
+    );
+
+    Progress {
+        subskills: vec![entry],
+        notes: Some(text(LONGEST_TEXT, '語')),
+        areas: Some((0..MOST_AREAS).map(|index| format!("area {index}")).collect()),
+        cards: vec![card(text(LONGEST_TEXT, '語'))],
+        ..Progress::default()
+    }
+}
+
+#[test]
+fn progress_at_every_limit_is_taken_and_one_more_of_anything_is_not() {
+    let topic = text(Name::LONGEST, '語');
+    assert!(tutor::checked(&topic, at_every_limit()).is_ok());
+
+    let one_more: [fn(&mut Progress); 5] = [
+        |progress| progress.areas.as_mut().unwrap().push("one more".to_owned()),
+        |progress| {
+            progress.subskills[0]
+                .concepts
+                .as_mut()
+                .unwrap()
+                .push("one more".to_owned())
+        },
+        |progress| {
+            progress.subskills[0]
+                .requires
+                .as_mut()
+                .unwrap()
+                .push("one more".to_owned())
+        },
+        |progress| {
+            progress.subskills[0]
+                .requires_elsewhere
+                .as_mut()
+                .unwrap()
+                .push(Elsewhere {
+                    topic: "Other".to_owned(),
+                    subskill: "one more".to_owned(),
+                });
+        },
+        |progress| progress.notes.as_mut().unwrap().push('a'),
+    ];
+    for (index, add) in one_more.iter().enumerate() {
+        let mut progress = at_every_limit();
+        add(&mut progress);
+
+        assert!(tutor::checked(&topic, progress).is_err(), "addition {index}");
+    }
+}
+
 #[test]
 fn a_topic_and_every_subskill_need_a_name() {
     assert!(tutor::checked("   ", Progress::default()).is_err());
