@@ -76,6 +76,14 @@ async fn the_view_is_one_self_contained_page(app: Application) {
     assert!(html.starts_with("<!doctype html>"));
     assert!(html.contains("ui/initialize"));
     assert!(contents["_meta"]["ui"].get("csp").is_none());
+    let hash = html.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    assert_eq!(
+        view,
+        format!("ui://liquidsrs/study-{:012x}.html", hash >> 16),
+        "the address names the page's FNV-1a hash"
+    );
     assert!(
         !html.contains("src=\"http") && !html.contains("href=\"http"),
         "the view loads nothing from the network"
@@ -106,20 +114,18 @@ async fn earlier_addresses_of_the_view_read_the_current_page(app: Application) {
 async fn an_unknown_resource_is_not_found(app: Application) {
     let (_, token) = learner().await;
 
-    let read = rpc(
-        &app,
-        &token,
-        "resources/read",
-        json!({ "uri": "ui://liquidsrs/study-other.html" }),
-    )
-    .await;
+    for uri in [
+        "ui://liquidsrs/study-other.html",
+        "ui://liquidsrs/study-0123456789.html",
+        "ui://liquidsrs/study-0123456789xy.html",
+    ] {
+        let read = rpc(&app, &token, "resources/read", json!({ "uri": uri })).await;
 
-    assert!(
-        read["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("ui://liquidsrs/study-other.html")
-    );
+        assert!(
+            read["error"]["message"].as_str().unwrap_or_default().contains(uri),
+            "{uri}: {read}"
+        );
+    }
 }
 
 #[laravel::test]

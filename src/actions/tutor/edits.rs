@@ -433,9 +433,9 @@ async fn move_branch(
         .collect();
     let target = find(user, to.as_str()).await?;
     let same = target.as_ref().is_some_and(|target| target.id == source.id);
-    let (target_rows, target_prerequisites) = match &target {
-        Some(target) if !same => topic_rows(target.id).await?,
-        _ => (HashMap::new(), Vec::new()),
+    let (target_rows, target_prerequisites) = match target.as_ref().filter(|_| !same) {
+        Some(target) => topic_rows(target.id).await?,
+        None => (HashMap::new(), Vec::new()),
     };
     let target_name = target.as_ref().map_or(to.as_str(), |target| target.topic.as_str());
 
@@ -622,10 +622,7 @@ async fn bring_cards(
         }
     };
     let moved = usize::try_from(cards().count().await?).unwrap_or(usize::MAX);
-
-    if moved > 0 {
-        update!(cards() { deck_id: into }).await?;
-    }
+    update!(cards() { deck_id: into }).await?;
     if merges {
         decks::delete(user, from).await?;
     }

@@ -176,11 +176,12 @@ async fn check_room(deck: &Deck, drafts: &[Draft]) -> laravel::Result<()> {
 
 /// Refuses `making` more cards holding `adding` more bytes when the learner has no room for them.
 /// Making none or adding none is never refused, so a learner already past a limit, as after it was
-/// lowered, can still change what they have without growing it.
+/// lowered, can still change what they have without growing it. A card always holds some bytes, so
+/// making cards always adds some.
 pub(crate) async fn check_room_for(user_id: u64, making: u64, adding: u64) -> laravel::Result<()> {
     let limits = limits::of(user_id).await?;
 
-    if making > 0 || adding > 0 {
+    if adding > 0 {
         storage::check_room(user_id).await?;
     }
 

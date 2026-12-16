@@ -4,6 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use app::actions::Refusal;
+use app::actions::cards::LONGEST_TEXT;
+use app::actions::tutor::{self, MOST_CONCEPTS_PER_SUBSKILL, SubskillEdit};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use proptest::prelude::*;
@@ -267,6 +270,28 @@ async fn a_prerequisite_elsewhere_must_exist_and_not_come_back_around(app: Appli
         "{around}"
     );
     assert_eq!(read(&app, &token, "Linux").await["subskills"], before["subskills"]);
+
+    // Around through a third topic too.
+    save(
+        &app,
+        &token,
+        "Kernel",
+        json!([{ "name": "Syscalls", "level": 1, "requires_elsewhere": [{ "topic": "Containers", "subskill": "Isolation" }] }]),
+    )
+    .await;
+    let around = try_save(
+        &app,
+        &token,
+        "Linux",
+        json!([{ "name": "Namespaces", "level": 5, "requires_elsewhere": [{ "topic": "Kernel", "subskill": "Syscalls" }] }]),
+    )
+    .await;
+
+    assert!(
+        refused(&around) && message(&around).contains("need itself first"),
+        "{around}"
+    );
+    assert_eq!(read(&app, &token, "Linux").await["subskills"], before["subskills"]);
 }
 
 #[laravel::test]
@@ -425,6 +450,214 @@ async fn an_edit_relinks_a_subskill_without_touching_its_level(app: Application)
         );
     }
     assert_eq!(read(&app, &token, "Containers").await["subskills"], after["subskills"]);
+}
+
+/// How many subskills of one side a subskill may need first.
+const MOST_REQUIRED: usize = 10;
+
+fn entry<'a>(map: &'a Value, name: &str) -> &'a Value {
+    map["skill_map"]["subskills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == name)
+        .unwrap_or_else(|| panic!("no entry {name} in {map}"))
+}
+
+fn parts(count: usize) -> Vec<String> {
+    (0..count).map(|index| format!("Part {index}")).collect()
+}
+
+#[laravel::test]
+async fn an_edit_takes_notes_concepts_and_prerequisites_up_to_their_limits(app: Application) {
+    let (_, token) = learner().await;
+    let mut subskills: Vec<Value> = parts(MOST_REQUIRED + 1)
+        .iter()
+        .map(|name| json!({ "name": name, "level": 1 }))
+        .collect();
+    subskills.push(json!({ "name": "Traits", "level": 2 }));
+    save(&app, &token, "Rust", json!(subskills)).await;
+    save(
+        &app,
+        &token,
+        "Go",
+        json!(
+            parts(MOST_REQUIRED + 1)
+                .iter()
+                .map(|name| json!({ "name": name, "level": 1 }))
+                .collect::<Vec<_>>()
+        ),
+    )
+    .await;
+    let edit = |change: Value| {
+        let mut change = change;
+        change["action"] = json!("edit_subskill");
+        change["topic"] = json!("Rust");
+        change["subskill"] = json!("Traits");
+        revise(&app, &token, json!([change]))
+    };
+    let elsewhere = |count: usize| {
+        json!(
+            parts(count)
+                .iter()
+                .map(|name| json!({ "topic": "Go", "subskill": name }))
+                .collect::<Vec<_>>()
+        )
+    };
+    let concepts = |count: usize| json!((0..count).map(|index| format!("Concept {index}")).collect::<Vec<_>>());
+
+    for (change, said) in [
+        (json!({ "notes": "n".repeat(LONGEST_TEXT + 1) }), "Notes may be up to"),
+        (
+            json!({ "concepts": concepts(MOST_CONCEPTS_PER_SUBSKILL + 1) }),
+            "concepts",
+        ),
+        (json!({ "requires": parts(MOST_REQUIRED + 1) }), "up to 10"),
+        (
+            json!({ "requires_elsewhere": elsewhere(MOST_REQUIRED + 1) }),
+            "up to 10",
+        ),
+    ] {
+        let refusal = edit(change.clone()).await;
+        assert!(
+            refused(&refusal) && message(&refusal).contains(said),
+            "{said}: {refusal}"
+        );
+    }
+    for change in [
+        json!({ "notes": "n".repeat(LONGEST_TEXT) }),
+        json!({ "concepts": concepts(MOST_CONCEPTS_PER_SUBSKILL) }),
+        json!({ "requires": parts(MOST_REQUIRED) }),
+        json!({ "requires_elsewhere": elsewhere(MOST_REQUIRED) }),
+    ] {
+        let edited = edit(change.clone()).await;
+        assert!(!refused(&edited), "{change}: {edited}");
+    }
+}
+
+/// The topic's saved map, which a tutor reads back, follows each edit, and only on that subskill.
+#[laravel::test]
+async fn an_edit_rewrites_only_its_own_entry_in_the_saved_map(app: Application) {
+    let (_, token) = learner().await;
+    save(
+        &app,
+        &token,
+        "Rust",
+        json!([
+            { "name": "Ownership", "level": 2, "concept": "Memory" },
+            { "name": "Borrowing", "level": 1, "requires": ["Ownership"], "notes": "Mixes up & and &mut." },
+            { "name": "Lifetimes", "level": 1 },
+            { "name": "Traits", "level": 2 },
+        ]),
+    )
+    .await;
+    let before = read(&app, &token, "Rust").await;
+    let edit = |change: Value| {
+        let mut change = change;
+        change["action"] = json!("edit_subskill");
+        change["topic"] = json!("Rust");
+        change["subskill"] = json!("traits");
+        revise(&app, &token, json!([change]))
+    };
+    let others_kept = |after: &Value| {
+        for name in ["Ownership", "Borrowing", "Lifetimes"] {
+            assert_eq!(entry(after, name), entry(&before, name), "{name}");
+        }
+    };
+
+    edit(json!({ "notes": "Knows dyn.", "concepts": ["Polymorphism", "Generics"], "requires": ["Lifetimes"] })).await;
+    let after = read(&app, &token, "Rust").await;
+    let traits = entry(&after, "Traits");
+    assert_eq!(traits["notes"], "Knows dyn.");
+    assert_eq!(traits["concept"], "Polymorphism");
+    assert_eq!(traits["concepts"], json!(["Polymorphism", "Generics"]));
+    assert_eq!(traits["requires"], json!(["Lifetimes"]));
+    others_kept(&after);
+
+    edit(json!({ "concepts": ["Generics"], "requires": [] })).await;
+    let after = read(&app, &token, "Rust").await;
+    let traits = entry(&after, "Traits");
+    assert_eq!(traits["notes"], "Knows dyn.");
+    assert_eq!(traits["concept"], "Generics");
+    assert_eq!(
+        traits.get("concepts"),
+        None,
+        "one concept is kept as `concept` alone: {traits}"
+    );
+    assert_eq!(traits.get("requires"), None, "{traits}");
+    others_kept(&after);
+}
+
+/// The saved map keeps a subskill's main concept as `concept`, and the whole list as `concepts`
+/// only when there are several.
+#[laravel::test]
+async fn a_saved_map_lists_concepts_only_when_there_are_several(app: Application) {
+    let (_, token) = learner().await;
+    let concepts_of = |map: &Value, name: &str| {
+        let entry = entry(map, name);
+        (entry["concept"].clone(), entry.get("concepts").cloned())
+    };
+
+    let saved = save(
+        &app,
+        &token,
+        "Rust",
+        json!([
+            { "name": "Ownership", "level": 1, "concepts": ["Memory"] },
+            { "name": "Traits", "level": 1, "concepts": ["Polymorphism", "Generics"] },
+        ]),
+    )
+    .await;
+    let map = read(&app, &token, "Rust").await;
+    assert_eq!(concepts_of(&map, "Ownership"), (json!("Memory"), None), "{saved}");
+    assert_eq!(
+        concepts_of(&map, "Traits"),
+        (json!("Polymorphism"), Some(json!(["Polymorphism", "Generics"])))
+    );
+
+    save(
+        &app,
+        &token,
+        "Rust",
+        json!([
+            { "name": "Ownership", "level": 1, "concepts": ["Memory", "Aliasing"] },
+            { "name": "Traits", "level": 1, "concepts": ["Generics"] },
+        ]),
+    )
+    .await;
+    let map = read(&app, &token, "Rust").await;
+    assert_eq!(
+        concepts_of(&map, "Ownership"),
+        (json!("Memory"), Some(json!(["Memory", "Aliasing"])))
+    );
+    assert_eq!(concepts_of(&map, "Traits"), (json!("Generics"), None));
+}
+
+#[laravel::test]
+async fn an_edit_cant_require_another_learners_subskill(app: Application) {
+    let (user, token) = learner().await;
+    let (_, other) = learner().await;
+    let mine = save(&app, &token, "Rust", json!([{ "name": "Traits", "level": 2 }])).await;
+    let theirs = save(&app, &other, "Rust", json!([{ "name": "Ownership", "level": 2 }])).await;
+    let traits = subskill(&mine, "Traits")["id"].as_u64().unwrap();
+    let ownership = subskill(&theirs, "Ownership")["id"].as_u64().unwrap();
+
+    for elsewhere in [false, true] {
+        let mut edit = SubskillEdit::default();
+        if elsewhere {
+            edit.requires_elsewhere = Some(vec![ownership]);
+        } else {
+            edit.requires = Some(vec![ownership]);
+        }
+
+        let error = tutor::edit_subskill(&user, traits, &edit).await.unwrap_err();
+        assert!(Refusal::of(&error).is_some(), "{error}");
+        assert!(error.to_string().contains("no subskill"), "{error}");
+    }
+    assert_eq!(
+        subskill(&read(&app, &token, "Rust").await, "Traits")["requires"],
+        json!([])
+    );
 }
 
 const NAMES: [&str; 5] = ["A", "B", "C", "D", "E"];
