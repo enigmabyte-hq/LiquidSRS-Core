@@ -519,6 +519,57 @@ async fn a_raise_or_a_placement_credits_cards_by_itself(app: Application) {
     }
 }
 
+/// A subskill with parts has its own cards credited only when its parts raise it, and is newly
+/// mastered only the first time they take it to mastery.
+#[laravel::test]
+async fn a_subskill_with_parts_credits_and_masters_only_as_its_parts_raise_it(app: Application) {
+    let (_, token) = learner().await;
+    let save = |subskills: Value| {
+        call(
+            &app,
+            &token,
+            "tutor_state",
+            json!({ "topic": "Rust", "subskills": subskills }),
+        )
+    };
+    let first = call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({
+            "topic": "Rust",
+            "subskills": [
+                { "name": "Ownership", "level": 0 },
+                { "name": "Moves", "level": 2, "parent": "Ownership" },
+                { "name": "Borrowing", "level": 2, "parent": "Ownership" },
+                { "name": "Traits", "level": 1 },
+            ],
+            "cards": [{ "front": "Q", "back": "A", "subskill": "ownership", "level": 1 }],
+        }),
+    )
+    .await;
+    assert_eq!(first["cards_credited"], 0, "{first}");
+
+    let elsewhere = save(json!([{ "name": "Traits", "level": 2 }])).await;
+    assert_eq!(
+        elsewhere["cards_credited"], 0,
+        "Ownership stayed where it was: {elsewhere}"
+    );
+
+    let raised = save(json!([{ "name": "Moves", "level": 4 }, { "name": "Borrowing", "level": 4 }])).await;
+    assert_eq!(raised["cards_credited"], 1, "{raised}");
+    assert!(
+        raised["newly_mastered"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Ownership")),
+        "{raised}"
+    );
+
+    let higher = save(json!([{ "name": "Moves", "level": 5 }, { "name": "Borrowing", "level": 5 }])).await;
+    assert_eq!(higher["newly_mastered"], json!([]), "{higher}");
+}
+
 #[laravel::test]
 async fn a_map_says_its_overall_progress_and_next_subskill_as_its_card_shows_them(app: Application) {
     let (_, token) = learner().await;

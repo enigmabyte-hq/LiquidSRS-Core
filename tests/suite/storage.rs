@@ -1,8 +1,9 @@
 //! The limit on everything one learner stores: what is counted, what is refused at the limit, and
 //! how long a measurement under the limit is trusted.
 
+use app::actions::cards::{self, CardEdit};
 use app::actions::{Limit, Refusal, decks};
-use app::models::{Deck, User};
+use app::models::{Card, Deck, User};
 use app::support::names::Name;
 use app::support::storage;
 use laravel::db;
@@ -161,6 +162,21 @@ async fn a_full_account_takes_nothing_more_until_some_is_deleted(app: Applicatio
     .await;
     assert!(!refused(&reviewed), "{reviewed}");
     assert!(!refused(&add_cards(&app, &other_token, "French", 2).await));
+
+    // A card can still be edited as long as it doesn't grow.
+    let card = Card::query().filter(Card::user_id.eq(user.id)).first().await?.unwrap();
+    let shorter = CardEdit {
+        front: "Shorter".to_owned(),
+        back: card.back.clone(),
+        html: None,
+    };
+    assert!(cards::update(&user, card.id, &shorter).await?.is_some());
+    let longer = CardEdit {
+        front: format!("{} and longer", card.front),
+        ..shorter
+    };
+    let error = cards::update(&user, card.id, &longer).await.unwrap_err();
+    assert_eq!(Refusal::of(&error).and_then(Refusal::limit), Some(Limit::Storage));
 
     // Deleting makes room at once.
     delete_decks(&user).await;

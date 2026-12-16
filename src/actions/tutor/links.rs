@@ -173,38 +173,34 @@ pub(super) async fn replace_required(
 }
 
 #[derive(db::FromRow)]
-struct TopicLink {
-    needing: i64,
-    required: i64,
+struct TiedTopic {
+    id: i64,
 }
 
 /// The learner's topics tied to this one by prerequisites, through any number of topics, with
 /// this one.
 async fn tied_topics(user_id: u64, skill_map_id: u64) -> laravel::Result<HashSet<u64>> {
-    let links = db::query!(
-        "SELECT DISTINCT links.skill_map_id AS needing, required.skill_map_id AS required
-         FROM subskill_prerequisites AS links
-         JOIN subskills AS required ON required.id = links.required_id
-         WHERE links.user_id = {user_id} AND required.skill_map_id <> links.skill_map_id"
+    let tied = db::query!(
+        "WITH RECURSIVE pairs AS (
+             SELECT DISTINCT links.skill_map_id AS needing, required.skill_map_id AS required
+             FROM subskill_prerequisites AS links
+             JOIN subskills AS required ON required.id = links.required_id
+             WHERE links.user_id = {user_id} AND required.skill_map_id <> links.skill_map_id
+         ),
+         sides AS (
+             SELECT needing AS topic, required AS other FROM pairs
+             UNION SELECT required, needing FROM pairs
+         ),
+         tied (id) AS (
+             SELECT {skill_map_id}::int8
+             UNION SELECT sides.other FROM sides JOIN tied ON sides.topic = tied.id
+         )
+         SELECT id FROM tied"
     )
-    .select_as::<TopicLink>()
+    .select_as::<TiedTopic>()
     .await?;
-    let mut tied = HashSet::from([skill_map_id]);
 
-    loop {
-        let before = tied.len();
-
-        for link in &links {
-            let (needing, required) = (link.needing.unsigned_abs(), link.required.unsigned_abs());
-
-            if tied.contains(&needing) || tied.contains(&required) {
-                tied.extend([needing, required]);
-            }
-        }
-        if tied.len() == before {
-            return Ok(tied);
-        }
-    }
+    Ok(tied.into_iter().map(|topic| topic.id.unsigned_abs()).collect())
 }
 
 /// Refuses when a subskill would need itself first through prerequisites that cross topics. A

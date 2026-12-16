@@ -360,6 +360,11 @@ async fn an_archive_with_a_stamp_that_cant_be_stored_is_refused(_app: Applicatio
     for origin in [
         json!({ "core_version": "" }),
         json!({ "core_version": "0.3.0", "core_commit": "main" }),
+        json!({ "core_version": "0.3.0", "core_commit": "0a1b2c3" }),
+        json!({ "core_version": "0.3.0", "core_commit": "0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9" }),
+        json!({ "core_version": "0.3.0", "core_commit": "0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0" }),
+        json!({ "core_version": "0.3.0", "core_commit": "0A1B2C3D4E5F6A7B8C9D0E1F2A3B4C5D6E7F8A9B" }),
+        json!({ "core_version": "0.3.0", "core_commit": "g".repeat(40) }),
         json!({ "core_version": "0.3.0", "model": "m".repeat(101) }),
         json!({ "core_version": "0.3.0", "client": "c".repeat(121) }),
         json!({ "core_version": "0.3.0\u{0}" }),
@@ -385,6 +390,32 @@ async fn an_archive_with_a_stamp_that_cant_be_stored_is_refused(_app: Applicatio
         );
         assert!(archives::import(&to, &archive).await.is_err(), "{origin}");
     }
+}
+
+#[laravel::test]
+async fn an_archive_stamped_with_a_full_commit_imports_it(_app: Application) {
+    let to = User::factory().create().await.unwrap();
+    let commit = "0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b";
+    let archive: Archive = serde_json::from_value(json!({
+        "liquidsrs_archive": 1,
+        "decks": [{
+            "uid": "4e0c8b9e-62c6-4f6b-9a50-6c1c64b7d1a1",
+            "name": "Old",
+            "cards": [{
+                "uid": "8a6c9a4e-0d0a-4b8f-8f7d-2f2b3c1d9e10",
+                "kind": "basic",
+                "front": "hola",
+                "origin": { "core_version": "0.3.0", "core_commit": commit },
+            }],
+        }],
+    }))
+    .unwrap();
+
+    archives::import(&to, &archive).await.unwrap();
+
+    let origins = origins_of(&to).await;
+    assert_eq!(origins.len(), 1);
+    assert_eq!(origins[0].core_commit, commit);
 }
 
 #[derive(Clone, Debug)]

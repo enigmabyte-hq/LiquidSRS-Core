@@ -295,6 +295,18 @@ async fn a_call_with_a_change_that_cant_be_made_changes_nothing(app: Application
         ),
         (json!([{ "action": "delete_topic", "topic": "Python" }]), "no topic"),
         (
+            json!([{ "action": "edit_subskill", "topic": "Rust", "subskill": "Traits", "concepts": [" "] }]),
+            "Change 1 must name each",
+        ),
+        (
+            json!([{ "action": "edit_subskill", "topic": "Rust", "subskill": "Traits", "requires": [" "] }]),
+            "Change 1 must name each",
+        ),
+        (
+            json!([{ "action": "edit_subskill", "topic": "Rust", "subskill": "Traits", "requires_elsewhere": [{ "topic": "Go", "subskill": " " }] }]),
+            "Change 1 must name each",
+        ),
+        (
             json!([{ "action": "delete_subskill", "topic": "Rust", "subskill": "Generators" }]),
             "no subskill",
         ),

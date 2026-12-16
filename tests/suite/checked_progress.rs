@@ -3,8 +3,8 @@
 
 use app::actions::cards::{LONGEST_TEXT, NewCard};
 use app::actions::reviews::RequestId;
-use app::actions::tutor::{self, MOST_AREAS, Progress, TutorCard};
-use app::models::SubskillEntry;
+use app::actions::tutor::{self, MOST_AREAS, MOST_CONCEPTS_PER_SUBSKILL, Progress, TutorCard};
+use app::models::{Elsewhere, SubskillEntry};
 use app::support::names::Name;
 use proptest::prelude::*;
 
@@ -75,6 +75,29 @@ fn a_topic_and_every_subskill_need_a_name() {
 }
 
 #[test]
+fn a_prerequisite_elsewhere_names_its_topic_and_its_subskill() {
+    for (topic, other) in [("", "Moves"), ("Rust", " "), ("Rust", "Moves")] {
+        let mut entry = subskill("Ownership".to_owned());
+        entry.requires_elsewhere = Some(vec![Elsewhere {
+            topic: topic.to_owned(),
+            subskill: other.to_owned(),
+        }]);
+        let progress = Progress {
+            subskills: vec![entry],
+            ..Progress::default()
+        };
+
+        let taken = tutor::checked("Go", progress).is_ok();
+
+        assert_eq!(
+            taken,
+            !topic.trim().is_empty() && !other.trim().is_empty(),
+            "{topic:?} {other:?}"
+        );
+    }
+}
+
+#[test]
 fn a_card_that_cannot_be_saved_refuses_the_progress() {
     let progress = Progress {
         cards: vec![card("  ".to_owned())],
@@ -102,13 +125,18 @@ proptest! {
         (parent, parent_fits) in around(Name::LONGEST),
         (required, required_fits) in around(Name::LONGEST),
         (requires, requires_fit) in around(MOST_REQUIRED),
-        pushed in 0usize..11,
+        (elsewhere_topic, elsewhere_topic_fits) in around(Name::LONGEST),
+        (elsewhere_subskill, elsewhere_subskill_fits) in around(Name::LONGEST),
+        (elsewhere, elsewhere_fits) in around(MOST_REQUIRED),
+        (concepts, concepts_fit) in around(MOST_CONCEPTS_PER_SUBSKILL),
+        pushed in 0usize..15,
     ) {
         // One input at a time sits at its drawn length; the rest stay short.
         let at = |index: usize, length: usize| if pushed == index { length } else { 3 };
         let fits = [
             topic_fits, area_fits, areas_fit, name_fits, concept_fits, notes_fit, subskill_notes_fit, front_fits,
-            parent_fits, required_fits, requires_fit,
+            parent_fits, required_fits, requires_fit, elsewhere_topic_fits, elsewhere_subskill_fits, elsewhere_fits,
+            concepts_fit,
         ];
 
         let mut entry = subskill(text(at(3, name), letter));
@@ -118,6 +146,22 @@ proptest! {
         entry.requires = Some(
             std::iter::once(text(at(9, required), letter))
                 .chain((1..if pushed == 10 { requires } else { 2 }).map(|index| format!("part {index}")))
+                .collect(),
+        );
+        entry.requires_elsewhere = Some(
+            std::iter::once(Elsewhere {
+                topic: text(at(11, elsewhere_topic), letter),
+                subskill: text(at(12, elsewhere_subskill), letter),
+            })
+            .chain((1..if pushed == 13 { elsewhere } else { 2 }).map(|index| Elsewhere {
+                topic: "Other".to_owned(),
+                subskill: format!("part {index}"),
+            }))
+            .collect(),
+        );
+        entry.concepts = Some(
+            (0..if pushed == 14 { concepts } else { 2 })
+                .map(|index| format!("concept {index}"))
                 .collect(),
         );
 

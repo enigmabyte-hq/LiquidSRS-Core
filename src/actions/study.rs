@@ -200,15 +200,6 @@ pub struct Waiting {
     pub new: i64,
 }
 
-/// Each deck's reviews that are due now. A card never studied is new, not due.
-pub async fn due_counts(user: &User) -> laravel::Result<HashMap<u64, i64>> {
-    Ok(waiting_counts(user)
-        .await?
-        .into_iter()
-        .map(|(deck_id, waiting)| (deck_id, waiting.due))
-        .collect())
-}
-
 /// Each deck's due reviews and new cards, for the decks that have either.
 pub async fn waiting_counts(user: &User) -> laravel::Result<HashMap<u64, Waiting>> {
     let user_id = user.id;

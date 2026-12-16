@@ -4,7 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use app::actions::tutor::MOST_SKILL_MAPS;
 use app::models::{Card, SkillMap, Subskill};
+use laravel::db::Json;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use proptest::prelude::*;
@@ -54,6 +57,26 @@ fn parent_of(map: &Value, name: &str) -> Option<String> {
         .iter()
         .find(|subskill| subskill["id"] == parent_id)
         .map(|parent| parent["name"].as_str().unwrap().to_owned())
+}
+
+/// Each entry of the topic's saved map, which a tutor reads back, by name with its parent.
+fn entry_parents(map: &Value) -> Vec<(String, Option<String>)> {
+    let mut entries: Vec<(String, Option<String>)> = map["skill_map"]["subskills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap().to_owned(),
+                entry["parent"]
+                    .as_str()
+                    .filter(|parent| !parent.is_empty())
+                    .map(String::from),
+            )
+        })
+        .collect();
+    entries.sort();
+    entries
 }
 
 fn message(result: &Value) -> &str {
@@ -160,6 +183,14 @@ async fn a_topic_moves_into_a_new_topic_with_everything_it_holds(app: Applicatio
     assert_eq!(kept["AppArmor"], None);
     assert_eq!(kept["Profiles"].as_deref(), Some("AppArmor"));
     assert_eq!(kept["Modes"].as_deref(), Some("Profiles"));
+    assert_eq!(entry_parents(&after).len(), 5, "one entry each: {}", after["skill_map"]);
+    let head = after["skill_map"]["subskills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "AppArmor")
+        .unwrap();
+    assert_eq!(head["notes"], "Knows enforce and complain modes.");
 
     let more = save(
         &app,
@@ -362,6 +393,17 @@ async fn a_branch_moves_to_another_topic_and_both_roll_up_again(app: Application
         subskill(&left, "Tooling")["requires"],
         json!([subskill(&before, "Profiles")["id"]])
     );
+    let tooling = left["skill_map"]["subskills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "Tooling")
+        .unwrap();
+    assert_eq!(
+        tooling["requires"],
+        json!(["Profiles"]),
+        "the saved map keeps what stayed"
+    );
 
     let joined = read(&app, &token, "Linux").await;
     let rules = subskill(&joined, "Rules");
@@ -443,6 +485,94 @@ async fn a_branch_moves_within_its_topic(app: Application) {
     );
     assert_eq!(subskill(&after, "Tooling")["level"], 2, "Tooling rolls up from Rules");
     assert_eq!(subskill(&after, "Profiles")["has_parts"], false);
+    assert_eq!(
+        entry_parents(&after),
+        [
+            ("Modes".to_owned(), None),
+            ("Profiles".to_owned(), None),
+            ("Rules".to_owned(), Some("Tooling".to_owned())),
+            ("Tooling".to_owned(), None),
+        ]
+    );
+}
+
+/// A subskill the saved map has no entry for, as in a map saved by an older release, gets one in
+/// the topic it joins.
+#[laravel::test]
+async fn a_subskill_missing_from_the_saved_map_gets_an_entry_where_it_goes(app: Application) {
+    let (user, token) = learner().await;
+    save(&app, &token, "AppArmor", apparmor()).await;
+    save(&app, &token, "Linux", linux()).await;
+    let mut map = SkillMap::query()
+        .filter(SkillMap::user_id.eq(user.id) & SkillMap::topic.eq("AppArmor"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    let mut entries = map.subskills.0.clone();
+    entries.retain(|entry| entry.name != "Tooling");
+    update!(map {
+        subskills: Json(entries)
+    })
+    .await
+    .unwrap();
+
+    let result = revise(
+        &app,
+        &token,
+        json!([{ "action": "move", "topic": "AppArmor", "subskill": "Tooling", "to_topic": "Linux", "under": "Security" }]),
+    )
+    .await;
+    assert_eq!(result["structuredContent"]["subskills_moved"], 1, "{result}");
+
+    assert_eq!(
+        entry_parents(&read(&app, &token, "Linux").await),
+        [
+            ("Processes".to_owned(), None),
+            ("Security".to_owned(), None),
+            ("Tooling".to_owned(), Some("Security".to_owned())),
+        ]
+    );
+}
+
+/// At the most topics a learner may have, a subskill can't start a topic of its own, but a whole
+/// topic can move to a new name, since it leaves its old one.
+#[laravel::test]
+async fn a_move_to_a_new_topic_counts_toward_the_topic_limit(app: Application) {
+    let (user, token) = learner().await;
+    save(&app, &token, "AppArmor", apparmor()).await;
+    for index in 1..MOST_SKILL_MAPS {
+        create!(SkillMap {
+            user: &user,
+            topic: format!("Topic {index}")
+        })
+        .await
+        .unwrap();
+    }
+
+    let branch = revise(
+        &app,
+        &token,
+        json!([{ "action": "move", "topic": "AppArmor", "subskill": "Tooling", "to_topic": "Tools" }]),
+    )
+    .await;
+    assert!(refused(&branch) && message(&branch).contains("up to 1000"), "{branch}");
+
+    let whole = revise(
+        &app,
+        &token,
+        json!([{ "action": "move", "topic": "AppArmor", "to_topic": "Linux security" }]),
+    )
+    .await;
+    assert_eq!(whole["structuredContent"]["topics_moved"], 1, "{whole}");
+    assert_eq!(
+        SkillMap::query()
+            .filter(SkillMap::user_id.eq(user.id))
+            .count()
+            .await
+            .unwrap(),
+        MOST_SKILL_MAPS
+    );
 }
 
 #[laravel::test]
