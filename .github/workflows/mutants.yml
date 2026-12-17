@@ -1,8 +1,10 @@
 # Mutation testing: changes the code one small piece at a time and expects a test to fail each
 # time, so behaviour can't change without the suite noticing.
 #
-# It is slow (every mutant rebuilds the crate and runs the whole suite), so it is split into eight
-# shards that run side by side, each with its own PostgreSQL, and it doesn't run on every push.
+# It is slow (every mutant rebuilds the crate and runs tests), so it is split into eight shards that
+# run side by side, each with its own PostgreSQL, and it doesn't run on every push. Each mutant runs
+# the tests .cargo/mutants-groups.toml names for its file, and a mutant those miss runs again
+# against the whole suite before it counts as missed.
 # Start it by hand from the Actions tab, on main, before running the Release workflow, which
 # refuses to build a commit without a passing run. The job lives in enigmabyte-hq/.github.
 #
@@ -52,10 +54,11 @@ jobs:
 
     mutants:
         needs: last-release
-        uses: enigmabyte-hq/.github/.github/workflows/rust-crate-mutants.yml@c5f6530f54fdc1f7ac12e8650dce1574b68ba60c # main
+        uses: enigmabyte-hq/.github/.github/workflows/rust-crate-mutants.yml@17dd69306c5c9bc3029aef9841dd45ee9e82b958 # main
         with:
             rust-version: '1.100.1' # keep in step with ci.yml
             databases: '["postgresql"]' # the only database this crate supports
             shards: 8
             since: ${{ needs.last-release.outputs.tag }}
+            test-groups: .cargo/mutants-groups.toml
             timeout-minutes: 360
