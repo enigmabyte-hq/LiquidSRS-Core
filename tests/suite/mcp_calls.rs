@@ -74,6 +74,43 @@ async fn past_the_limit_a_tool_says_how_long_to_wait_and_changes_nothing(app: Ap
     assert_eq!(decks["structuredContent"]["decks"], json!([]));
 }
 
+/// The message counts in words a person reads: "1 call", "2 calls", "1 second", "12 seconds".
+#[laravel::test(app = app_with_calls_by_learner)]
+async fn the_wait_message_says_one_call_or_several(app: Application) {
+    app.freeze_second();
+    let mut seen = Vec::new();
+
+    while seen.len() < 2 {
+        let (user, token) = learner().await;
+        let most = most_calls(user.id);
+        if seen.contains(&(most == 1)) {
+            continue;
+        }
+        seen.push(most == 1);
+
+        for _ in 0..most {
+            assert!(answered(&app, &token).await);
+        }
+        let refused = try_call(&app, &token, "list_decks", json!({})).await;
+        let message = refused["content"][0]["text"].as_str().unwrap();
+        let calls = if most == 1 {
+            "1 call".to_owned()
+        } else {
+            format!("{most} calls")
+        };
+
+        assert!(message.contains(&format!("can make {calls} to LiquidSRS")), "{message}");
+        let wait = message
+            .split("Wait ")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .unwrap();
+        let seconds: u64 = wait.split(' ').next().unwrap().parse().unwrap();
+        let unit = if seconds == 1 { "second" } else { "seconds" };
+        assert_eq!(wait, format!("{seconds} {unit}"), "{message}");
+    }
+}
+
 #[laravel::test(app = app_with_calls_by_learner)]
 async fn only_tool_calls_count_and_only_for_the_learner_who_made_them(app: Application) {
     app.freeze_second();

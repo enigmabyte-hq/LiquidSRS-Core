@@ -1,0 +1,199 @@
+# Which tests each source file's mutants run, so a mutant runs the tests that cover its code
+# instead of the whole suite. Each group's `tests` are cargo test name filters (module paths in
+# tests/suite and in src for the unit tests). A file no group names runs every test.
+#
+# A mutant its group's tests miss runs again against every test before it counts as missed, so a
+# group that is too narrow costs time, never a result. The run's summary lists the mutants that
+# only the whole suite caught: add the tests that caught them here.
+#
+# Used by the mutation workflow; locally, `cargo mutants` without it runs every test.
+test-args = ["--lib", "--test", "suite"]
+
+[[group]]
+name = "tutor"
+files = [
+    "src/actions/tutor.rs",
+    "src/actions/tutor/*.rs",
+    "src/actions/topic_revisions.rs",
+    "src/models/skill_map.rs",
+]
+tests = [
+    "tutor",
+    "topic_",
+    "limits::",
+    "storage_limits::",
+    "storage::",
+    "checked_progress::",
+    "origins::",
+    "refused_calls::",
+    "tool_text::",
+    "mcp::",
+    "mcp_apps::",
+    "nothing_sent::",
+    "oauth::",
+]
+
+[[group]]
+name = "archives and sync"
+files = [
+    "src/actions/archives.rs",
+    "src/actions/sync.rs",
+    "src/actions/transfers.rs",
+    "src/console/archives.rs",
+    "src/console/sync.rs",
+    "src/http/handlers/archives.rs",
+    "src/models/sync.rs",
+]
+tests = [
+    "archive",
+    "sync",
+    "transfers",
+    "storage",
+    "origins::",
+    "oauth::",
+    "nothing_sent::",
+    "compression::",
+    "constraints::",
+]
+
+[[group]]
+name = "cards and decks"
+files = [
+    "src/actions/cards.rs",
+    "src/actions/decks.rs",
+    "src/actions/public_decks.rs",
+    "src/models/card.rs",
+    "src/models/deck.rs",
+    "src/models/public_deck.rs",
+    "src/support/cloze.rs",
+]
+tests = [
+    "cards::",
+    "editing::",
+    "learner_",
+    "constraints::",
+    "library::",
+    "transfers::",
+    "names::",
+    "deck_",
+    "archive",
+    "storage",
+    "limits::",
+    "origins::",
+    "refused_calls::",
+    "checked_progress::",
+    "mcp::",
+    "mcp_apps::",
+    "tool_text::",
+    "compression::",
+    "row_level_security::",
+    "support::cloze::",
+]
+
+[[group]]
+name = "reviews and study"
+files = [
+    "src/actions/reviews.rs",
+    "src/actions/study.rs",
+    "src/support/scheduling.rs",
+]
+tests = [
+    "review",
+    "revisions::",
+    "rounds::",
+    "streaks::",
+    "deck_scope::",
+    "cards::",
+    "checked_progress::",
+    "constraints::",
+    "learner_limits::",
+    "storage_limits::",
+    "limits::",
+    "storage::",
+    "tutor_levels::",
+    "tutor_tree::",
+    "mcp::",
+    "mcp_apps::",
+    "archives::",
+    "sync::",
+    "support::scheduling::",
+]
+
+[[group]]
+name = "deck review"
+files = ["src/actions/deck_review.rs", "src/actions/revisions.rs"]
+tests = [
+    "deck_review::",
+    "revisions::",
+    "agent_discovery::",
+    "tool_text::",
+    "mcp::",
+    "origins::",
+]
+
+[[group]]
+name = "oauth"
+files = [
+    "src/actions/oauth.rs",
+    "src/actions/login_codes.rs",
+    "src/console/login_codes.rs",
+    "src/http/handlers/oauth_*.rs",
+    "src/models/oauth.rs",
+    "src/routes/oauth.rs",
+]
+tests = ["oauth"]
+
+[[group]]
+name = "feedback"
+files = [
+    "src/actions/feedback.rs",
+    "src/config/feedback.rs",
+    "src/models/feedback.rs",
+]
+tests = [
+    "feedback",
+    "constraints::",
+    "nothing_sent::",
+    "storage_limits::",
+    "mcp::",
+]
+
+[[group]]
+name = "origins"
+files = ["src/actions/origins.rs", "src/models/origin.rs"]
+tests = [
+    "origins::",
+    "archives::",
+    "transfers::",
+    "deck_review::",
+    "revisions::",
+    "agent_discovery::",
+    "oauth::",
+]
+
+[[group]]
+name = "storage"
+files = ["src/support/storage.rs"]
+tests = [
+    "storage",
+    "compression::",
+    "archive",
+    "sync",
+    "limits::",
+    "tutor_answers::",
+    "support::storage::",
+]
+
+[[group]]
+name = "study app"
+files = ["src/mcp/study_app.rs"]
+tests = ["mcp_apps::", "mcp::"]
+
+[[group]]
+name = "agent discovery"
+files = [
+    "src/support/agents.rs",
+    "src/http/handlers/agent_discovery.rs",
+    "src/routes/web.rs",
+]
+tests = ["agent_discovery::", "oauth::"]
