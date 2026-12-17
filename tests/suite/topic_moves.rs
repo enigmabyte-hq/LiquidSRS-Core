@@ -485,6 +485,27 @@ async fn a_branch_moves_within_its_topic(app: Application) {
     );
     assert_eq!(subskill(&after, "Tooling")["level"], 2, "Tooling rolls up from Rules");
     assert_eq!(subskill(&after, "Profiles")["has_parts"], false);
+    let saved_level = |name: &str| {
+        after["skill_map"]["subskills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap()["level"]
+            .clone()
+    };
+    assert_eq!(saved_level("Tooling"), 2, "the saved map rolls up too");
+    assert_eq!(
+        Subskill::query()
+            .filter(Subskill::name.eq("Tooling"))
+            .first()
+            .await
+            .unwrap()
+            .unwrap()
+            .level,
+        2,
+        "and so does the stored level"
+    );
     assert_eq!(
         entry_parents(&after),
         [
