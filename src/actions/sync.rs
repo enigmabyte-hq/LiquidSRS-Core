@@ -93,7 +93,7 @@ pub async fn run(user: &User) -> laravel::Result<Option<Synced>> {
     )?;
     let theirs: Archive = answer(&pulled, &link.url)?;
 
-    let here = database_scope::within(Some(user), async || archives::import(user, &theirs).await).await?;
+    let here = database_scope::within(Some(user), async || Box::pin(archives::import(user, &theirs)).await).await?;
     let ours = database_scope::within(Some(user), async || archives::export(user).await).await?;
 
     let pushed = reach(

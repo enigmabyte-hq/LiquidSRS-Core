@@ -50,3 +50,4 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `auth-and-authorization` — Session/request authentication, auth pages, `#[policy]` structs, and permission checks.
 - `queues-and-workflows` — Queued jobs, durable workflows, events, listeners, and scheduled tasks.
 - `testing-laravel-rust-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
+- `upgrading-laravel-rust` — Upgrading `laravel-rust` to a newer release: bumping the crate, applying its bundled upgrade guide, and verifying Clippy and the tests.
