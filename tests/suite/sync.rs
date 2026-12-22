@@ -364,6 +364,29 @@ async fn two_decks_on_two_servers(app: &Application) -> [User; 2] {
     sides
 }
 
+/// A card moved on one server follows on the other, and an archive from before the move doesn't
+/// put it back, whichever of them starts the sync.
+#[laravel::test]
+async fn a_moved_card_stays_where_it_was_moved(app: Application) {
+    for starts in [0, 1] {
+        let sides = two_decks_on_two_servers(&app).await;
+        let moved = cards_of(&sides[0]).await.into_iter().find(|card| card.front == "tres");
+        let spanish = deck_named(&sides[0], "Spanish").await;
+        cards::move_to(&sides[0], moved.unwrap().id, spanish.id).await.unwrap();
+
+        for round in 1..=2 {
+            app.travel(1.minute());
+            sync_from(&sides[starts], &sides[1 - starts]).await;
+
+            for user in &sides {
+                let mut expected = holds("Spanish", &["tres", "uno"]);
+                expected.extend(holds("Extra", &[]));
+                assert_eq!(layout(user).await, expected, "round {round}");
+            }
+        }
+    }
+}
+
 /// Merging two decks on one server keeps their cards on both, with a review and an edit the
 /// other server made before it heard of the merge, whichever of them starts the sync.
 #[laravel::test]
