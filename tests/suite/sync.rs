@@ -1,13 +1,14 @@
 //! Syncing two servers. A model-based test plays random changes on two servers, here two learners,
 //! with syncs in between, and checks that after a last sync both have the same decks, cards and
 //! reviews, that nothing either deleted came back, and that nothing was lost that wasn't deleted.
+//! A card both servers have had is lost only when a learner deletes it, or a deck it is in.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use app::actions::archives::{self, Imported};
 use app::actions::cards::{self, CardEdit, NewCard};
 use app::actions::{decks, reviews, sync};
-use app::models::{Card, CardKind, CardSource, Deck, DeletedRecord, SyncLink, User};
+use app::models::{Card, CardKind, CardSource, Deck, DeletedRecord, Review, SyncLink, User};
 use app::support::names::Name;
 use app::support::scheduling::Grade;
 use laravel::http::client;
@@ -24,6 +25,8 @@ enum Step {
     Delete { side: usize, pick: usize },
     DeleteDeck { side: usize, pick: usize },
     Rename { side: usize, pick: usize },
+    Move { side: usize, pick: usize, into: usize },
+    Merge { side: usize, pick: usize, into: usize },
     Review { side: usize, pick: usize, grade: Grade },
     Sync { from: usize },
 }
@@ -39,6 +42,10 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (side.clone(), pick.clone()).prop_map(|(side, pick)| Step::Delete { side, pick }),
         1 => (side.clone(), pick.clone()).prop_map(|(side, pick)| Step::DeleteDeck { side, pick }),
         1 => (side.clone(), pick.clone()).prop_map(|(side, pick)| Step::Rename { side, pick }),
+        2 => (side.clone(), pick.clone(), pick.clone())
+            .prop_map(|(side, pick, into)| Step::Move { side, pick, into }),
+        2 => (side.clone(), pick.clone(), pick.clone())
+            .prop_map(|(side, pick, into)| Step::Merge { side, pick, into }),
         3 => (side.clone(), pick, grade).prop_map(|(side, pick, grade)| Step::Review { side, pick, grade }),
         2 => side.prop_map(|from| Step::Sync { from }),
     ]
@@ -113,6 +120,35 @@ async fn decks_of(user: &User) -> Vec<Deck> {
         .unwrap()
 }
 
+/// Moves every card of a deck into another and deletes the deck, as merging two decks does.
+async fn merge(user: &User, from: &Deck, into: &Deck) {
+    for card in cards_of(user).await.into_iter().filter(|card| card.deck_id == from.id) {
+        assert!(cards::move_to(user, card.id, into.id).await.unwrap());
+    }
+    assert!(decks::delete(user, from.id).await.unwrap());
+}
+
+async fn uids_of(user: &User) -> BTreeSet<Uuid> {
+    cards_of(user).await.into_iter().map(|card| card.uid).collect()
+}
+
+/// Every review a learner has, with the card it is of.
+async fn reviews_of(user: &User) -> BTreeMap<Uuid, Uuid> {
+    let cards: BTreeMap<u64, Uuid> = cards_of(user)
+        .await
+        .into_iter()
+        .map(|card| (card.id, card.uid))
+        .collect();
+    Review::query()
+        .filter(Review::user_id.eq(user.id))
+        .get()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|review| (review.uid, cards[&review.card_id]))
+        .collect()
+}
+
 #[laravel::test]
 async fn two_servers_that_sync_end_up_the_same(app: Application) {
     let steps = prop::collection::vec(step(), 1..30);
@@ -126,6 +162,9 @@ async fn two_servers_that_sync_end_up_the_same(app: Application) {
             User::factory().create().await.unwrap(),
         ];
         let mut made: BTreeSet<Uuid> = BTreeSet::new();
+        let mut on_both: BTreeSet<Uuid> = BTreeSet::new();
+        let mut removed: BTreeSet<Uuid> = BTreeSet::new();
+        let mut recorded: BTreeMap<Uuid, Uuid> = BTreeMap::new();
         let mut renames = 0u32;
 
         for step in &steps {
@@ -164,11 +203,14 @@ async fn two_servers_that_sync_end_up_the_same(app: Application) {
                     let user = &sides[side];
                     if let Some(card) = picked(cards_of(user).await, pick).await {
                         assert!(cards::delete(user, card.id).await.unwrap());
+                        removed.insert(card.uid);
                     }
                 }
                 Step::DeleteDeck { side, pick } => {
                     let user = &sides[side];
                     if let Some(deck) = picked(decks_of(user).await, pick).await {
+                        let inside = cards_of(user).await.into_iter().filter(|card| card.deck_id == deck.id);
+                        removed.extend(inside.map(|card| card.uid));
                         assert!(decks::delete(user, deck.id).await.unwrap());
                     }
                 }
@@ -180,14 +222,36 @@ async fn two_servers_that_sync_end_up_the_same(app: Application) {
                         decks::update(user, deck.id, &name, None).await.unwrap();
                     }
                 }
+                Step::Move { side, pick, into } => {
+                    let user = &sides[side];
+                    if let (Some(card), Some(deck)) = (
+                        picked(cards_of(user).await, pick).await,
+                        picked(decks_of(user).await, into).await,
+                    ) {
+                        assert!(cards::move_to(user, card.id, deck.id).await.unwrap());
+                    }
+                }
+                Step::Merge { side, pick, into } => {
+                    let user = &sides[side];
+                    if let (Some(from), Some(into)) = (
+                        picked(decks_of(user).await, pick).await,
+                        picked(decks_of(user).await, into).await,
+                    ) && from.id != into.id
+                    {
+                        merge(user, &from, &into).await;
+                    }
+                }
                 Step::Review { side, pick, grade } => {
                     let user = &sides[side];
                     if let Some(card) = picked(cards_of(user).await, pick).await {
                         reviews::record(user, card.id, grade, CardSource::Mcp).await.unwrap();
+                        recorded.extend(reviews_of(user).await);
                     }
                 }
                 Step::Sync { from } => {
                     sync_from(&sides[from], &sides[1 - from]).await;
+                    let there = uids_of(&sides[1]).await;
+                    on_both.extend(uids_of(&sides[0]).await.intersection(&there));
                 }
             }
         }
@@ -215,6 +279,18 @@ async fn two_servers_that_sync_end_up_the_same(app: Application) {
             .filter(|uid| !gone.contains(uid) && !cards.contains(uid))
             .collect();
         assert!(lost.is_empty(), "cards were lost without a delete: {lost:?} {steps:?}");
+        let lost: Vec<&Uuid> = on_both
+            .iter()
+            .filter(|uid| !removed.contains(uid) && !cards.contains(uid))
+            .collect();
+        assert!(lost.is_empty(), "cards nobody deleted were lost: {lost:?} {steps:?}");
+        let kept = reviews_of(&sides[0]).await;
+        let lost: Vec<&Uuid> = recorded
+            .iter()
+            .filter(|(review, card)| cards.contains(card) && !kept.contains_key(review))
+            .map(|(review, _)| review)
+            .collect();
+        assert!(lost.is_empty(), "reviews were lost: {lost:?} {steps:?}");
 
         assert_eq!(
             sync_from(&sides[0], &sides[1]).await,
@@ -239,6 +315,205 @@ async fn decks_of_the_same_name_become_one(app: Application) {
     let uids: Vec<Uuid> = view(&here).await.keys().copied().collect();
     assert_eq!(uids, vec![ours.uid.min(theirs.uid)]);
     assert_eq!(view(&here).await, view(&there).await);
+}
+
+async fn add_card(user: &User, deck: &str, front: &str) -> Card {
+    let deck = decks::find_or_create(user, &Name::new(deck).unwrap()).await.unwrap();
+    let note = NewCard {
+        front: front.to_owned(),
+        back: "answer".to_owned(),
+        ..NewCard::default()
+    };
+    cards::create(&deck, cards::checked(vec![note]).unwrap(), CardSource::Web)
+        .await
+        .unwrap()
+        .remove(0)
+}
+
+async fn deck_named(user: &User, name: &str) -> Deck {
+    Deck::first_where(Deck::user_id.eq(user.id) & Deck::name.eq(name))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// What each deck holds, by name.
+async fn layout(user: &User) -> BTreeMap<String, BTreeSet<String>> {
+    view(user)
+        .await
+        .into_values()
+        .map(|(name, cards)| (name, cards.into_values().map(|(front, _, _)| front).collect()))
+        .collect()
+}
+
+fn holds(deck: &str, fronts: &[&str]) -> BTreeMap<String, BTreeSet<String>> {
+    BTreeMap::from([(deck.to_owned(), fronts.iter().map(|&front| front.to_owned()).collect())])
+}
+
+/// Two servers with the same two decks: "Spanish" holds "uno" and "Extra" holds "tres".
+async fn two_decks_on_two_servers(app: &Application) -> [User; 2] {
+    let sides = [
+        User::factory().create().await.unwrap(),
+        User::factory().create().await.unwrap(),
+    ];
+    add_card(&sides[0], "Spanish", "uno").await;
+    add_card(&sides[0], "Extra", "tres").await;
+    sync_from(&sides[0], &sides[1]).await;
+    app.travel(1.minute());
+
+    sides
+}
+
+/// A card moved on one server follows on the other, and an archive from before the move doesn't
+/// put it back, whichever of them starts the sync.
+#[laravel::test]
+async fn a_moved_card_stays_where_it_was_moved(app: Application) {
+    for starts in [0, 1] {
+        let sides = two_decks_on_two_servers(&app).await;
+        let moved = cards_of(&sides[0]).await.into_iter().find(|card| card.front == "tres");
+        let spanish = deck_named(&sides[0], "Spanish").await;
+        cards::move_to(&sides[0], moved.unwrap().id, spanish.id).await.unwrap();
+
+        for round in 1..=2 {
+            app.travel(1.minute());
+            sync_from(&sides[starts], &sides[1 - starts]).await;
+
+            for user in &sides {
+                let mut expected = holds("Spanish", &["tres", "uno"]);
+                expected.extend(holds("Extra", &[]));
+                assert_eq!(layout(user).await, expected, "round {round}");
+            }
+        }
+    }
+}
+
+/// Merging two decks on one server keeps their cards on both, with a review and an edit the
+/// other server made before it heard of the merge, whichever of them starts the sync.
+#[laravel::test]
+async fn merged_decks_keep_their_cards_on_both_servers(app: Application) {
+    for starts in [0, 1] {
+        let sides = two_decks_on_two_servers(&app).await;
+        let copy = Card::first_where(Card::user_id.eq(sides[1].id) & Card::front.eq("tres"))
+            .await
+            .unwrap()
+            .unwrap();
+        reviews::record(&sides[1], copy.id, Grade::Good, CardSource::Mcp)
+            .await
+            .unwrap();
+        merge(
+            &sides[0],
+            &deck_named(&sides[0], "Extra").await,
+            &deck_named(&sides[0], "Spanish").await,
+        )
+        .await;
+        app.travel(1.minute());
+        let edit = CardEdit {
+            front: "tres".to_owned(),
+            back: "three".to_owned(),
+            html: None,
+        };
+        cards::update(&sides[1], copy.id, &edit).await.unwrap();
+
+        for round in 1..=3 {
+            app.travel(1.minute());
+            sync_from(&sides[starts], &sides[1 - starts]).await;
+
+            for user in &sides {
+                assert_eq!(layout(user).await, holds("Spanish", &["tres", "uno"]), "round {round}");
+                assert_eq!(reviews_of(user).await.len(), 1, "round {round}");
+                let card = Card::first_where(Card::user_id.eq(user.id) & Card::uid.eq(copy.uid))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(card.back, "three", "round {round}");
+            }
+        }
+    }
+}
+
+/// When each server merged the decks into the one the other let go of, the cards stay together
+/// in a deck of their own.
+#[laravel::test]
+async fn decks_merged_opposite_ways_keep_their_cards(app: Application) {
+    let sides = two_decks_on_two_servers(&app).await;
+    for (user, from, into) in [(&sides[0], "Extra", "Spanish"), (&sides[1], "Spanish", "Extra")] {
+        merge(user, &deck_named(user, from).await, &deck_named(user, into).await).await;
+    }
+
+    for _ in 0..2 {
+        app.travel(1.minute());
+        sync_from(&sides[0], &sides[1]).await;
+
+        assert_eq!(layout(&sides[0]).await, holds("Extra", &["tres", "uno"]));
+        assert_eq!(view(&sides[0]).await, view(&sides[1]).await);
+    }
+}
+
+/// Deleting a deck still deletes the cards left in it on both servers, and a card taken out of it
+/// first stays.
+#[laravel::test]
+async fn a_deleted_deck_takes_only_the_cards_left_in_it(app: Application) {
+    let sides = two_decks_on_two_servers(&app).await;
+    add_card(&sides[0], "Extra", "cuatro").await;
+    sync_from(&sides[0], &sides[1]).await;
+    app.travel(1.minute());
+    let tres = Card::first_where(Card::user_id.eq(sides[0].id) & Card::front.eq("tres"))
+        .await
+        .unwrap()
+        .unwrap();
+    cards::move_to(&sides[0], tres.id, deck_named(&sides[0], "Spanish").await.id)
+        .await
+        .unwrap();
+    decks::delete(&sides[0], deck_named(&sides[0], "Extra").await.id)
+        .await
+        .unwrap();
+
+    for _ in 0..2 {
+        app.travel(1.minute());
+        sync_from(&sides[0], &sides[1]).await;
+
+        for user in &sides {
+            assert_eq!(layout(user).await, holds("Spanish", &["tres", "uno"]));
+        }
+    }
+}
+
+/// A server on an earlier version can list a card and remember it as deleted at once. The card
+/// stays, here and in what this server sends.
+#[laravel::test]
+async fn a_card_listed_and_remembered_as_deleted_stays(app: Application) {
+    let sides = two_decks_on_two_servers(&app).await;
+    let tres = Card::first_where(Card::user_id.eq(sides[1].id) & Card::front.eq("tres"))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut earlier = archives::export(&sides[0]).await.unwrap();
+    earlier.deleted.push(tres.uid);
+    archives::import(&sides[1], &earlier).await.unwrap();
+    assert!(uids_of(&sides[1]).await.contains(&tres.uid));
+
+    laravel::model::create!(DeletedRecord {
+        user_id: sides[1].id,
+        uid: tres.uid,
+        deleted_at: laravel::now().timestamp(),
+    })
+    .await
+    .unwrap();
+    assert!(!archives::export(&sides[1]).await.unwrap().deleted.contains(&tres.uid));
+    app.travel(1.minute());
+    let copy = Card::first_where(Card::user_id.eq(sides[0].id) & Card::uid.eq(tres.uid))
+        .await
+        .unwrap()
+        .unwrap();
+    reviews::record(&sides[0], copy.id, Grade::Good, CardSource::Mcp)
+        .await
+        .unwrap();
+    sync_from(&sides[0], &sides[1]).await;
+
+    for user in &sides {
+        assert!(uids_of(user).await.contains(&tres.uid));
+        assert_eq!(reviews_of(user).await.len(), 1);
+    }
 }
 
 /// The later of two edits to a card wins on both servers.

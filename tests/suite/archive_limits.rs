@@ -126,6 +126,44 @@ async fn only_new_decks_count_against_the_deck_limit(app: Application) {
     assert_eq!(Refusal::of(&error).and_then(Refusal::limit), Some(Limit::Decks));
 }
 
+/// A deck both servers deleted counts as a new one when a card needs it back, and the deck that
+/// card leaves makes room for it.
+#[laravel::test]
+async fn a_deck_made_again_counts_against_the_deck_limit(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let id = user.id;
+    let others = MOST_DECKS - 1;
+    let (spanish, extra) = (laravel::str::uuid(), laravel::str::uuid());
+    let kept = card(json!({}));
+    let mut before = archive(vec![json!({ "uid": spanish, "name": "Spanish", "cards": [kept] })]);
+    before.deleted = vec![extra];
+    archives::import(&user, &before).await.unwrap();
+    db::query!(
+        "INSERT INTO decks (user_id, name, created_at, updated_at)
+         SELECT {id}, 'Deck ' || n, now(), now() FROM generate_series(1, {others}) n"
+    )
+    .statement()
+    .await
+    .unwrap();
+
+    let mut merged = archive(vec![
+        json!({ "uid": extra, "name": "Extra", "cards": [kept] }),
+        deck(vec![]),
+    ]);
+    merged.deleted = vec![spanish];
+
+    let error = archives::import(&user, &merged).await.unwrap_err();
+    assert_eq!(Refusal::of(&error).and_then(Refusal::limit), Some(Limit::Decks));
+
+    db::query!("DELETE FROM decks WHERE user_id = {id} AND name = 'Deck 1'")
+        .statement()
+        .await
+        .unwrap();
+    assert_eq!(archives::import(&user, &merged).await.unwrap().decks, 2);
+    assert_eq!(user.decks().count().await.unwrap(), MOST_DECKS);
+}
+
 fn app_with_few_bytes() -> Application {
     app::testing::configure()
         .with_envs([("MOST_CARD_BYTES_PER_LEARNER", "100")])
@@ -280,6 +318,21 @@ async fn a_days_reviews_count_across_archives(app: Application) {
             .reviews,
         5
     );
+}
+
+/// The reviews of a card the learner deleted aren't kept, so they take no room.
+#[laravel::test(app = app_with_a_review_limit)]
+async fn a_deleted_cards_reviews_take_no_room(app: Application) {
+    let _ = &app;
+    let user = User::factory().create().await.unwrap();
+    let today = laravel::now().timestamp();
+    let over_a_day = one_card(reviews(6, today));
+    let mut deleted = archive(vec![]);
+    deleted.deleted = vec![over_a_day.decks[0].cards[0].uid];
+    archives::import(&user, &deleted).await.unwrap();
+
+    let imported = archives::import(&user, &over_a_day).await.unwrap();
+    assert_eq!((imported.cards, imported.reviews), (0, 0));
 }
 
 /// A card keeps up to the most reviews an archive may give one, over any number of archives.

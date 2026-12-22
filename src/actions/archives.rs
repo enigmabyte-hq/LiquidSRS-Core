@@ -146,6 +146,7 @@ pub async fn export(user: &User) -> laravel::Result<Archive> {
         }
     }
 
+    let kept = uids_of(&decks, &cards);
     let origins = origins::archived(user.id).await?;
     let mut cards_of: HashMap<u64, Vec<ArchivedCard>> = HashMap::new();
 
@@ -170,6 +171,7 @@ pub async fn export(user: &User) -> laravel::Result<Archive> {
         .await?
         .into_iter()
         .map(|record| record.uid)
+        .filter(|uid| !kept.contains(uid))
         .collect();
 
     Ok(Archive {
@@ -321,24 +323,39 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
 
     check(archive, now).map_err(refuse)?;
 
-    db::transaction(async |_| {
+    // On the heap, since its state is large for a thread's stack.
+    Box::pin(db::transaction(async |_| {
         counts::hold(user.id).await?;
         storage::check_room(user.id).await?;
 
         let mut imported = Imported::default();
-        let mut gone: HashSet<Uuid> = DeletedRecord::query()
+        let remembered: HashSet<Uuid> = DeletedRecord::query()
             .filter(DeletedRecord::user_id.eq(user.id))
             .get()
             .await?
             .into_iter()
             .map(|record| record.uid)
             .collect();
+        let deleted = deleted_in(archive);
 
-        check_room_for_deleted(user, &gone, &archive.deleted).await?;
-        imported.deleted = delete_listed(user, &archive.deleted).await?;
-        gone.extend(archive.deleted.iter().copied());
+        check_room_for_deleted(user, &remembered, &deleted).await?;
 
-        let decks = Deck::query().filter(Deck::user_id.eq(user.id)).get().await?;
+        let mut decks = Deck::query().filter(Deck::user_id.eq(user.id)).get().await?;
+        let cards = Card::query().filter(Card::user_id.eq(user.id)).get().await?;
+        let kept = uids_of(&decks, &cards);
+        let mut gone: HashSet<Uuid> = remembered.into_iter().filter(|uid| !kept.contains(uid)).collect();
+        let still_listed: HashSet<Uuid> = archive
+            .decks
+            .iter()
+            .flat_map(|deck| &deck.cards)
+            .map(|card| card.uid)
+            .collect();
+        let (count, emptying) = delete_listed(user, &deleted, &still_listed, decks, cards).await?;
+        imported.deleted = count;
+        gone.extend(deleted);
+
+        decks = Deck::query().filter(Deck::user_id.eq(user.id)).get().await?;
+        decks.retain(|deck| !emptying.contains(&deck.id));
         let cards = Card::query().filter(Card::user_id.eq(user.id)).get().await?;
         let reviews = Review::query().filter(Review::user_id.eq(user.id)).get().await?;
 
@@ -347,30 +364,58 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
         let card_by_uid: HashMap<Uuid, &Card> = cards.iter().map(|card| (card.uid, card)).collect();
         let known_reviews: HashSet<Uuid> = reviews.iter().map(|review| review.uid).collect();
 
-        let wanted_decks: Vec<&ArchivedDeck> = archive.decks.iter().filter(|deck| !gone.contains(&deck.uid)).collect();
-        let listed: HashSet<Uuid> = wanted_decks.iter().map(|deck| deck.uid).collect();
+        let is_homeless = |card: &Card| emptying.contains(&card.deck_id);
+        // Each server deleted the deck the other one put these cards in, so they get a new one.
+        let reopened: HashSet<Uuid> = archive
+            .decks
+            .iter()
+            .filter(|deck| gone.contains(&deck.uid))
+            .filter(|deck| {
+                let mut here = deck.cards.iter().filter_map(|card| card_by_uid.get(&card.uid));
+                here.any(|card| is_homeless(card))
+            })
+            .map(|deck| deck.uid)
+            .collect();
+        let wanted_decks: Vec<&ArchivedDeck> = archive
+            .decks
+            .iter()
+            .filter(|deck| !gone.contains(&deck.uid) || reopened.contains(&deck.uid))
+            .collect();
+        let wanted: HashSet<Uuid> = wanted_decks.iter().map(|deck| deck.uid).collect();
         // A deck matches one here of the same name only when the archive doesn't list that one by
         // its own uid: two servers that each made "Spanish" have one deck, but a deck renamed on one
         // server and made again under its old name there stays two.
         let same_name = |deck: &ArchivedDeck| {
             deck_by_name
                 .get(deck.name.trim())
-                .filter(|here| !listed.contains(&here.uid))
+                .filter(|here| !wanted.contains(&here.uid))
                 .copied()
         };
         let new_decks = wanted_decks
             .iter()
-            .filter(|deck| !deck_by_uid.contains_key(&deck.uid) && same_name(deck).is_none())
+            .filter(|deck| {
+                if reopened.contains(&deck.uid) {
+                    !deck_by_name.contains_key(deck.name.trim())
+                } else {
+                    !deck_by_uid.contains_key(&deck.uid) && same_name(deck).is_none()
+                }
+            })
             .count();
         let new_cards: Vec<&ArchivedCard> = wanted_decks
             .iter()
             .flat_map(|deck| &deck.cards)
             .filter(|card| !gone.contains(&card.uid) && !card_by_uid.contains_key(&card.uid))
             .collect();
-        let new_reviews: Vec<(Uuid, &ArchivedReview)> = wanted_decks
+        // A card that is here keeps up with its reviews and edits there, even when they came with a
+        // deck this server no longer has.
+        let new_reviews: Vec<(Uuid, &ArchivedReview)> = archive
+            .decks
             .iter()
-            .flat_map(|deck| &deck.cards)
-            .filter(|card| !gone.contains(&card.uid))
+            .flat_map(|deck| deck.cards.iter().map(move |card| (deck, card)))
+            .filter(|(deck, card)| {
+                !gone.contains(&card.uid) && (wanted.contains(&deck.uid) || card_by_uid.contains_key(&card.uid))
+            })
+            .map(|(_, card)| card)
             .flat_map(|card| card.reviews.iter().map(move |review| (card.uid, review)))
             .filter(|(_, review)| !known_reviews.contains(&review.uid))
             .collect();
@@ -398,6 +443,11 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
             if deck_ids.contains_key(&archived.uid) {
                 continue;
             }
+            let reopens = reopened.contains(&archived.uid);
+            if reopens && let Some(&deck_id) = names.get(archived.name.trim()) {
+                deck_ids.insert(archived.uid, deck_id);
+                continue;
+            }
             let deck_id = match same_name(archived) {
                 Some(deck) => {
                     adopt_uid(deck, archived.uid.min(deck.uid)).await?;
@@ -416,7 +466,7 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
                         user_id: user.id,
                         name: name.as_str(),
                         description: description_of(archived),
-                        uid: archived.uid,
+                        uid: if reopens { laravel::str::uuid7() } else { archived.uid },
                     })
                     .await?;
                     keep_time(Table::Decks, made.id, archived.updated_at).await?;
@@ -430,23 +480,27 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
 
         let mut origin_ids = HashMap::new();
 
-        for archived in wanted_decks {
-            let Some(&deck_id) = deck_ids.get(&archived.uid) else {
-                continue;
-            };
-
+        for archived in &archive.decks {
             for card in &archived.cards {
                 if gone.contains(&card.uid) {
                     continue;
                 }
                 if let Some(existing) = card_by_uid.get(&card.uid) {
-                    if is_later(card.updated_at, existing.updated_at)
-                        && update_card(user, existing, deck_id, card, &mut origin_ids).await?
-                    {
+                    let homeless = is_homeless(existing);
+                    let deck_id = deck_ids.get(&archived.uid).copied().unwrap_or(existing.deck_id);
+                    let updated = is_later(card.updated_at, existing.updated_at)
+                        && update_card(user, existing, deck_id, card, &mut origin_ids).await?;
+                    if homeless && !updated {
+                        rehome(existing, deck_id).await?;
+                    }
+                    if homeless || updated {
                         imported.updated = imported.updated.saturating_add(1);
                     }
                     continue;
                 }
+                let Some(&deck_id) = deck_ids.get(&archived.uid) else {
+                    continue;
+                };
                 imported.cards = imported.cards.saturating_add(1);
                 let origin_id = origin_of(user, card, &mut origin_ids).await?;
 
@@ -502,9 +556,12 @@ pub async fn import(user: &User, archive: &Archive) -> laravel::Result<Imported>
         for card_id in rescheduled {
             reschedule(user, card_id).await?;
         }
+        for deck_id in emptying {
+            crate::actions::decks::delete(user, deck_id).await?;
+        }
 
         Ok(imported)
-    })
+    }))
     .await
 }
 
@@ -673,32 +730,96 @@ async fn origin_of(
     Ok(Some(id))
 }
 
+fn uids_of(decks: &[Deck], cards: &[Card]) -> HashSet<Uuid> {
+    let decks = decks.iter().map(|deck| deck.uid);
+
+    decks.chain(cards.iter().map(|card| card.uid)).collect()
+}
+
+/// What the archive says was deleted. One from an earlier version can list a card and say it was
+/// deleted at once, and what the archive still lists wasn't.
+fn deleted_in(archive: &Archive) -> Vec<Uuid> {
+    let listed: HashSet<Uuid> = archive
+        .decks
+        .iter()
+        .flat_map(|deck| std::iter::once(deck.uid).chain(deck.cards.iter().map(|card| card.uid)))
+        .collect();
+
+    archive
+        .deleted
+        .iter()
+        .filter(|uid| !listed.contains(uid))
+        .copied()
+        .collect()
+}
+
 /// Deletes the learner's decks and cards with these uids, and remembers each uid. Says how many
-/// decks and cards there were.
-async fn delete_listed(user: &User, uids: &[Uuid]) -> laravel::Result<usize> {
+/// decks and cards there were, and which of the decks still hold a card in `still_listed`: the
+/// other server took it out before it deleted the deck. The import finds those cards their new
+/// deck and then deletes the old one.
+async fn delete_listed(
+    user: &User,
+    uids: &[Uuid],
+    still_listed: &HashSet<Uuid>,
+    decks: Vec<Deck>,
+    cards: Vec<Card>,
+) -> laravel::Result<(usize, HashSet<u64>)> {
+    let mut emptying = HashSet::new();
+    let mut deleted = 0usize;
+
     if uids.is_empty() {
-        return Ok(0);
+        return Ok((deleted, emptying));
     }
 
     let listed: HashSet<Uuid> = uids.iter().copied().collect();
-    let mut deleted = 0usize;
+    let mut cards_in: HashMap<u64, Vec<Card>> = HashMap::new();
+    let mut going = Vec::new();
 
-    for deck in Deck::query().filter(Deck::user_id.eq(user.id)).get().await? {
-        if listed.contains(&deck.uid) {
-            deleted = deleted.saturating_add(1);
-            crate::actions::decks::delete(user, deck.id).await?;
-        }
+    for card in cards {
+        cards_in.entry(card.deck_id).or_default().push(card);
     }
-    for card in Card::query().filter(Card::user_id.eq(user.id)).get().await? {
-        if listed.contains(&card.uid) {
-            deleted = deleted.saturating_add(1);
-            cards::delete(user, card.id).await?;
+    for mut deck in decks.into_iter().filter(|deck| listed.contains(&deck.uid)) {
+        deleted = deleted.saturating_add(1);
+        let (moved, left): (Vec<Card>, Vec<Card>) = cards_in
+            .remove(&deck.id)
+            .unwrap_or_default()
+            .into_iter()
+            .partition(|card| still_listed.contains(&card.uid));
+
+        if moved.is_empty() {
+            crate::actions::decks::delete(user, deck.id).await?;
+            continue;
         }
+        going.extend(left);
+        // Another deck may take its name before it is deleted.
+        let aside = deck.uid.to_string();
+        update!(deck { name: aside }).await?;
+        emptying.insert(deck.id);
+    }
+    going.extend(
+        cards_in
+            .into_values()
+            .flatten()
+            .filter(|card| listed.contains(&card.uid)),
+    );
+
+    for card in going {
+        deleted = deleted.saturating_add(1);
+        cards::delete(user, card.id).await?;
     }
 
     remember_deleted(user.id, uids).await?;
 
-    Ok(deleted)
+    Ok((deleted, emptying))
+}
+
+/// Puts a card in another deck without dating the change, so that the later edit still wins.
+async fn rehome(card: &Card, deck_id: u64) -> laravel::Result<()> {
+    let mut card = card.clone();
+    let updated_at = card.updated_at;
+    update!(card { deck_id: deck_id }).await?;
+
+    keep_time(Table::Cards, card.id, Some(updated_at)).await
 }
 
 /// Remembers that the learner deleted these decks or cards.
