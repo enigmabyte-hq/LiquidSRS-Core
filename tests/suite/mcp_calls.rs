@@ -8,6 +8,7 @@ use app::support::limits::LearnerLimits;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use proptest::prelude::*;
+use serde_json::Value;
 
 use crate::common::{learner, samples, try_call};
 
@@ -210,4 +211,43 @@ async fn requests_without_a_known_token_stop_at_120_a_minute_and_hold_no_learner
         .await
         .assert_status(429);
     assert!(answered(&app, &token).await);
+}
+
+/// The study card tries a grade again unless the server marks the answer as a refusal, so only a
+/// call that would be refused again carries the mark.
+#[laravel::test(app = app_with_two_reviews_a_day)]
+async fn a_refusal_is_marked_and_a_wait_is_not(app: Application) {
+    app.freeze_second();
+    let (_, token) = learner().await;
+    let cards: Vec<Value> = (0..3)
+        .map(|n| json!({ "front": format!("front {n}"), "back": "back" }))
+        .collect();
+    let made = try_call(
+        &app,
+        &token,
+        "create_cards",
+        json!({ "deck": "Biology", "cards": cards }),
+    )
+    .await;
+    let mut answers = Vec::new();
+    for id in made["structuredContent"]["card_ids"].as_array().unwrap() {
+        let review = json!({ "reviews": [{ "card_id": id, "grade": "good" }] });
+        answers.push(try_call(&app, &token, "record_reviews", review).await);
+    }
+    let waiting = try_call(&app, &token, "list_decks", json!({})).await;
+
+    let marked = |answer: &Value| (answer["isError"] == true, answer["_meta"]["liquidsrs/refused"] == true);
+    let answers: Vec<_> = answers.iter().map(marked).collect();
+    assert_eq!(answers, [(false, false), (false, false), (true, true)]);
+    assert_eq!(marked(&waiting), (true, false));
+}
+
+fn app_with_two_reviews_a_day() -> Application {
+    app::testing::configure()
+        .with_config(|config, _| {
+            let limits = config.section_mut::<Limits>();
+            limits.most_reviews_per_day = NonZeroU64::new(2);
+            limits.most_mcp_calls_per_minute = NonZeroU64::new(4);
+        })
+        .create()
 }

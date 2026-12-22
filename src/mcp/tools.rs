@@ -308,15 +308,20 @@ impl From<laravel::Error> for ToolError {
 
 impl IntoCallToolResult for ToolError {
     fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
-        let message = match self {
-            Self::Invalid(message) => message,
+        Ok(match self {
+            Self::Invalid(message) => {
+                let mut refused = CallToolResult::error(vec![ContentBlock::text(message)]);
+                refused.meta = Some(study_app::refused_meta());
+
+                refused.into()
+            }
             Self::Internal(error) => {
                 tracing::error!(error = ?error, "an MCP tool failed");
-                "LiquidSRS could not complete this request. Try again shortly.".to_owned()
-            }
-        };
+                let message = "LiquidSRS could not complete this request. Try again shortly.";
 
-        Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into())
+                CallToolResult::error(vec![ContentBlock::text(message)]).into()
+            }
+        })
     }
 }
 

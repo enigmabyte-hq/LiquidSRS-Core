@@ -40,6 +40,12 @@ pub fn tool_meta() -> MetaObject {
     meta(json!({ "ui": { "resourceUri": uri() } }))
 }
 
+/// Tells the study view that sending the same call again would be refused again. An answer without
+/// it, such as one that asks to wait, is worth another try.
+pub fn refused_meta() -> MetaObject {
+    meta(json!({ "liquidsrs/refused": true }))
+}
+
 pub fn resource() -> Resource {
     Resource::new(uri(), "study")
         .with_title("LiquidSRS study")
