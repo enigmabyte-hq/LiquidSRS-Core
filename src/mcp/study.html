@@ -388,7 +388,9 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                 const result = await this.request("tools/call", { name, arguments: args || {} });
                 if (result && result.isError) {
                     const text = (result.content || []).map((block) => block.text || "").join(" ").trim();
-                    throw new Error(text || "LiquidSRS could not complete this request.");
+                    const error = new Error(text || "LiquidSRS could not complete this request.");
+                    error.refused = Boolean(result._meta && result._meta["liquidsrs/refused"]);
+                    throw error;
                 }
                 return (result && result.structuredContent) || {};
             },
@@ -545,29 +547,42 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
     // ---- Flashcards -----------------------------------------------------------------------
 
     // Grades save one at a time, in order. A failed save stays queued and retries with the same
-    // request id, so the server records it once.
+    // request id, so the server records it once. One the server refuses is given up, so that it
+    // doesn't hold up the rest, and the learner and the assistant are told it wasn't saved.
     const saves = { queue: [], busy: false, failed: false };
     const flush = async () => {
         if (saves.busy || saves.queue.length === 0) return;
         saves.busy = true;
-        const review = saves.queue[0];
+        const { review, round } = saves.queue[0];
         try {
-            await host.callTool("record_reviews", { reviews: [review] });
+            const result = await host.callTool("record_reviews", { reviews: [review] });
             saves.queue.shift();
             saves.failed = false;
+            const unknown = Array.isArray(result.unknown_card_ids) && result.unknown_card_ids.includes(review.card_id);
+            if (unknown) round.unsaved.push({ ...review, why: "This card was deleted." });
+            else round.saved += 1;
         } catch (error) {
-            saves.failed = true;
-            await new Promise((resolve) => setTimeout(resolve, 2500));
+            if (error.refused) {
+                saves.queue.shift();
+                saves.failed = false;
+                round.unsaved.push({ ...review, why: error.message });
+            } else {
+                saves.failed = true;
+                await new Promise((resolve) => setTimeout(resolve, 2500));
+            }
         }
         saves.busy = false;
         updateStatus();
+        if (round === session && !saves.failed) tellModel();
         flush();
     };
+    const reasons = (round) => [...new Set(round.unsaved.map((review) => review.why))].join(" ");
     let statusNode = null;
     const updateStatus = () => {
         if (!statusNode) return;
         if (saves.failed) statusNode.replaceChildren(icon(ICONS.alert), "Couldn't save yet, retrying…");
         else if (saves.queue.length > 0) statusNode.replaceChildren("Saving…");
+        else if (session && session.unsaved.length > 0) statusNode.replaceChildren(icon(ICONS.alert), `${plural(session.unsaved.length, "grade")} not saved. ${reasons(session)}`);
         else if (session && session.graded.length > 0) statusNode.replaceChildren(icon(ICONS.check), "Saved to your schedule");
         else statusNode.replaceChildren(el("span", { class: "hint" }, [el("kbd", { text: "Space" }), " to reveal, ", el("kbd", { text: "1–4" }), " to grade"]));
     };
@@ -576,7 +591,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
     let interacted = false;
     const startSession = (data) => {
         const cards = Array.isArray(data.cards) ? data.cards : [];
-        session = { cards, deck: (toolInput && toolInput.deck) || label || null, index: 0, revealed: false, graded: [], moreWaiting: data.more_waiting === true, back };
+        session = { cards, deck: (toolInput && toolInput.deck) || label || null, index: 0, revealed: false, graded: [], saved: 0, unsaved: [], moreWaiting: data.more_waiting === true, back };
         if (cards.length === 0) return nothingDue();
         showCard();
     };
@@ -659,7 +674,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
     const gradeCard = (number) => {
         if (!session || !session.revealed) return;
         const card = session.cards[session.index];
-        saves.queue.push({ card_id: card.id, grade: GRADES[number - 1].key, request_id: uuid() });
+        saves.queue.push({ review: { card_id: card.id, grade: GRADES[number - 1].key, request_id: uuid() }, round: session });
         interacted = true;
         flush();
         session.graded.push(number);
@@ -678,6 +693,14 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             el("span", { class: i < graded.length ? GRADES[graded[i] - 1].key : (i === index ? "now" : "") })));
     };
     const tally = () => GRADES.map((grade) => ({ ...grade, count: session.graded.filter((g) => g === grade.number).length }));
+    const savedSoFar = () => {
+        const { graded, saved, unsaved } = session;
+        const waiting = graded.length - saved - unsaved.length;
+        if (saved === graded.length) return "The card already saved these grades with record_reviews, so don't record them again or re-quiz these cards.";
+        return `The card has saved ${saved} of these grades with record_reviews, so don't record those again.` +
+            (waiting > 0 ? ` It is still saving ${waiting}.` : "") +
+            (unsaved.length > 0 ? ` ${unsaved.length} could not be saved: ${unsaved.map((review) => `card ${review.card_id} ${review.grade}`).join(", ")}. The reason: ${reasons(session)} Tell the learner.` : "");
+    };
     const tellModel = () => {
         const parts = tally().filter((g) => g.count > 0).map((g) => `${g.text.toLowerCase()} ${g.count}`).join(", ");
         const finished = session.index >= session.cards.length;
@@ -685,7 +708,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             .filter((card, i) => session.graded[i] === 4 && card.subskill_id && card.level >= 3)
             .map((card) => `card ${card.id} (subskill_id ${card.subskill_id}, level ${card.level})`);
         const text = `${finished ? "The learner finished" : "The learner is partway through"} a LiquidSRS review on the card: ` +
-            `graded ${session.graded.length} of ${session.cards.length} (${parts}). The card already saved these grades with record_reviews, so don't record them again or re-quiz these cards.` +
+            `graded ${session.graded.length} of ${session.cards.length} (${parts}). ${savedSoFar()}` +
             (easyOnHard.length ? ` They graded Easy on harder tutor cards: ${easyOnHard.join(", ")}. If tutoring that topic, consider checking whether the subskill's level should rise.` : "");
         host.request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
     };
