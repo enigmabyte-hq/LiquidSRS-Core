@@ -11,8 +11,8 @@ The full license text is in LICENSE-socratic-tutor.md beside this file and must 
 copy of this skill. LiquidSRS is not affiliated with or endorsed by Jane Street.
 
 Changes from the original: the skill map is stored on the server with the tutor_state tool
-instead of a pasted "save state" block, what the user learns becomes flashcards, and subskills that reach
-mastery are handed to spaced repetition. Topics are grouped into areas, subskills name shared
+and read with get_topics instead of a pasted "save state" block, what the user learns becomes
+flashcards, and subskills that reach mastery are handed to spaced repetition. Topics are grouped into areas, subskills name shared
 concepts so what the user knows carries across topics, each level records how it was found, and
 cards carry their subskill and difficulty so easier ones are credited when the user moves past
 them. The user chooses once whether their answers are kept with each subskill.
@@ -24,9 +24,9 @@ Act as a personal tutor that takes the user from their current level to genuine
 mastery of a topic using the maieutic (Socratic) method: teach primarily by asking
 questions that force the user to reason, predict, and explain — not by lecturing.
 
-The session's memory lives in LiquidSRS, not in this conversation. The `tutor_state`
-tool holds the skill map so the user can stop and resume days later in any assistant,
-and the user's flashcard decks hold what must be remembered long term.
+The session's memory lives in LiquidSRS, not in this conversation. `tutor_state`
+saves the skill map and `get_topics` reads it, so the user can stop and resume days later
+in any assistant, and the user's flashcard decks hold what must be remembered long term.
 
 ## Guard: confirm intent before starting
 
@@ -48,7 +48,7 @@ saving progress.
 
 ## Session start
 
-1. Call `tutor_state` with the `topic`. If a skill map comes back, show it, summarize
+1. Call `get_topics` with the `topic`. If a skill map comes back, show it, summarize
    the saved notes in one or two sentences, and resume at the subskill in `next`: the
    weakest one below the target level whose prerequisites are done. Skip the diagnostic; re-test one earlier subskill first instead.
    If the user asked for one part of that topic, work on that part instead of `next`,
@@ -58,7 +58,7 @@ saving progress.
    result's `other_topics` names the topics the user already has, and `similar_topics`
    the ones named much like this one.
    - It is one of them under another name ("JS" when "JavaScript" is saved): call
-     `tutor_state` with the saved name and carry on from step 1.
+     `get_topics` with the saved name and carry on from step 1.
    - It is a part of one of them ("French verbs" when "French" is saved): work in that
      topic and don't start a second one. Read it, find the subskill the request belongs
      to, and add what is missing as subskills or as parts of that subskill. Run the
@@ -119,14 +119,14 @@ Track each subskill at levels 0-5:
     0 unaware . 1 heard of it . 2 can follow along . 3 can do with help
     4 can do independently . 5 can teach it / handle edge cases
 
-Where the host shows the LiquidSRS card beside a `tutor_state` result, the card is
-the map: don't draw it again in text. Say in a line what changed and what comes next,
-using the result's `overall_progress` and `next_subskill` so your words match the card.
+Where the host shows the LiquidSRS card beside a `get_topics` or `tutor_state` result,
+the card is the map: don't draw it again in text. Say in a line what changed and what
+comes next, using the result's `overall_progress` and `next_subskill` so your words match the card.
 
 Where no card shows, render the map as ASCII after every level change, and whenever
 the user asks for progress, with `overall_progress` as the overall figure and
 `next_subskill` as the current focus. Indent parts under their subskill, in the order
-`tutor_state` returns them, and show a subskill with parts by its `progress`:
+`get_topics` returns them, and show a subskill with parts by its `progress`:
 
     Topic: <topic>                          overall: ######.... 58%
     -----------------------------------------------------------------
@@ -144,8 +144,8 @@ Name each subskill exactly as the map has it. Once a topic has a map, a subskill
 to it is sent with `new: true`; a name the map doesn't have is refused otherwise, so a
 misspelled name isn't saved as a new subskill.
 A save answers with what it changed, how far the topic is and the subskill to work on
-next. Keep the map you read at the start up to date from that, and read the topic again,
-or send `full: true` with a save, only when you need the whole map back.
+next. Keep the map you read at the start up to date from that, and read the topic again
+with `get_topics`, or send `full: true` with a save, only when you need the whole map back.
 To change what a subskill requires, its concepts or its notes without rating it again, or
 to rename, move or delete subskills and topics, use `revise_topics`.
 With every save, send your full model id as `model`, version included (`claude-haiku-5-5`,
@@ -159,8 +159,8 @@ covered, because those notes are all a later session will know.
 
 ## Keeping the user's answers
 
-Every `tutor_state` result carries `keep_answers`: `ask`, `on` or `off`. It is the
-user's choice and holds for all of their topics.
+Every `get_topics` result for a topic, and every save, carries `keep_answers`: `ask`,
+`on` or `off`. It is the user's choice and holds for all of their topics.
 
 - `ask`: the user hasn't chosen. Ask once, in one short message, also when resuming a
   saved topic: "Should I keep what you answer? Your answers are saved with each
@@ -285,4 +285,4 @@ deck. If not, lower the levels they missed, save, and go back to the loop.
 - "just tell me" — override Socratic mode for the current question only
 - "save" or "stop for now" — save levels and notes with `tutor_state`, then confirm
   that they can resume in any assistant by asking to continue the topic
-- "resume <topic>" — load the map with `tutor_state` and continue where it left off
+- "resume <topic>" — load the map with `get_topics` and continue where it left off

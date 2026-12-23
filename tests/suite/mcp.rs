@@ -51,7 +51,7 @@ async fn requests_without_a_valid_token_are_rejected(app: Application) {
 }
 
 #[laravel::test]
-async fn the_server_initializes_and_lists_its_eleven_tools(app: Application) -> laravel::Result<()> {
+async fn the_server_initializes_and_lists_its_tools(app: Application) -> laravel::Result<()> {
     let (_, token) = learner().await?;
 
     let initialized = rpc(
@@ -98,6 +98,7 @@ async fn the_server_initializes_and_lists_its_eleven_tools(app: Application) -> 
         [
             "create_cards",
             "get_due_cards",
+            "get_topics",
             "list_decks",
             "record_reviews",
             "review_decks",
@@ -142,6 +143,7 @@ async fn every_tool_has_a_title_and_says_whether_it_writes_or_overwrites(app: Ap
             // name, read-only, destructive, open world
             ("create_cards", false, false, false),
             ("get_due_cards", true, false, false),
+            ("get_topics", true, false, false),
             ("list_decks", true, false, false),
             ("record_reviews", false, true, false),
             ("review_decks", true, false, false),
@@ -153,6 +155,72 @@ async fn every_tool_has_a_title_and_says_whether_it_writes_or_overwrites(app: Ap
             ("tutor_state", false, true, false),
         ]
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn get_topics_reads_topics_and_saves_nothing(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+    call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({
+            "topic": "Rust",
+            "areas": ["Programming"],
+            "subskills": [{ "name": "Ownership", "level": 2 }, { "name": "Moves", "level": 1, "parent": "Ownership" }],
+        }),
+    )
+    .await;
+
+    let listed = call(&app, &token, "get_topics", json!({})).await;
+    assert_eq!(listed["topics"][0]["topic"], "Rust");
+    assert_eq!(call(&app, &token, "get_topics", json!({ "topic": " " })).await, listed);
+
+    let map = call(&app, &token, "get_topics", json!({ "topic": "Rust" })).await;
+    assert_eq!(map["subskills"].as_array().unwrap().len(), 2);
+    assert!(map["related"].is_object());
+
+    let brief = call(&app, &token, "get_topics", json!({ "topic": "Rust", "brief": true })).await;
+    assert_eq!(brief["subskills"].as_array().unwrap().len(), 2);
+    assert!(brief.get("related").is_none());
+
+    let unknown = call(&app, &token, "get_topics", json!({ "topic": "Go" })).await;
+    assert!(unknown["skill_map"].is_null());
+    assert_eq!(unknown["other_topics"], json!(["Rust"]));
+
+    let sent = json!({ "topic": "Rust", "notes": "New", "subskills": [{ "name": "Moves", "level": 5 }] });
+    assert_eq!(call(&app, &token, "get_topics", sent).await, map);
+    assert_eq!(call(&app, &token, "get_topics", json!({ "topic": "Rust" })).await, map);
+    assert_eq!(call(&app, &token, "get_topics", json!({})).await, listed);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn assistants_set_up_before_get_topics_still_read_with_tutor_state(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+    call(
+        &app,
+        &token,
+        "tutor_state",
+        json!({ "topic": "Rust", "subskills": [{ "name": "Ownership", "level": 2 }] }),
+    )
+    .await;
+
+    for arguments in [
+        json!({}),
+        json!({ "topic": "Rust" }),
+        json!({ "topic": "Rust", "brief": true }),
+        json!({ "topic": "Go" }),
+    ] {
+        assert_eq!(
+            call(&app, &token, "tutor_state", arguments.clone()).await,
+            call(&app, &token, "get_topics", arguments.clone()).await,
+            "{arguments}"
+        );
+    }
 
     Ok(())
 }

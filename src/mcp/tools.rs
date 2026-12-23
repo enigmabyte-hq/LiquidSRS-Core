@@ -37,8 +37,9 @@ const INSTRUCTIONS: &str = "LiquidSRS is the user's spaced-repetition study app:
 and brings it back in reviews before they forget it. It applies when the user asks to learn, be taught or be \
 tutored in a subject, at any depth, a short overview included, and when they want to review, be quizzed on or \
 keep cards. A question asked in passing for an answer they need now is not a request to learn. A subject they \
-learn is a topic in tutor_state: a skill map of its subskills, and the cards made from what was covered, saved \
-on those subskills. create_cards saves cards to a deck outside any topic, such as a list the user supplies. \
+learn is a topic: a skill map of its subskills, and the cards made from what was covered, saved on those \
+subskills. get_topics reads topics and tutor_state saves to them. create_cards saves cards to a deck outside \
+any topic, such as a list the user supplies. \
 get_due_cards returns the cards due now, and record_reviews reschedules them by the grades the user earned. \
 Cards and skill maps record the `model` that made them.";
 
@@ -50,7 +51,7 @@ const NO_SKILL_MAP: &str = "This topic has no skill map yet.";
 const START_NOW: &str = "The learner's request to learn it is their go-ahead to start one.";
 
 const SAME_SUBJECT: &str = "A subject that is one of them under another name, or a part of one, belongs in \
-that topic rather than a new one: tutor_state with that topic's saved name reads it, and what is missing goes \
+that topic rather than a new one: get_topics with that topic's saved name reads it, and what is missing goes \
 in as subskills, or as parts of the subskill it belongs to. A subject of its own starts here, and the \
 learner's request to learn it is their go-ahead.";
 
@@ -368,7 +369,7 @@ struct GetDueCards {
     /// How many new cards the learner wants. What's left of their daily allowance when left out.
     #[serde(default)]
     new_cards: Option<u64>,
-    /// Only cards for this tutor subskill, from tutor_state.
+    /// Only cards for this tutor subskill, from get_topics.
     #[serde(default)]
     subskill_id: Option<u64>,
 }
@@ -461,17 +462,28 @@ struct RevisedWithMaps {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct GetTopics {
+    /// The topic to read, by name. A list of every topic when left out.
+    #[serde(default)]
+    topic: Option<String>,
+    /// Return each subskill's name, level, parent and prerequisites only.
+    #[serde(default)]
+    brief: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct TutorState {
     #[serde(default)]
     topic: Option<String>,
     #[serde(default)]
     #[schemars(description = MODEL)]
     model: Option<String>,
-    /// With a save, return the whole map as a read does, instead of only what changed.
+    /// Return the whole map, as get_topics does, instead of only what changed.
     #[serde(default)]
     full: bool,
-    /// With a read, return each subskill's name, level and links only.
+    // Assistants set up before get_topics read topics with this tool.
     #[serde(default)]
+    #[schemars(skip)]
     brief: bool,
     #[serde(flatten)]
     progress: Progress,
@@ -775,10 +787,28 @@ impl Server {
     }
 
     #[tool(
-        title = "Read or save tutoring progress",
-        description = "Keeps a subject the learner is learning as a topic: its skill map of subskills with levels 0-5, how each level was found and its history, and the cards made while learning it, saved to the topic's deck on its subskills. A request to learn or be taught a subject, a short overview included, is the learner's go-ahead to keep it here. Hosts with MCP Apps show the map in a card beside the result, with `overall_progress`, each subskill's level and `next_subskill`. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from; with `brief: true` it returns each subskill's name, level, parent and prerequisites only. For a topic with no map yet it returns the learner's other topics and a `next_step`: a subject that is one of them under another name, or a part of one, belongs in that topic. `areas` is sent when starting a topic, `subskills` saves levels (a subskill the map doesn't have yet is sent with `new: true`, and any other name the map doesn't have is refused; with `concept`, or `concepts` for a subskill that builds on several general ideas, and `source`), `parent` makes a subskill a part of another (up to 4 levels; a subskill with parts has the average level of its parts, rounded down, and is below 4 until every part is there), `requires` names subskills of the topic to learn first, and `requires_elsewhere` names subskills of other topics. `cards` saves flashcards on the topic's subskills, each with its `subskill` and `level`: the main points of an overview the learner asked for, each idea they settled in the session (a miss they resolved, or new material they then answered right), and each newly mastered subskill. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: `ask` means they haven't chosen, and their choice goes in `keep_answers`; `on` means each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) are kept with its level and read back per subskill; `off` means none are kept. Sending `keep_answers: false` also removes the answers kept so far. A save returns what it changed, how far the topic is and the next subskill, and with `full: true` the whole map as a read gives it. Every save records `model`, the full id of the model making it.",
+        title = "Read learning topics",
+        description = "Reads the subjects the learner is learning, each kept as a topic: a skill map of subskills with levels 0-5, such as to pick one up where they left off or to see what they already know before a new subject. With no arguments it lists every topic with its areas. With a `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from; with `brief: true` it returns each subskill's name, level, parent and prerequisites only. For a topic with no map yet it returns the learner's other topics and a `next_step`: a subject that is one of them under another name, or a part of one, belongs in that topic. Hosts with MCP Apps show the map in a card beside the result, with `overall_progress`, each subskill's level and `next_subskill`. `keep_answers` in the result is the learner's choice about keeping what they answer, and `ask` means they haven't chosen. It changes nothing.",
         annotations(
-            title = "Read or save tutoring progress",
+            title = "Read learning topics",
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        ),
+        meta = study_app::tool_meta()
+    )]
+    async fn get_topics(&self, Parameters(input): Parameters<GetTopics>) -> ToolResult {
+        match named(input.topic.as_deref()) {
+            Some(topic) => self.saved_topic(topic, input.brief).await,
+            None => self.topics().await,
+        }
+    }
+
+    #[tool(
+        title = "Save tutoring progress",
+        description = "Saves a subject the learner is learning as a topic: its skill map of subskills with levels 0-5, how each level was found and its history, and the cards made while learning it, saved to the topic's deck on its subskills. A request to learn or be taught a subject, a short overview included, is the learner's go-ahead to keep it here. Hosts with MCP Apps show the map in a card beside the result, with `overall_progress`, each subskill's level and `next_subskill`. `areas` is sent when starting a topic, `subskills` saves levels (a subskill the map doesn't have yet is sent with `new: true`, and any other name the map doesn't have is refused; with `concept`, or `concepts` for a subskill that builds on several general ideas, and `source`), `parent` makes a subskill a part of another (up to 4 levels; a subskill with parts has the average level of its parts, rounded down, and is below 4 until every part is there), `requires` names subskills of the topic to learn first, and `requires_elsewhere` names subskills of other topics. `cards` saves flashcards on the topic's subskills, each with its `subskill` and `level`: the main points of an overview the learner asked for, each idea they settled in the session (a miss they resolved, or new material they then answered right), and each newly mastered subskill. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: `ask` means they haven't chosen, and their choice goes in `keep_answers`; `on` means each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) are kept with its level and read back per subskill; `off` means none are kept. Sending `keep_answers: false` also removes the answers kept so far. A save returns what it changed, how far the topic is and the next subskill, and with `full: true` the whole map. With nothing to save, it returns the topic as it is. Every save records `model`, the full id of the model making it.",
+        annotations(
+            title = "Save tutoring progress",
             read_only_hint = false,
             destructive_hint = true,
             open_world_hint = false
@@ -786,13 +816,8 @@ impl Server {
         meta = study_app::tool_meta()
     )]
     async fn tutor_state(&self, Parameters(input): Parameters<TutorState>) -> ToolResult {
-        let Some(topic) = input.topic.as_deref().map(str::trim).filter(|topic| !topic.is_empty()) else {
-            let skill_maps = tutor::latest(&self.user).await?;
-
-            return output(json!({
-                "skill_maps": skill_maps,
-                "topics": tutor::topics(&self.user).await?,
-            }));
+        let Some(topic) = named(input.topic.as_deref()) else {
+            return self.topics().await;
         };
 
         let progress = input.progress;
@@ -804,43 +829,7 @@ impl Server {
             && progress.keep_answers.is_none();
 
         if is_read {
-            let Some(skill_map) = tutor::find(&self.user, topic).await? else {
-                let related = tutor::related(&self.user, &[], None).await?;
-                let others = tutor::other_topics(&self.user, topic).await?;
-
-                return output(json!({
-                    "topic": topic,
-                    "skill_map": null,
-                    "subskills": [],
-                    "next_step": start_of(&others, &related),
-                    "similar_topics": others.similar,
-                    "other_topics": others.names,
-                    "related": related,
-                    "keep_answers": tutor::answer_keeping(&self.user).await?,
-                }));
-            };
-            let overview = tutor::overview(&self.user, &skill_map).await?;
-
-            if input.brief {
-                return skill_map_output(json!({
-                    "skill_map": tutor::TopicBrief::of(&skill_map),
-                    "subskills": overview.subskills.iter().map(tutor::SubskillView::outline).collect::<Vec<_>>(),
-                    "next": overview.next,
-                    "next_subskill": overview.next_subskill,
-                    "overall_progress": overview.overall_progress,
-                    "keep_answers": overview.keep_answers,
-                }));
-            }
-
-            return skill_map_output(json!({
-                "skill_map": skill_map,
-                "subskills": overview.subskills,
-                "related": overview.related,
-                "next": overview.next,
-                "next_subskill": overview.next_subskill,
-                "overall_progress": overview.overall_progress,
-                "keep_answers": overview.keep_answers,
-            }));
+            return self.saved_topic(topic, input.brief).await;
         }
         if progress.cards.len() > MOST_CARDS_PER_CALL || progress.subskills.len() > MOST_CARDS_PER_CALL {
             return Err(invalid(format!(
@@ -858,6 +847,59 @@ impl Server {
             skill_map_output(saved.brief())
         }
     }
+}
+
+impl Server {
+    async fn topics(&self) -> ToolResult {
+        output(json!({
+            "skill_maps": tutor::latest(&self.user).await?,
+            "topics": tutor::topics(&self.user).await?,
+        }))
+    }
+
+    async fn saved_topic(&self, topic: &str, brief: bool) -> ToolResult {
+        let Some(skill_map) = tutor::find(&self.user, topic).await? else {
+            let related = tutor::related(&self.user, &[], None).await?;
+            let others = tutor::other_topics(&self.user, topic).await?;
+
+            return output(json!({
+                "topic": topic,
+                "skill_map": null,
+                "subskills": [],
+                "next_step": start_of(&others, &related),
+                "similar_topics": others.similar,
+                "other_topics": others.names,
+                "related": related,
+                "keep_answers": tutor::answer_keeping(&self.user).await?,
+            }));
+        };
+        let overview = tutor::overview(&self.user, &skill_map).await?;
+
+        if brief {
+            return skill_map_output(json!({
+                "skill_map": tutor::TopicBrief::of(&skill_map),
+                "subskills": overview.subskills.iter().map(tutor::SubskillView::outline).collect::<Vec<_>>(),
+                "next": overview.next,
+                "next_subskill": overview.next_subskill,
+                "overall_progress": overview.overall_progress,
+                "keep_answers": overview.keep_answers,
+            }));
+        }
+
+        skill_map_output(json!({
+            "skill_map": skill_map,
+            "subskills": overview.subskills,
+            "related": overview.related,
+            "next": overview.next,
+            "next_subskill": overview.next_subskill,
+            "overall_progress": overview.overall_progress,
+            "keep_answers": overview.keep_answers,
+        }))
+    }
+}
+
+fn named(topic: Option<&str>) -> Option<&str> {
+    topic.map(str::trim).filter(|topic| !topic.is_empty())
 }
 
 async fn find_deck(user: &User, name: &str) -> Result<Deck, ToolError> {

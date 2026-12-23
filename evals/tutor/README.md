@@ -1,7 +1,7 @@
 # Tutor eval
 
-Measures how well a model tutors with LiquidSRS: whether it uses `tutor_state` as the tutor skill
-describes, and above all whether it recognises the same idea in two topics and links it with one
+Measures how well a model tutors with LiquidSRS: whether it uses `get_topics` and `tutor_state` as the
+tutor skill describes, and above all whether it recognises the same idea in two topics and links it with one
 concept. A learner who knows Rust and then asks for C++ should find that their pointers, ownership
 and closures carried over, checked with a question rather than assumed.
 
@@ -18,7 +18,7 @@ to the tool's description before it ships.
    0 to 5 for each idea in each topic, and the tutor never sees it. The learner asks for the first
    topic, answers the tutor's questions for a set number of turns, says they have to stop, and then
    asks for the second topic in a new conversation.
-4. The scorer reads the skill maps back with `tutor_state` and compares them, and the
+4. The scorer reads the skill maps back with `get_topics` and compares them, and the
    conversation, with the scenario.
 
 ## What is measured

@@ -9,7 +9,7 @@ use crate::support::agents::{self, MCP_PATH, PROTECTED_RESOURCE, base_url};
 
 use crate::mcp::{DECK_REVIEW_SKILL, TUTOR_SKILL};
 
-const TOOLS: [&str; 11] = [
+const TOOLS: [&str; 12] = [
     "create_cards",
     "list_decks",
     "get_due_cards",
@@ -18,6 +18,7 @@ const TOOLS: [&str; 11] = [
     "send_feedback",
     // TODO: "add_public_deck", off in core for now.
     "study_summary",
+    "get_topics",
     "tutor_state",
     "review_decks",
     "revise_decks",
