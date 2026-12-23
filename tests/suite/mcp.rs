@@ -114,6 +114,50 @@ async fn the_server_initializes_and_lists_its_eleven_tools(app: Application) -> 
 }
 
 #[laravel::test]
+async fn every_tool_has_a_title_and_says_whether_it_writes_or_overwrites(app: Application) -> laravel::Result<()> {
+    let (_, token) = learner().await?;
+    let listed = rpc(&app, &token, "tools/list", json!({})).await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let mut hints = Vec::new();
+
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let annotations = &tool["annotations"];
+
+        assert!(tool["title"].as_str().is_some_and(|title| !title.is_empty()), "{name}");
+        assert_eq!(tool["title"], annotations["title"], "{name}");
+
+        hints.push((
+            name,
+            annotations["readOnlyHint"].as_bool().unwrap(),
+            annotations["destructiveHint"].as_bool().unwrap(),
+            annotations["openWorldHint"].as_bool().unwrap(),
+        ));
+    }
+    hints.sort_unstable();
+
+    assert_eq!(
+        hints,
+        [
+            // name, read-only, destructive, open world
+            ("create_cards", false, false, false),
+            ("get_due_cards", true, false, false),
+            ("list_decks", true, false, false),
+            ("record_reviews", false, true, false),
+            ("review_decks", true, false, false),
+            ("revise_decks", false, true, false),
+            ("revise_topics", false, true, false),
+            ("search_cards", true, false, false),
+            ("send_feedback", false, true, true),
+            ("study_summary", true, false, false),
+            ("tutor_state", false, true, false),
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn notifications_are_accepted_without_an_answer(app: Application) -> laravel::Result<()> {
     let (_, token) = learner().await?;
 
