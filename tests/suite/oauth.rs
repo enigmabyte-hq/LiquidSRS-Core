@@ -197,7 +197,7 @@ async fn the_approval_page_shows_the_assistant_or_why_it_cant(app: Application) 
         .assert_see("<!--/email_off--></body>")
         .assert_header_contains(
             "content-security-policy",
-            "form-action 'self' https://assistant.example",
+            "form-action 'self' https: https://assistant.example;",
         );
 
     app.get(authorize_query("4b4e2a3c-0000-7000-8000-000000000000", VERIFIER))
