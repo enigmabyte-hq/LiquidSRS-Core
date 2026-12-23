@@ -19,7 +19,7 @@ name = "app"
 csv = "1.4.0"
 fsrs = "7"
 hex = "0.4.3"
-laravel-rust = { version = "0.4", features = ["database-postgres", "opentelemetry"] }
+laravel-rust = { version = "0.5", features = ["database-postgres", "opentelemetry"] }
 mimalloc = "0.1"
 rmcp = { version = "3.12.1", features = ["server", "macros", "transport-streamable-http-server"] }
 schemars = "1"

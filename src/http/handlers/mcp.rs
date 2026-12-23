@@ -13,7 +13,7 @@ const REQUESTS_PER_MINUTE: u32 = 600;
 
 pub async fn store(request: Request) -> laravel::Result<Response> {
     let Some(user) = bearer::learner(&request).await? else {
-        let key = format!("mcp-unknown:{}", request.ip());
+        let key = format!("mcp-unknown:{}", request.ip_network());
         rate_limit::attempt(&key, Limit::per_minute(UNKNOWN_PER_MINUTE)).await??;
 
         return Ok(bearer::unauthorized_at(request.path()));
