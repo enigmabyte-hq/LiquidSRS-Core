@@ -171,14 +171,21 @@ const ANSWERS_CHOICE: &str = r#"
 <label class="choice"><input type="radio" name="keep_answers" value="no"> Don't keep them</label>
 </fieldset>"#;
 
-const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:3rem auto;padding:0 1rem;color:#1c1917}\
-h1{font:400 2rem Georgia,serif;margin:0 0 1rem}label{display:block;margin-top:1rem;font-weight:500}\
-input{display:block;width:100%;box-sizing:border-box;padding:.5rem;margin-top:.25rem;border:1px solid #a8a29e;border-radius:.375rem;font:inherit}\
-.actions{display:flex;gap:.75rem;margin-top:1.5rem}button{padding:.5rem 1rem;border-radius:.375rem;border:1px solid #1c1917;font:inherit;cursor:pointer}\
-button[value=approve]{background:#1c1917;color:#fff}button[value=deny]{background:#fff}\
-fieldset{margin:1.5rem 0 0;padding:.75rem 1rem;border:1px solid #d6d3d1;border-radius:.375rem}legend{font-weight:500;padding:0 .25rem}\
-.choice{font-weight:400;margin-top:.5rem}.choice input{display:inline;width:auto;margin:0 .5rem 0 0}fieldset .hint{margin:0}\
-.error{color:#b91c1c}.hint{color:#57534e;font-size:.875rem}code{background:#f5f5f4;padding:.1rem .3rem;border-radius:.25rem}";
+/// The study card's paper and ink, light or dark as the system is.
+const STYLE: &str = ":root{color-scheme:light dark;--paper:#f7f6f2;--surface:#fff;--ink:#1c1917;--soft:#57534e;--line:#e2dfd8;--error:#b42318}\
+@media (prefers-color-scheme:dark){:root{--paper:#171614;--surface:#23211f;--ink:#f5f4ef;--soft:#cfccc2;--line:#3a3835;--error:#f2827a}}\
+body{font:16px/1.5 'Instrument Sans',system-ui,sans-serif;margin:0;padding:3rem 1rem;background:var(--paper);color:var(--ink)}\
+main{max-width:26rem;margin:0 auto;padding:1.5rem;background:var(--surface);border:2px solid var(--ink);border-radius:1rem;box-shadow:4px 4px 0 var(--ink);overflow-wrap:break-word}\
+h1{font:400 2.25rem/1.1 'Instrument Serif',Georgia,serif;margin:0 0 1rem}p{margin:0 0 1rem}a{color:inherit}main>:last-child{margin-bottom:0}\
+label{display:block;margin-top:1rem;font-weight:600}\
+input{display:block;width:100%;box-sizing:border-box;padding:.5rem .75rem;margin-top:.25rem;background:var(--surface);color:var(--ink);border:2px solid var(--ink);border-radius:.75rem;font:inherit}\
+.actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1.5rem}\
+button{min-height:2.75rem;padding:.5rem 1.25rem;border:2px solid var(--ink);border-radius:99px;box-shadow:3px 3px 0 var(--ink);background:var(--surface);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}\
+button:active{transform:translate(3px,3px);box-shadow:none}button[value=approve]{background:#fde047;color:#1c1917}\
+:focus-visible{outline:2px solid #0e7490;outline-offset:2px}\
+fieldset{min-width:0;margin:1.5rem 0 0;padding:.75rem 1rem 1rem;border:2px solid var(--line);border-radius:.75rem}legend{font-weight:600;padding:0 .25rem}\
+.choice{font-weight:400;margin-top:.5rem;cursor:pointer}.choice input{display:inline;width:auto;margin:0 .5rem 0 0;accent-color:var(--ink)}\
+.error{color:var(--error)}.hint{margin:.5rem 0 0;color:var(--soft);font-size:.875rem}fieldset .hint{margin:0}code{padding:.1rem .3rem;background:var(--line);border-radius:.25rem}";
 
 fn approval_page(
     request: &AuthorizationRequest,
@@ -269,7 +276,7 @@ fn document(title: &str, body: &str, redirect_origin: Option<&str>) -> Response 
         "default-src 'none'; style-src 'sha256-{style_hash}'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'"
     );
     let html = format!(
-        r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>{title} · LiquidSRS</title><style>{STYLE}</style></head><body><!--email_off-->{body}<!--/email_off--></body></html>"#,
+        r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>{title} · LiquidSRS</title><style>{STYLE}</style></head><body><!--email_off--><main>{body}</main><!--/email_off--></body></html>"#,
         title = escape(title),
     );
 
