@@ -264,12 +264,14 @@ fn hidden_fields(params: &AuthorizationParams) -> String {
 }
 
 /// A page under its own policy: its one style block, and forms that post here and go on to the
-/// assistant, which a browser checks along the redirect. The `email_off` markers keep a proxy
-/// such as Cloudflare from swapping the learner's address for a script this policy blocks.
+/// assistant. A browser checks every redirect after the form, and an assistant's callback may
+/// forward to another of its sites, as ChatGPT's does, so any HTTPS address is allowed. The
+/// `email_off` markers keep a proxy such as Cloudflare from swapping the learner's address for a
+/// script this policy blocks.
 fn document(title: &str, body: &str, redirect_origin: Option<&str>) -> Response {
     let style_hash = oauth::base64_standard(&Sha256::digest(STYLE));
     let form_action = match redirect_origin {
-        Some(origin) => format!("'self' {origin}"),
+        Some(origin) => format!("'self' https: {origin}"),
         None => "'none'".to_owned(),
     };
     let policy = format!(
