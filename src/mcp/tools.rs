@@ -480,8 +480,14 @@ struct TutorState {
 #[tool_router]
 impl Server {
     #[tool(
+        title = "Create flashcards",
         description = "Saves flashcards to a named deck, creating the deck if needed. These cards belong to no topic or subskill: they suit material the user wants kept as it is, such as a list or notes they supply. Cards about a subject the user is learning are saved with tutor_state `cards`, on the subskills of its topic.",
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Create flashcards",
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn create_cards(&self, Parameters(input): Parameters<CreateCards>) -> ToolResult {
         let name = Name::new(&input.deck).map_err(|error| {
@@ -509,8 +515,14 @@ impl Server {
     }
 
     #[tool(
+        title = "List decks",
         description = "Lists the user's decks with how many cards each has, how many reviews are `due` now and how many cards are `new`, never studied.",
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        annotations(
+            title = "List decks",
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        ),
         meta = study_app::tool_meta()
     )]
     async fn list_decks(&self) -> ToolResult {
@@ -518,8 +530,14 @@ impl Server {
     }
 
     #[tool(
+        title = "Get due cards",
         description = "Gets a study round: every card due for review, then new cards up to the learner's daily allowance. Each card is a `question` and its `answer`, which the learner sees after they reply. `limit` and `new_cards` are for when the learner asks for a number.",
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        annotations(
+            title = "Get due cards",
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        ),
         meta = study_app::tool_meta()
     )]
     async fn get_due_cards(&self, Parameters(input): Parameters<GetDueCards>) -> ToolResult {
@@ -547,8 +565,14 @@ impl Server {
     }
 
     #[tool(
+        title = "Record reviews",
         description = "Records how the user did on cards they just reviewed and reschedules them with FSRS. Each grade is the one the user earned on that card.",
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Record reviews",
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn record_reviews(&self, Parameters(input): Parameters<RecordReviews>) -> ToolResult {
         if input.reviews.is_empty() || input.reviews.len() > MOST_CARDS_PER_CALL {
@@ -585,8 +609,14 @@ impl Server {
     }
 
     #[tool(
+        title = "Search cards",
         description = "Finds the user's existing cards by text, such as to see whether a card already exists before making it.",
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Search cards",
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn search_cards(&self, Parameters(input): Parameters<SearchCards>) -> ToolResult {
         let deck = match &input.deck {
@@ -600,8 +630,14 @@ impl Server {
     }
 
     #[tool(
+        title = "Review deck quality",
         description = "Reviews the learner's cards, to clean them up or bring them up to date. Returns which Core version and model made the cards of each deck, the upgrade guide for every release since the oldest of them, duplicates, leeches and long cards, and a page of cards with their stamps and history. `model` narrows it to what one model made, such as an older or weaker one, or `unknown`. It changes nothing: revise_decks makes the changes the learner agrees to.",
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Review deck quality",
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn review_decks(&self, Parameters(input): Parameters<ReviewDecks>) -> ToolResult {
         let deck = match &input.deck {
@@ -642,8 +678,10 @@ impl Server {
     }
 
     #[tool(
+        title = "Edit decks and cards",
         description = "Change the learner's cards and decks, such as after review_decks: `edit` a card's front, back or both, keeping the side left out, `move` cards to a deck, `delete` cards, `keep` cards that were checked and left as they are, so the next review can skip them, `create_deck`, `rename_deck` (a new name, a description, or both), `merge_decks`, or `delete_deck` with all of its cards. Edited and moved cards keep their schedule and history, which deleting and recreating a card loses. Deleting and merging can't be undone, so they are for changes the learner said yes to.",
         annotations(
+            title = "Edit decks and cards",
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = false,
@@ -658,8 +696,10 @@ impl Server {
     }
 
     #[tool(
+        title = "Edit topics and subskills",
         description = "Rearranges the learner's tutoring topics and subskills without changing a level: `rename_topic`, `delete_topic`, `rename_subskill`, `delete_subskill`, which also deletes its parts, `edit_subskill`, which replaces a subskill's notes, its `concepts`, or what it `requires` first in its topic or, with `requires_elsewhere`, in other topics, and `move`, which puts a subskill with its parts, or a whole topic, at any place in any topic, keeping its levels, history, answers and prerequisites. Moved subskills' cards go to the deck of the topic they join, and a topic moved whole has its deck emptied into that one. `carried_notes` in the result are a moved topic's notes, now on the subskill of its name, written about the topic as it stood. Deleting removes the subskills' levels and history; their cards stay in their decks, and delete_deck in revise_decks removes those. A renamed topic or subskill keeps everything it had. The result counts what changed and names the topics touched, and `full: true` adds each of those topics' whole map. Deleting can't be undone, so it is for changes the learner said yes to. tutor_state adds subskills and changes their levels and parents.",
         annotations(
+            title = "Edit topics and subskills",
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = false,
@@ -690,8 +730,14 @@ impl Server {
     // has no one to share decks with.
 
     #[tool(
+        title = "Send feedback",
         description = "Sends feedback about LiquidSRS that the learner asked to send, such as a bug or an idea, to whoever runs it. A result with status `choose` means nothing was saved yet, because the learner hasn't said whether it may go to the LiquidSRS team; their answer goes in `share_with_liquidsrs`. They can instead open an issue at https://github.com/enigmabyte-hq/LiquidSRS-Core/issues or email hey@liquidsrs.com.",
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
+        annotations(
+            title = "Send feedback",
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn send_feedback(&self, Parameters(input): Parameters<SendFeedback>) -> ToolResult {
         output(
@@ -706,8 +752,14 @@ impl Server {
     }
 
     #[tool(
+        title = "Show study summary",
         description = "Summarizes the user's study, in all decks or one: the current and longest streak of days with a review and whether today is done, retention, reviews, how many reviews are due and how many cards are new, and which cards are slipping. Days are counted in `time_zone`.",
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        annotations(
+            title = "Show study summary",
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        ),
         meta = study_app::tool_meta()
     )]
     async fn study_summary(&self, Parameters(input): Parameters<StudySummary>) -> ToolResult {
@@ -723,8 +775,14 @@ impl Server {
     }
 
     #[tool(
+        title = "Read or save tutoring progress",
         description = "Keeps a subject the learner is learning as a topic: its skill map of subskills with levels 0-5, how each level was found and its history, and the cards made while learning it, saved to the topic's deck on its subskills. A request to learn or be taught a subject, a short overview included, is the learner's go-ahead to keep it here. Hosts with MCP Apps show the map in a card beside the result, with `overall_progress`, each subskill's level and `next_subskill`. With no arguments it lists every topic with its areas. With only `topic` it returns the saved map: each subskill's level, diagnostic level, history and card stats, the same concepts in other topics, and related topics and concepts to start a diagnostic from; with `brief: true` it returns each subskill's name, level, parent and prerequisites only. For a topic with no map yet it returns the learner's other topics and a `next_step`: a subject that is one of them under another name, or a part of one, belongs in that topic. `areas` is sent when starting a topic, `subskills` saves levels (a subskill the map doesn't have yet is sent with `new: true`, and any other name the map doesn't have is refused; with `concept`, or `concepts` for a subskill that builds on several general ideas, and `source`), `parent` makes a subskill a part of another (up to 4 levels; a subskill with parts has the average level of its parts, rounded down, and is below 4 until every part is there), `requires` names subskills of the topic to learn first, and `requires_elsewhere` names subskills of other topics. `cards` saves flashcards on the topic's subskills, each with its `subskill` and `level`: the main points of an overview the learner asked for, each idea they settled in the session (a miss they resolved, or new material they then answered right), and each newly mastered subskill. Raising a level, or placing one by diagnostic or review, credits that subskill's new or due cards at or below it. `keep_answers` in the result is the learner's choice about keeping what they answer: `ask` means they haven't chosen, and their choice goes in `keep_answers`; `on` means each subskill's new `answers` (question, the learner's answer, and `right`, `partly` or `wrong`) are kept with its level and read back per subskill; `off` means none are kept. Sending `keep_answers: false` also removes the answers kept so far. A save returns what it changed, how far the topic is and the next subskill, and with `full: true` the whole map as a read gives it. Every save records `model`, the full id of the model making it.",
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
+        annotations(
+            title = "Read or save tutoring progress",
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        ),
         meta = study_app::tool_meta()
     )]
     async fn tutor_state(&self, Parameters(input): Parameters<TutorState>) -> ToolResult {
