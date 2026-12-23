@@ -139,7 +139,15 @@ async fn study_tools_name_the_view_and_the_rest_do_not(app: Application) {
         let name = tool["name"].as_str().unwrap();
         let view = &tool["_meta"]["ui"]["resourceUri"];
 
-        if ["get_due_cards", "study_summary", "list_decks", "tutor_state"].contains(&name) {
+        if [
+            "get_due_cards",
+            "study_summary",
+            "list_decks",
+            "get_topics",
+            "tutor_state",
+        ]
+        .contains(&name)
+        {
             assert_eq!(view, view_uri.as_str(), "{name}");
         } else {
             assert!(view.is_null(), "{name} names a view");
@@ -213,6 +221,9 @@ async fn results_with_a_skill_map_say_the_card_shows_them(app: Application) {
         assert_eq!(json, result["structuredContent"], "{arguments}");
     }
 
-    let topics = try_call(&app, &token, "tutor_state", json!({})).await;
+    let read = try_call(&app, &token, "get_topics", json!({ "topic": "Rust" })).await;
+    assert!(says_card(&read), "{read}");
+
+    let topics = try_call(&app, &token, "get_topics", json!({})).await;
     assert!(!says_card(&topics));
 }

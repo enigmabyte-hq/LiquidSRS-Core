@@ -96,9 +96,9 @@ def run(scenario, tutor, learner, server, system, deadline=None, clock=time.mono
 
 
 def final_maps(scenario, server):
-    """Each topic's saved skill map as `tutor_state` returns it, or None when it was never saved."""
-    listed = server.call("tutor_state", {}).data.get("topics", [])
+    """Each topic's saved skill map as `get_topics` returns it, or None when it was never saved."""
+    listed = server.call("get_topics", {}).data.get("topics", [])
     names = scenario.topic_named([entry["topic"] for entry in listed])
     return {
-        topic: server.call("tutor_state", {"topic": name}).data if name else None for topic, name in names.items()
+        topic: server.call("get_topics", {"topic": name}).data if name else None for topic, name in names.items()
     }

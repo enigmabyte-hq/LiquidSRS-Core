@@ -54,7 +54,8 @@ class ScriptedTutor:
     def _call(self, arguments, then):
         self.calls += 1
         self.then = then
-        return [SimpleNamespace(type="tool_use", id=f"call_{self.calls}", name="tutor_state", input=arguments)]
+        name = "get_topics" if arguments.keys() == {"topic"} else "tutor_state"
+        return [SimpleNamespace(type="tool_use", id=f"call_{self.calls}", name=name, input=arguments)]
 
     def _hears(self, said, opening):
         if opening:

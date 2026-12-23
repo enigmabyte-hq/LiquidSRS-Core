@@ -76,11 +76,11 @@ linked=$(call "$ada" tutor_state '{"topic":"Go","full":true,"subskills":[{"name"
 [ "$(echo "$linked" | jq '.result.structuredContent.subskills[0].concepts | length')" = 2 ] || fail "two concepts: $linked"
 relinked=$(call "$ada" revise_topics '{"changes":[{"action":"edit_subskill","topic":"Go","subskill":"Values","concepts":["Copying"],"requires_elsewhere":[]}]}')
 [ "$(echo "$relinked" | jq '.result.structuredContent.subskills_edited')" = 1 ] || fail "edit_subskill: $relinked"
-[ "$(call "$grace" tutor_state '{"topic":"Go"}' | jq '.result.structuredContent.skill_map')" = null ] || fail "Grace sees Ada's topic"
+[ "$(call "$grace" get_topics '{"topic":"Go"}' | jq '.result.structuredContent.skill_map')" = null ] || fail "Grace sees Ada's topic"
 
 kept=$(call "$ada" tutor_state '{"topic":"Rust","keep_answers":true,"subskills":[{"name":"Ownership","level":2,"answers":[{"question":"Who owns the string?","answer":"The caller","result":"partly"}]}]}')
 [ "$(echo "$kept" | jq '.result.structuredContent.answers_saved')" = 1 ] || fail "Ada's answer wasn't kept: $kept"
-[ "$(call "$grace" tutor_state '{"topic":"Rust"}' | jq -r '.result.structuredContent.keep_answers')" = ask ] || fail "Grace has Ada's choice"
+[ "$(call "$grace" get_topics '{"topic":"Rust"}' | jq -r '.result.structuredContent.keep_answers')" = ask ] || fail "Grace has Ada's choice"
 dropped=$(call "$ada" tutor_state '{"topic":"Rust","keep_answers":false,"full":true}')
 [ "$(echo "$dropped" | jq '.result.structuredContent.subskills[0].answers.partly')" = 0 ] || fail "Ada's answers stayed: $dropped"
 

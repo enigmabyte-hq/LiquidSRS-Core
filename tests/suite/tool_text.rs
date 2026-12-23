@@ -113,8 +113,8 @@ async fn the_text_an_assistant_reads_describes_rather_than_commands(app: Applica
     for (tool, arguments) in [
         ("get_due_cards", json!({})),
         ("review_decks", json!({})),
-        ("tutor_state", json!({ "topic": "Pythn" })),
-        ("tutor_state", json!({ "topic": "JavaScript" })),
+        ("get_topics", json!({ "topic": "Pythn" })),
+        ("get_topics", json!({ "topic": "JavaScript" })),
     ] {
         let result = call(&app, &token, tool, arguments).await;
         for field in ["instructions", "next_step"] {

@@ -30,8 +30,9 @@ merging anything.
   concepts or prerequisites and leaves its level alone.
 - `list_decks` and `study_summary` count reviews that are due apart from cards never studied.
 - A `tutor_state` save answers with what it changed. `full: true` returns the whole map.
-- A `tutor_state` read with `brief: true` returns each subskill's name, level, parent and
-  prerequisites, without history, cards, answers or related topics.
+- `get_topics` reads topics and changes nothing. With `brief: true` it returns
+  each subskill's name, level, parent and prerequisites, without history, cards, answers or
+  related topics.
 
 ### Improving older items
 
