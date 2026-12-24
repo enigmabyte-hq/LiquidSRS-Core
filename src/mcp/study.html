@@ -286,31 +286,32 @@ h2 { font-size: 26px; line-height: 1.2; }
 li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
 .share { width: 118px; }
 .share .meter { margin: 0; height: 8px; }
-.graph { overflow-x: auto; padding: 8px 6px 12px; }
-.graph svg { display: block; margin: 0 auto; }
-.graph .link { fill: none; stroke: var(--line-strong); stroke-width: 1.5; }
-.graph .need { fill: none; stroke: var(--hard); stroke-width: 1.5; stroke-dasharray: 4 4; opacity: .8; transition: opacity 120ms ease; }
-.graph .need.dim { opacity: .2; }
-.graph .need.implied { opacity: 0; }
-.graph .need.on { opacity: 1; stroke-width: 2; }
-.graph .node { transition: opacity 120ms ease; }
-.graph .node.dim { opacity: .4; }
-.graph .node .has-needs { fill: var(--hard); }
-.graph .node.picked rect { stroke: var(--text); stroke-width: 2; }
-.graph .arrow { fill: var(--hard); }
-.graph .root { fill: var(--liquid); }
-.graph .node { cursor: pointer; outline: none; }
-.graph .node rect { fill: var(--bg); stroke: var(--line-strong); stroke-width: 1; }
-.graph .node.branch rect { fill: var(--bg-soft); }
-.graph .node.next rect { fill: var(--liquid-soft); stroke: var(--liquid); stroke-width: 2; }
-.graph .node:focus-visible rect { stroke: var(--ring); stroke-width: 2.5; }
-.graph .node text { font-size: 12px; fill: var(--text); dominant-baseline: central; }
-.graph .node.waiting text { fill: var(--text-faint); }
-.graph .node .lvl { font-size: 11px; fill: var(--text-faint); text-anchor: end; font-variant-numeric: tabular-nums; }
-.legend .leads { width: 18px; height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--hard); }
+.flow { --step: 30px; --trunk: 13px; overflow-x: auto; padding: 8px 16px 14px; }
+.flow.deep { --step: 18px; --trunk: 6px; }
+.flow ul { list-style: none; margin: 0; padding: 0; }
+.flow ul ul { padding-left: var(--step); }
+.flow li { position: relative; padding-top: 6px; }
+.flow li li::before { content: ""; position: absolute; top: 0; left: calc(var(--trunk) - var(--step)); width: calc(var(--step) - var(--trunk)); height: 23px; border: solid var(--line-strong); border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 8px; }
+.flow li li:not(:last-child)::after { content: ""; position: absolute; top: 15px; bottom: 0; left: calc(var(--trunk) - var(--step)); border-left: 1.5px solid var(--line-strong); }
+.flow li .after::before, .flow li .after::after { border-color: var(--hard); border-style: dashed; }
+.flow .after > .node::before { content: ""; position: absolute; left: -8px; top: 11px; border: 5px solid transparent; border-left: 7px solid var(--hard); border-right: 0; }
+.flow .node { position: relative; display: flex; align-items: flex-start; gap: 8px; width: 100%; min-width: 150px; min-height: 34px; padding: 6px 12px 6px 7px; font: inherit; font-size: 13px; line-height: 20px; text-align: left; color: var(--text); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 17px; cursor: pointer; }
+.flow .node:hover { border-color: var(--text-faint); }
+.flow .node:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.flow .branch { background: var(--bg-soft); }
+.flow .next { background: var(--liquid-soft); border-color: var(--liquid); }
+.flow .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.flow .waiting .name { color: var(--text-soft); }
+.flow .also { margin-left: 8px; font-size: 12px; color: var(--text-faint); }
+.flow .also.waiting { color: var(--hard); }
+.flow .lvl { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.legend .line { width: 18px; border-top: 2px solid var(--line-strong); }
+.legend .line.leads { border-top: 2px dashed var(--hard); }
 .legend .box { width: 14px; height: 10px; border-radius: 5px; border: 2px solid var(--liquid); background: var(--liquid-soft); }
 
 @media (max-width: 420px) {
+    .flow { --step: 18px; --trunk: 6px; padding: 6px 10px 12px; }
+    .flow.deep { --step: 12px; --trunk: 3px; }
     .card { padding: 22px 18px 18px; }
     .grades { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -894,7 +895,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
     // ---- Skill tree ------------------------------------------------------------------------
 
     let lastMap = null;
-    const mapView = { topic: null, mode: "tree", closed: new Set(), at: null, picked: null, refocus: null, full: false };
+    const mapView = { topic: null, mode: "tree", closed: new Set(), at: null, refocus: null, full: false };
 
     const svgEl = (tag, attrs, children) => {
         const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -954,7 +955,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             needs(s).length ? `learn ${needs(s).map((other) => other.name).join(", ")} first` : null,
         ].filter(Boolean).join(", ");
 
-        return { subskills, byId, target, next, partsOf, share, needs, waitingFor, standing, spoken, linked: subskills.some((s) => needs(s).some((other) => !other.elsewhere)), elsewhere: subskills.some((s) => needs(s).some((other) => other.elsewhere)) };
+        return { subskills, byId, target, next, partsOf, share, needs, waitingFor, standing, spoken, linked: subskills.some((s) => needs(s).some((other) => !other.elsewhere)) };
     };
 
     const skillTree = (topic, tree, back) => {
@@ -1083,114 +1084,41 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
         return list;
     };
 
-    // Drawn left to right in the order it can be learned: what a subskill needs first stands to its left, and
-    // the subskill hangs from it by a dashed arrow. Parts hang from their subskill by a plain line.
+    // The order to learn in, from the top down: a subskill sits under what it needs first, by a dashed arrow, or else
+    // under the subskill it is a part of, by a plain line. Anything more it needs is named on it.
     const skillGraph = (topic, tree) => {
         const { subskills, byId, target } = tree;
-        const WIDE = 168, TALL = 26, STEP = 228, ROW = 36, LEFT = 44, TOP = 12;
         const required = (s) => tree.needs(s).filter((other) => !other.elsewhere);
-        const columns = new Map();
-        const column = (s) => {
-            if (!columns.has(s.id)) {
-                columns.set(s.id, 0);
+        // How many steps come before a subskill.
+        const steps = new Map();
+        const stepsTo = (s) => {
+            if (!steps.has(s.id)) {
+                steps.set(s.id, 0);
                 const before = [byId.get(s.parent_id), ...required(s)].filter(Boolean);
-                columns.set(s.id, Math.max(-1, ...before.map(column)) + 1);
+                steps.set(s.id, Math.max(-1, ...before.map(stepsTo)) + 1);
             }
-            return columns.get(s.id);
+            return steps.get(s.id);
         };
         const within = (s, branch) => {
             if (!branch) return true;
             for (let at = byId.get(s.parent_id); at; at = byId.get(at.parent_id)) if (at === branch) return true;
             return false;
         };
-        // A subskill hangs from the last thing it needs in its own branch, or else from the subskill it is a part of.
-        const hangsFrom = new Map(subskills.map((s) => {
+        // Of what a subskill needs in its own branch, it sits under what is learned last.
+        subskills.forEach(stepsTo);
+        const above = new Map(subskills.map((s) => {
             const parent = byId.get(s.parent_id);
             const [last] = required(s)
-                .filter((other) => within(other, parent) && column(other) < column(s))
-                .sort((a, b) => column(b) - column(a));
+                .filter((other) => within(other, parent) && stepsTo(other) < stepsTo(s))
+                .sort((a, b) => stepsTo(b) - stepsTo(a));
             return [s.id, last || parent || null];
         }));
-        const hanging = (s) => subskills.filter((other) => hangsFrom.get(other.id) === s);
-        const order = [];
-        const rows = new Map();
-        let row = 0;
-        const place = (s) => {
-            order.push(s);
-            const below = hanging(s);
-            if (!below.length) { rows.set(s.id, row++); return; }
-            below.forEach(place);
-            rows.set(s.id, (rows.get(below[0].id) + rows.get(below[below.length - 1].id)) / 2);
+        const follows = (s) => required(s).includes(above.get(s.id));
+        // Its parts come before what only follows it.
+        const under = (s) => {
+            const all = subskills.filter((other) => above.get(other.id) === s);
+            return [...all.filter((other) => !follows(other)), ...all.filter(follows)];
         };
-        const tops = hanging(null);
-        tops.forEach(place);
-        const x = (s) => LEFT + column(s) * STEP;
-        const y = (s) => TOP + rows.get(s.id) * ROW + TALL / 2;
-        const width = LEFT + Math.max(...subskills.map(column)) * STEP + WIDE + 8;
-        const height = TOP * 2 + Math.max(row, 1) * ROW - (ROW - TALL);
-        const rootY = tops.length ? (y(tops[0]) + y(tops[tops.length - 1])) / 2 : TOP;
-
-        // Lines run upright only between two columns, each kind in its own lane: to parts, to what hangs by an
-        // arrow, then the other arrows, which take the first lane no other line is using at that height.
-        const PART = 10, HANGING = 16, OTHERS = [22, 28, 34], HEAD = 5;
-        const used = [];
-        const laneFor = (at, from, to, owner) => {
-            const [top, bottom] = [Math.min(from, to), Math.max(from, to)];
-            const free = OTHERS.findIndex((_, lane) => !used.some((other) =>
-                other.at === at && other.lane === lane && other.owner !== owner && other.top <= bottom && other.bottom >= top));
-            const lane = free < 0 ? OTHERS.length - 1 : free;
-            used.push({ at, lane, owner, top, bottom });
-            return lane;
-        };
-        const straightTo = (from, to, lane, end) => {
-            const out = x(from) + WIDE + lane;
-            return [[x(from) + WIDE, y(from)], [out, y(from)], [out, y(to)], [x(to) - end, y(to)]];
-        };
-        // An arrow past a column crosses it at a height where it has no node.
-        const route = (first, then) => {
-            const [c1, c2, y1, y2] = [column(first), column(then), y(first), y(then)];
-            if (c2 - c1 === 1) return straightTo(first, then, OTHERS[laneFor(c1, y1, y2, `from ${first.id}`)], HEAD);
-            const between = subskills.filter((s) => column(s) > c1 && column(s) < c2);
-            const [gap] = Array.from({ length: row + 1 }, (_, line) => TOP + line * ROW - (ROW - TALL) / 2)
-                .filter((at) => !between.some((s) => Math.abs(y(s) - at) < TALL / 2 + 3))
-                .sort((a, b) => Math.abs(a - y2) - Math.abs(b - y2));
-            const lane = laneFor(c1, y1, gap, `from ${first.id}`);
-            const across = gap + (lane - 1) * 2.5;
-            const out = x(first) + WIDE + OTHERS[lane];
-            const down = LEFT + (c2 - 1) * STEP + WIDE + OTHERS[laneFor(c2 - 1, across, y2, `to ${then.id}`)];
-            return [[x(first) + WIDE, y1], [out, y1], [out, across], [down, across], [down, y2], [x(then) - HEAD, y2]];
-        };
-        const rounded = (points) => {
-            const kept = points.filter((p, i) => i === 0 || p[0] !== points[i - 1][0] || p[1] !== points[i - 1][1]);
-            const toward = (from, to, by) => {
-                const length = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
-                return [from[0] + (to[0] - from[0]) * by / length, from[1] + (to[1] - from[1]) * by / length];
-            };
-            let d = `M${kept[0][0]} ${kept[0][1]}`;
-            for (let i = 1; i < kept.length - 1; i++) {
-                const [before, corner, after] = [kept[i - 1], kept[i], kept[i + 1]];
-                const reach = (p) => Math.hypot(p[0] - corner[0], p[1] - corner[1]) / 2;
-                const radius = Math.min(6, reach(before), reach(after));
-                const enter = toward(corner, before, radius), leave = toward(corner, after, radius);
-                d += `L${enter[0]} ${enter[1]}Q${corner[0]} ${corner[1]} ${leave[0]} ${leave[1]}`;
-            }
-            if (kept.length > 1) d += `L${kept[kept.length - 1][0]} ${kept[kept.length - 1][1]}`;
-            return d;
-        };
-        const pen = document.createElement("canvas").getContext("2d");
-        pen.font = `12px ${getComputedStyle(document.body).fontFamily}`;
-        const short = (name, room) => {
-            if (pen.measureText(name).width <= room) return name;
-            let kept = name;
-            while (kept.length > 1 && pen.measureText(kept + "…").width > room) kept = kept.slice(0, -1);
-            return kept.trimEnd() + "…";
-        };
-
-        const links = subskills.filter((s) => !required(s).includes(hangsFrom.get(s.id))).map((s) => {
-            const from = hangsFrom.get(s.id);
-            const points = from ? straightTo(from, s, PART, 0) : [[18, rootY], [26, rootY], [26, y(s)], [x(s), y(s)]];
-            return svgEl("path", { class: "link", d: rounded(points) });
-        });
         // Everything that comes before a subskill, counting what its parents need.
         const everythingBefore = (s, found = new Set()) => {
             for (let at = s; at; at = byId.get(at.parent_id)) {
@@ -1202,105 +1130,68 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             }
             return found;
         };
-        // An arrow that other arrows already lead to shows only while its subskill is lit.
-        const needs = subskills.flatMap((s) => required(s).filter((other) => column(other) < column(s)).map((other) => {
-            const hangs = hangsFrom.get(s.id) === other;
-            const implied = !hangs && required(s).some((also) => also !== other && everythingBefore(also).has(other));
-            return svgEl("path", {
-                class: "need" + (implied ? " implied" : ""),
-                d: rounded(hangs ? straightTo(other, s, HANGING, HEAD) : route(other, s)),
-                "marker-end": "url(#need-arrow)",
-                "data-first": other.id,
-                "data-then": s.id,
-            });
-        }));
-        // The subskill pointed at, focused, or picked stands out with what it needs and what needs it.
-        const light = (id) => {
-            const shown = new Set(id ? [id] : []);
-            for (const arrow of needs) {
-                const on = Number(arrow.dataset.first) === id || Number(arrow.dataset.then) === id;
-                arrow.classList.toggle("on", on);
-                arrow.classList.toggle("dim", Boolean(id) && !on);
-                if (on) { shown.add(Number(arrow.dataset.first)); shown.add(Number(arrow.dataset.then)); }
-            }
-            for (const node of nodes) {
-                const own = Number(node.dataset.subskill);
-                node.classList.toggle("dim", shown.size > 1 && !shown.has(own));
-                node.classList.toggle("picked", own === mapView.picked);
-                node.setAttribute("aria-pressed", String(own === mapView.picked));
-            }
-        };
-        const pick = (s) => { mapView.picked = mapView.picked === s.id ? null : s.id; light(mapView.picked); };
+        const alsoNeeds = (s) => tree.needs(s).filter((other) => other !== above.get(s.id)
+            && (other.elsewhere || !required(s).some((also) => also !== other && everythingBefore(also).has(other))));
 
         const openInTree = (s) => {
             for (let at = byId.get(s.parent_id); at; at = byId.get(at.parent_id)) mapView.closed.delete(at.id);
             Object.assign(mapView, { mode: "tree", at: s.id, refocus: "subskill" });
             showSkillMap(lastMap);
         };
-        const nodes = order.map((s) => {
+        const order = [];
+        const nodes = new Map();
+        let deepest = 0;
+        const branch = (s, depth) => {
+            order.push(s);
+            deepest = Math.max(deepest, depth);
             const hasParts = tree.partsOf(s).length > 0;
-            const waiting = tree.waitingFor(s).length > 0;
-            const state = [hasParts ? "branch" : "", s.id === tree.next ? "next" : "", waiting && s.level < target ? "waiting" : ""].join(" ").trim();
-            return svgEl("g", {
-                class: `node ${state}`.trim(),
-                role: "button",
-                tabindex: s.id === mapView.at || (!byId.has(mapView.at) && s === order[0]) ? "0" : "-1",
-                "data-subskill": s.id,
-                "aria-label": tree.spoken(s),
-                onclick: () => pick(s),
-                ondblclick: () => openInTree(s),
-                onmouseenter: () => light(s.id),
-                onmouseleave: () => light(mapView.picked),
-                onfocus: () => light(s.id),
-                onblur: () => light(mapView.picked),
-            }, [
-                svgEl("title", { text: s.name }),
-                svgEl("rect", { x: x(s), y: y(s) - TALL / 2, width: WIDE, height: TALL, rx: TALL / 2 }),
-                svgEl("g", { class: "ring" + (s.level >= target ? " full" : "") }, ringMarks(tree.share(s), x(s) + 14, y(s))),
-                svgEl("text", { x: x(s) + 27, y: y(s), text: short(s.name, WIDE - 27 - (hasParts ? 46 : 38)) }),
-                svgEl("text", { class: "lvl", x: x(s) + WIDE - 10, y: y(s), text: hasParts ? `${Math.round(tree.share(s) * 100)}%` : `${s.level}/5` }),
-                tree.needs(s).some((other) => other.elsewhere) ? svgEl("circle", { class: "has-needs", cx: x(s) + WIDE - 9, cy: y(s) - TALL / 2 + 1, r: 3.5 }) : null,
+            const also = alsoNeeds(s);
+            const state = [
+                hasParts ? "branch" : "",
+                s.id === tree.next ? "next" : "",
+                s.level < target && tree.waitingFor(s).length ? "waiting" : "",
+            ].filter(Boolean).join(" ");
+            const node = el("button", { class: `node ${state}`.trim(), type: "button", tabindex: "-1", "data-subskill": s.id, "aria-label": tree.spoken(s), onclick: () => openInTree(s) }, [
+                levelRing(tree.share(s), s.level >= target),
+                el("span", { class: "name" }, [
+                    s.name,
+                    also.length ? el("span", { class: "also" + (also.some((other) => (other.elsewhere ? !other.ready : other.level < target)) ? " waiting" : ""), text: `${follows(s) ? "also needs" : "needs"} ${also.map((other) => other.name).join(", ")}` }) : null,
+                ]),
+                el("span", { class: "lvl", text: hasParts ? `${Math.round(tree.share(s) * 100)}%` : `${s.level}/5` }),
             ]);
-        });
-        if (!byId.has(mapView.picked)) mapView.picked = null;
-        light(mapView.picked);
+            nodes.set(s, node);
+            const below = under(s);
+            return el("li", { class: follows(s) ? "after" : null }, [
+                node,
+                below.length ? el("ul", {}, below.map((other) => branch(other, depth + 1))) : null,
+            ]);
+        };
+        const list = el("ul", {}, under(null).map((s) => branch(s, 1)));
+        (nodes.get(byId.get(mapView.at)) || nodes.get(order[0])).tabIndex = 0;
 
-        const picture = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": `Map of ${topic}: ${plural(subskills.length, "subskill")}. Arrow keys move, Space picks out what to learn first, Enter opens it in the tree` }, [
-            svgEl("defs", {}, svgEl("marker", { id: "need-arrow", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto" }, svgEl("path", { class: "arrow", d: "M0 0 8 4 0 8z" }))),
-            ...links,
-            svgEl("circle", { class: "root", cx: 12, cy: rootY, r: 6 }),
-            ...needs,
-            ...nodes,
-        ]);
+        const picture = el("div", { class: "flow" + (deepest > 8 ? " deep" : ""), role: "group", "aria-label": `Map of ${topic}: ${plural(subskills.length, "subskill")}. Arrow keys move, Enter opens one in the tree` }, list);
         picture.addEventListener("keydown", (event) => {
-            const node = event.target.closest && event.target.closest(".node");
-            const s = node && byId.get(Number(node.dataset.subskill));
+            const s = order.find((other) => nodes.get(other) === event.target);
             if (!s || event.altKey || event.ctrlKey || event.metaKey) return;
             const at = order.indexOf(s);
-            const go = (other) => {
-                if (!other) return;
-                mapView.at = other.id;
-                for (const each of nodes) each.setAttribute("tabindex", Number(each.dataset.subskill) === other.id ? "0" : "-1");
-                const next = nodes[order.indexOf(other)];
-                next.focus();
-                next.scrollIntoView({ block: "nearest", inline: "nearest" });
-            };
             const keys = {
-                ArrowDown: () => go(order[at + 1]),
-                ArrowUp: () => go(order[at - 1]),
-                Home: () => go(order[0]),
-                End: () => go(order[order.length - 1]),
-                ArrowRight: () => go(hanging(s)[0]),
-                ArrowLeft: () => go(hangsFrom.get(s.id)),
-                Enter: () => openInTree(s),
-                " ": () => pick(s),
+                ArrowDown: () => order[at + 1],
+                ArrowUp: () => order[at - 1],
+                Home: () => order[0],
+                End: () => order[order.length - 1],
+                ArrowRight: () => under(s)[0],
+                ArrowLeft: () => above.get(s.id),
             };
             if (!keys[event.key]) return;
             event.preventDefault();
-            keys[event.key]();
+            const other = keys[event.key]();
+            if (!other) return;
+            mapView.at = other.id;
+            nodes.get(s).tabIndex = -1;
+            nodes.get(other).tabIndex = 0;
+            nodes.get(other).focus();
         });
-
-        return el("div", { class: "graph" }, picture);
+        return picture;
     };
 
     const answersLine = (answers) => {
@@ -1516,8 +1407,8 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                 ? el("div", { class: "legend" }, [
                     el("span", {}, [levelRing(0.6, false, 14), "How far along"]),
                     el("span", {}, [el("i", { class: "box" }), "Next up"]),
-                    tree.linked ? el("span", {}, [el("i", { class: "leads" }), "Learn first, then what the arrow points to"]) : null,
-                    tree.elsewhere ? el("span", {}, [el("i", { class: "dot" }), "Also needs something from another topic"]) : null,
+                    subskills.some((s) => s.has_parts) ? el("span", {}, [el("i", { class: "line" }), "Part of its parent"]) : null,
+                    tree.linked ? el("span", {}, [el("i", { class: "line leads" }), "Learn its parent first"]) : null,
                 ])
                 : el("div", { class: "legend" }, [
                     el("span", {}, [el("i", { class: "dot" }), "Where the first questions placed you"]),
