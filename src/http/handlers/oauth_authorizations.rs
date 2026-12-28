@@ -166,7 +166,7 @@ fn way_back(to: &str) -> Response {
 /// picking leaves the question for their tutor to ask.
 const ANSWERS_CHOICE: &str = r#"
 <fieldset><legend>Keep what you answer?</legend>
-<p class="hint">When an assistant tutors you, your answers can be saved with each subskill, so you can see what you got right and wrong, and your skill map can be rearranged later without testing you again. They stay with your account on this server and are used only for your own skill map. You can change this at any time.</p>
+<p class="hint">If your tutoring answers are kept, you can see what you got right and wrong, and your skill map can be rearranged without testing you again. Answers stay with your account on this server and are used only for your skill map. You can change this any time.</p>
 <label class="choice"><input type="radio" name="keep_answers" value="yes"> Keep my answers</label>
 <label class="choice"><input type="radio" name="keep_answers" value="no"> Don't keep them</label>
 </fieldset>"#;
