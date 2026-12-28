@@ -480,7 +480,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
     ]);
 
     const feedbackSheet = (slot) => {
-        const field = el("textarea", { "aria-label": "Your feedback", placeholder: "What went wrong, or what would make studying here better?", maxlength: "4000" });
+        const field = el("textarea", { "aria-label": "Your feedback", placeholder: "What went wrong, or what could be better?", maxlength: "4000" });
         const status = el("p", { role: "status" });
         const close = () => slot.replaceChildren();
         const send = async (share) => {
@@ -501,8 +501,8 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             status.textContent = "";
             slot.replaceChildren(el("div", { class: "sheet" }, [
                 el("h3", { text: "Send this to the LiquidSRS team?" }),
-                el("p", { text: "Your server can pass this note to the people who make LiquidSRS so they can fix what went wrong. It sends the note and which screen it came from, nothing else. Your answer is remembered." }),
-                el("p", { text: "Rather not? You can also tell us directly:" }),
+                el("p", { text: "This sends your note and the screen it came from, nothing else. Your choice is remembered." }),
+                el("p", { text: "Or tell us directly:" }),
                 alternatives(),
                 el("div", { class: "row" }, [
                     el("button", { class: "btn quiet", type: "button", text: "Keep on my server", onclick: () => send(false) }),
@@ -518,7 +518,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                 el("p", { text: toTeam
                     ? "It's on its way to the LiquidSRS team."
                     : result.sharing_failed
-                        ? "It's saved on your server, but the LiquidSRS team couldn't be reached. You can also tell us directly:"
+                        ? "It's saved on your server, but we couldn't reach the LiquidSRS team. Tell us directly:"
                         : "It's saved on your server. To tell the LiquidSRS team too:" }),
                 toTeam ? null : alternatives(),
                 el("div", { class: "row" }, el("button", { class: "btn quiet", type: "button", text: "Close", onclick: close })),
@@ -744,7 +744,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             el("div", { class: "card done" }, [
                 el("div", { class: "score" }, [ring(total ? remembered / total : 0), el("span", {}, [String(percent), el("small", { text: "%" })])]),
                 el("h2", { text: heading }),
-                el("p", { class: "lede", text: `You remembered ${remembered} of ${plural(total, "card")}. Each one comes back just before you'd forget it.${session.moreWaiting ? "" : " That's everything for now."}` }),
+                el("p", { class: "lede", text: `You remembered ${remembered} of ${plural(total, "card")}.${session.moreWaiting ? "" : " That's everything for now."}` }),
                 el("div", { class: "chips" }, counts.filter((g) => g.count > 0).map((g) => el("span", { class: `chip ${g.key}`, text: `${g.text} ${g.count}` }))),
             ]),
             el("div", { class: "row" }, [
@@ -767,7 +767,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
             el("div", { class: "card done" }, [
                 el("div", { class: "score" }, [ring(1), el("span", {}, icon(ICONS.check, 34))]),
                 el("h2", { text: "You're all caught up." }),
-                el("p", { class: "lede", text: "Nothing is due right now. Come back later, or ask Claude to make cards from something you're learning." }),
+                el("p", { class: "lede", text: "Come back later, or ask Claude to make cards from something you're learning." }),
             ]),
             el("div", { class: "row" }, el("button", { class: "btn", type: "button", text: "See your progress", onclick: () => switchTo("study_summary", toolInput && toolInput.deck ? { deck: toolInput.deck } : {}) })),
             ...footer(),
@@ -1221,19 +1221,19 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
 
         const choice = keeping === "ask"
             ? el("div", { class: "choice" }, [
-                el("p", { text: "Keep what you answer? Your answers are saved with each subskill, so you can see what you got right and wrong, and your map can be rearranged later without testing you again. They stay with your account on this server and are used only for your own skill map." }),
+                el("p", { text: "Keep what you answer? Then you can see what you got right and wrong, and your map can be rearranged without testing you again. Answers stay with your account on this server and are used only for your skill map." }),
                 el("button", { class: "btn primary", type: "button", text: "Keep my answers", onclick: choose(true) }),
                 el("button", { class: "btn", type: "button", text: "Don't keep them", onclick: choose(false) }),
             ])
             : keeping === "on"
                 ? el("div", { class: "choice" }, removing
                     ? [
-                        el("p", { role: "status", text: "This removes the answers kept on all of your topics. Your levels and notes stay." }),
+                        el("p", { role: "status", text: "This removes your answers from all topics. Levels and notes stay." }),
                         el("button", { class: "btn", type: "button", text: "Remove them", onclick: choose(false) }),
                         el("button", { class: "btn quiet", type: "button", text: "Cancel", onclick: () => { removing = false; showSkillMap(data); } }),
                     ]
                     : [
-                        el("p", { text: counted ? "Your answers are kept with each subskill." : "Your answers will be kept with each subskill as you go." }),
+                        el("p", { text: counted ? "Your answers are kept." : "Your answers will be kept." }),
                         el("button", { class: "btn quiet", type: "button", text: "Stop keeping them", onclick: () => { removing = true; showSkillMap(data); } }),
                     ])
                 : el("div", { class: "choice" }, [
@@ -1348,7 +1348,7 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                 topic ? masthead(topic, "Tutor") : masthead("Tutor"),
                 el("section", { class: "panel" }, [
                     el("header", {}, ["New skill map"]),
-                    el("div", { class: "empty", role: "status", text: "Setting up your skill map. A few questions first to see what you already know, then your starting level for each part shows here." }),
+                    el("div", { class: "empty", role: "status", text: "A few questions first, then your starting levels show here." }),
                 ]),
                 answersPanel(data, topic),
                 ...footer(),
@@ -1397,12 +1397,12 @@ li[aria-expanded="true"] .twist svg { transform: rotate(90deg); }
                 el("span", { class: "count", text: "level 0–5" }),
             ]),
             !subskills.length
-                ? el("div", { class: "empty", text: "No subskills yet. The tutor adds them after the first few questions." })
+                ? el("div", { class: "empty", text: "No subskills yet. They appear after the first few questions." })
                 : mode === "map" ? skillGraph(map.topic, tree) : skillTree(map.topic, tree, back),
         ]);
 
         const legend = el("div", { class: "key" }, [
-            el("p", { text: `Subskills are the parts of ${map.topic} you are learning, each rated from 0 (new to you) to 5 (you could teach it). A subskill with parts of its own shows how far those parts are along. A general concept is the idea behind a subskill, shared with your other topics, so what you know there counts here.` }),
+            el("p", { text: `Each subskill is rated from 0 (new to you) to 5 (you could teach it). One with parts shows how far along they are. General concepts are shared with your other topics, so what you know there counts here.` }),
             mode === "map"
                 ? el("div", { class: "legend" }, [
                     el("span", {}, [levelRing(0.6, false, 14), "How far along"]),
